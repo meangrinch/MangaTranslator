@@ -118,6 +118,11 @@
 - **Empty responses, timeouts, or slow requests with local LLMs:**
   - Disable reasoning on the server to prevent overthinking (e.g., `--reasoning off` in llama.cpp)
 
+- **HTTP 524 "A timeout occurred" / `Status 524 after N attempts` on an OpenAI-Compatible provider:**
+  - The provider sits behind Cloudflare, which cuts a connection whose origin stays silent for ~100 seconds - a whole-page generation used to be killed mid-generation. SSE streaming (`openai_compatible_streaming`, on by default) sends `"stream": true` so tokens keep flowing and the proxy never times out; keep it enabled (see *SSE Streaming* in [CONFIGURATION.md](CONFIGURATION.md)).
+  - The 408/520-526 range is retried with backoff automatically in both HTTP paths; a few 524s in a busy period are normal and recover on their own.
+  - If a 524 still appears, the provider's origin is overloaded: retry after a while, or lower "Max Tokens" per request. "All bubbles failed. Last error: ..." now carries the underlying cause in the page/batch failure report.
+
 - **API refusals/censorship:**
   - Try enabling "Ero-doujinshi Mode" (for 18+ content)
   - Try disabling "Send Full Page to LLM"

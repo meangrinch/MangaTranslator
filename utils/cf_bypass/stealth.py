@@ -35,8 +35,8 @@ from utils.cf_bypass.settings import (
     DEFAULT_STEALTH_OS,
     STEALTH_OS_CHOICES,
 )
-from utils.sse_stream import reassemble_chat_completion
 from utils.logging import log_message
+from utils.sse_stream import reassemble_chat_completion
 
 try:  # Optional dependency: stealth browser
     from camoufox.sync_api import Camoufox
@@ -265,7 +265,7 @@ class StealthSolver:
         if self._proxy:
             kwargs["proxy"] = _playwright_proxy(self._proxy)
         attempts: list[dict[str, Any]] = [kwargs]
-        if headless_mode != True:
+        if headless_mode is not True:
             # Virtual display needs Xvfb; fall back to headless if missing
             headless_variant = dict(kwargs, headless=True)
             attempts.append(headless_variant)

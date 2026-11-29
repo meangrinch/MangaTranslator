@@ -1,4 +1,5 @@
 import copy
+import json
 import time
 from types import SimpleNamespace
 
@@ -56,6 +57,11 @@ def post(monkeypatch):
 
         def json(self):
             return fake.queue.pop(0) if fake.queue else fake.body
+
+        @property
+        def text(self):
+            # Streaming callers read the body as text first; mirror .json()
+            return json.dumps(self.json())
 
     def fake(url, json=None, **kwargs):
         fake.url, fake.sent = url, copy.deepcopy(json)

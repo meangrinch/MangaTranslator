@@ -3,6 +3,7 @@ from typing import Any
 
 import requests
 
+from utils.cf_bypass import bypass_enabled, get_bypass_manager
 from utils.exceptions import ValidationError
 from utils.logging import log_message
 
@@ -24,9 +25,22 @@ def _ensure_openrouter_models_meta_loaded(debug: bool = False) -> None:
     if _OPENROUTER_MODELS_META:
         return
     try:
-        response = requests.get("https://openrouter.ai/api/v1/models", timeout=15)
-        response.raise_for_status()
-        data = response.json()
+        # OpenRouter sits behind Cloudflare too; when the bypass layer is
+        # active, route this fetch through it so WAF pages don't kill the
+        # metadata lookup (and the clearance helps later /chat requests).
+        if bypass_enabled():
+            data = get_bypass_manager().get_json(
+                "https://openrouter.ai/api/v1/models",
+                {},
+                timeout=20,
+                label="OpenRouter models",
+            )
+        else:
+            response = requests.get(
+                "https://openrouter.ai/api/v1/models", timeout=15
+            )
+            response.raise_for_status()
+            data = response.json()
         all_models = data.get("data", [])
         for model in all_models:
             mid = str(model.get("id", "")).lower()

@@ -80,6 +80,24 @@ def _status_update(message: str) -> gr.update:
     return gr.update(value=message, lines=line_count)
 
 
+def _persisted_openai_compatible_streaming() -> bool:
+    """The saved ``openai_compatible_streaming`` flag (default: on).
+
+    SSE streaming is the fix for Cloudflare's HTTP 524 "origin timeout" on
+    long whole-page generations, so it defaults to on. It is exposed through
+    config.json (and the CLI) rather than a checkbox; the saved value must
+    survive UI round-trips, which build state from component values only.
+    """
+    try:
+        return bool(
+            settings_manager.get_saved_settings().get(
+                "openai_compatible_streaming", True
+            )
+        )
+    except Exception:
+        return True
+
+
 def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
     """Build UIConfigState from UI component arguments, handling single vs batch mode differences."""
     (
@@ -112,6 +130,11 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         openrouter_api_key,
         openai_compatible_url_input,
         openai_compatible_api_key_input,
+        cf_bypass_enabled_val,
+        cf_bypass_mode_val,
+        cf_bypass_headless_val,
+        cf_bypass_timeout_val,
+        cf_bypass_proxy_val,
         config_model_name,
         temperature,
         top_p,
@@ -349,6 +372,16 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             openrouter_api_key=openrouter_api_key,
             openai_compatible_url=openai_compatible_url_input,
             openai_compatible_api_key=openai_compatible_api_key_input,
+            openai_compatible_streaming=_persisted_openai_compatible_streaming(),
+            cf_bypass_enabled=bool(cf_bypass_enabled_val),
+            cf_bypass_mode=(
+                cf_bypass_mode_val
+                if cf_bypass_mode_val in ("auto", "curl_cffi", "stealth")
+                else "auto"
+            ),
+            cf_bypass_headless=bool(cf_bypass_headless_val),
+            cf_bypass_timeout=int(cf_bypass_timeout_val or 90),
+            cf_bypass_proxies=str(cf_bypass_proxy_val or ""),
         ),
         llm_settings=UITranslationLLMSettings(
             model_name=config_model_name,
@@ -1126,6 +1159,11 @@ def handle_save_config_click(*args: Any) -> str:
         or_key,
         comp_url,
         comp_key,
+        cf_bypass_enabled_val,
+        cf_bypass_mode_val,
+        cf_bypass_headless_val,
+        cf_bypass_timeout_val,
+        cf_bypass_proxy_val,
         model,
         temp,
         tp,
@@ -1348,6 +1386,16 @@ def handle_save_config_click(*args: Any) -> str:
             openrouter_api_key=or_key,
             openai_compatible_url=comp_url,
             openai_compatible_api_key=comp_key,
+            openai_compatible_streaming=_persisted_openai_compatible_streaming(),
+            cf_bypass_enabled=bool(cf_bypass_enabled_val),
+            cf_bypass_mode=(
+                cf_bypass_mode_val
+                if cf_bypass_mode_val in ("auto", "curl_cffi", "stealth")
+                else "auto"
+            ),
+            cf_bypass_headless=bool(cf_bypass_headless_val),
+            cf_bypass_timeout=int(cf_bypass_timeout_val or 90),
+            cf_bypass_proxies=str(cf_bypass_proxy_val or ""),
         ),
         llm_settings=UITranslationLLMSettings(
             model_name=model,
@@ -1633,6 +1681,31 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
         gr.update(
             value=default_ui_state.provider_settings.openai_compatible_api_key,
             visible=compatible_visible,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.cf_bypass_enabled,
+            visible=True,
+        ),
+        gr.update(
+            value=(
+                default_ui_state.provider_settings.cf_bypass_mode
+                if default_ui_state.provider_settings.cf_bypass_mode
+                in ("auto", "curl_cffi", "stealth")
+                else "auto"
+            ),
+            visible=default_ui_state.provider_settings.cf_bypass_enabled,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.cf_bypass_headless,
+            visible=default_ui_state.provider_settings.cf_bypass_enabled,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.cf_bypass_timeout,
+            visible=default_ui_state.provider_settings.cf_bypass_enabled,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.cf_bypass_proxies,
+            visible=default_ui_state.provider_settings.cf_bypass_enabled,
         ),
         gr.update(choices=default_models_choices, value=default_model_name),
         gr.update(

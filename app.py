@@ -56,6 +56,18 @@ def main():
         "--cpu", action="store_true", help="Force CPU usage even if CUDA is available"
     )
     parser.add_argument(
+        "--share",
+        action="store_true",
+        help="Create a public gradio.live link for the web UI (useful on Colab "
+        "and other remote hosts; off by default)",
+    )
+    parser.add_argument(
+        "--lan",
+        action="store_true",
+        help="Expose the web UI on all network interfaces so other devices on "
+        "the LAN can reach it (off by default)",
+    )
+    parser.add_argument(
         "--hf-cache",
         action="store_true",
         help="Store Hugging Face models in the default HF cache instead of ./models",
@@ -143,6 +155,8 @@ def main():
     app.launch(
         inbrowser=args.open_browser,
         server_port=args.port,
+        server_name="0.0.0.0" if args.lan else None,
+        share=args.share or None,
         show_error=True,
         favicon_path=favicon,
         **layout.get_launch_kwargs(),

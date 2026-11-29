@@ -1140,6 +1140,113 @@ def create_layout(
                                 elem_id="config_model_name",
                                 allow_custom_value=True,
                             )
+
+                            # Cloudflare Bypass (applies to every provider's
+                            # endpoint; most useful for OpenAI-Compatible URLs
+                            # behind Cloudflare protection)
+                            cf_bypass_enabled_checkbox = gr.Checkbox(
+                                label="Cloudflare Bypass",
+                                value=bool(
+                                    saved_settings.get(
+                                        "cf_bypass_enabled",
+                                        settings_manager.DEFAULT_SETTINGS.get(
+                                            "cf_bypass_enabled", False
+                                        ),
+                                    )
+                                ),
+                                info=(
+                                    "Route LLM requests through the Cloudflare bypass "
+                                    "layer: browser TLS fingerprint impersonation, "
+                                    "persistent cf_clearance cookies, session rotation, "
+                                    "and a stealth-browser fallback. Use for endpoints "
+                                    "protected by Cloudflare (403/503 challenge pages, "
+                                    "Turnstile, 522/524 errors)."
+                                ),
+                                elem_id="cf_bypass_enabled",
+                            )
+                            with gr.Group(
+                                visible=bool(
+                                    saved_settings.get(
+                                        "cf_bypass_enabled",
+                                        settings_manager.DEFAULT_SETTINGS.get(
+                                            "cf_bypass_enabled", False
+                                        ),
+                                    )
+                                )
+                            ) as cf_bypass_options_group:
+                                cf_bypass_mode_radio = gr.Radio(
+                                    choices=["auto", "curl_cffi", "stealth"],
+                                    value=saved_settings.get(
+                                        "cf_bypass_mode",
+                                        settings_manager.DEFAULT_SETTINGS.get(
+                                            "cf_bypass_mode", "auto"
+                                        ),
+                                    ),
+                                    label="Bypass Mode",
+                                    info=(
+                                        "auto: layered (TLS impersonation, rotation, "
+                                        "stealth browser escalation). curl_cffi: TLS "
+                                        "fingerprint impersonation only, never launches "
+                                        "a browser. stealth: every request runs inside "
+                                        "the stealth browser (slowest, toughest)."
+                                    ),
+                                    elem_id="cf_bypass_mode",
+                                )
+                                cf_bypass_headless_checkbox = gr.Checkbox(
+                                    label="Stealth Headless Mode",
+                                    value=bool(
+                                        saved_settings.get(
+                                            "cf_bypass_headless",
+                                            settings_manager.DEFAULT_SETTINGS.get(
+                                                "cf_bypass_headless", True
+                                            ),
+                                        )
+                                    ),
+                                    info=(
+                                        "On: the stealth browser runs headless. Off: it "
+                                        "renders fully on a virtual display (Linux) or a "
+                                        "visible window, which some challenges and manual "
+                                        "CAPTCHA solving require."
+                                    ),
+                                    elem_id="cf_bypass_headless",
+                                )
+                                cf_bypass_timeout_input = gr.Number(
+                                    label="Stealth Solve Timeout (seconds)",
+                                    value=saved_settings.get(
+                                        "cf_bypass_timeout",
+                                        settings_manager.DEFAULT_SETTINGS.get(
+                                            "cf_bypass_timeout", 90
+                                        ),
+                                    ),
+                                    precision=0,
+                                    minimum=15,
+                                    maximum=600,
+                                    info=(
+                                        "How long the stealth browser waits for a "
+                                        "Cloudflare challenge to clear before giving up "
+                                        "on that solve attempt."
+                                    ),
+                                    elem_id="cf_bypass_timeout",
+                                )
+                                cf_bypass_proxy_input = gr.Textbox(
+                                    label="Bypass Proxies (Optional)",
+                                    placeholder=(
+                                        "http://user:pass@proxy:8080, socks5://127.0.0.1:9050"
+                                    ),
+                                    type="text",
+                                    value=saved_settings.get(
+                                        "cf_bypass_proxies",
+                                        settings_manager.DEFAULT_SETTINGS.get(
+                                            "cf_bypass_proxies", ""
+                                        ),
+                                    ),
+                                    info=(
+                                        "Comma-separated proxy URLs. Sessions rotate "
+                                        "through them when the endpoint blocks an IP. "
+                                        "Leave empty to connect directly."
+                                    ),
+                                    elem_id="cf_bypass_proxies",
+                                )
                             (
                                 _initial_reasoning_effort_visible,
                                 _initial_reasoning_effort_choices,
@@ -2546,6 +2653,11 @@ def create_layout(
             openrouter_api_key,
             openai_compatible_url_input,
             openai_compatible_api_key_input,
+            cf_bypass_enabled_checkbox,
+            cf_bypass_mode_radio,
+            cf_bypass_headless_checkbox,
+            cf_bypass_timeout_input,
+            cf_bypass_proxy_input,
             config_model_name,
             temperature,
             top_p,
@@ -2693,6 +2805,11 @@ def create_layout(
             openrouter_api_key,
             openai_compatible_url_input,
             openai_compatible_api_key_input,
+            cf_bypass_enabled_checkbox,
+            cf_bypass_mode_radio,
+            cf_bypass_headless_checkbox,
+            cf_bypass_timeout_input,
+            cf_bypass_proxy_input,
             config_model_name,
             temperature,
             top_p,
@@ -2840,6 +2957,11 @@ def create_layout(
             openrouter_api_key,
             openai_compatible_url_input,
             openai_compatible_api_key_input,
+            cf_bypass_enabled_checkbox,
+            cf_bypass_mode_radio,
+            cf_bypass_headless_checkbox,
+            cf_bypass_timeout_input,
+            cf_bypass_proxy_input,
             config_model_name,
             temperature,
             top_p,
@@ -3603,6 +3725,14 @@ def create_layout(
             fn=lambda enabled: gr.update(visible=enabled),
             inputs=batch_terminology_memory,
             outputs=batch_glossary_file,
+            queue=False,
+        )
+
+        # Cloudflare Bypass toggle reveals its advanced options
+        cf_bypass_enabled_checkbox.change(
+            fn=lambda enabled: gr.update(visible=enabled),
+            inputs=cf_bypass_enabled_checkbox,
+            outputs=cf_bypass_options_group,
             queue=False,
         )
         # Pick up glossaries created by batches since the page loaded

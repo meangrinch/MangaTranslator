@@ -20,7 +20,6 @@ from typing import Any
 
 from utils.cf_bypass.settings import (
     CHROME_PROFILES,
-    FIREFOX_PROFILES,
     chrome_profiles,
     firefox_profiles,
 )

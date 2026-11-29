@@ -92,6 +92,11 @@ class TranslationConfig:
     openrouter_api_key: str = ""
     openai_compatible_url: str = "http://localhost:8080/v1"
     openai_compatible_api_key: str | None = ""
+    # SSE streaming for the OpenAI-Compatible endpoint: tokens flow back as
+    # they are generated, so Cloudflare-fronted providers (HTTP 524 "origin
+    # timeout") never cut a silent long generation. Endpoints that reject
+    # streaming fall back to a normal request automatically.
+    openai_compatible_streaming: bool = True
     model_name: str = "gemini-4-argon"
     provider_models: dict[str, str | None] = field(default_factory=dict)
     temperature: float = float(_DEFAULT_SAMPLING["temperature"])
@@ -132,6 +137,14 @@ class TranslationConfig:
     ocr_correction: bool = False
     force_cache_translations: bool = False
     ocr_method: str = "LLM"  # "LLM", "baberu-ocr", "hayai-ocr-v2.5-nova", "manga-ocr", or "paddleocr-vl-1.6"
+    # Cloudflare bypass for endpoints behind Cloudflare (WAF/Turnstile/CAPTCHA).
+    # Off = plain requests, no overhead. "auto" mode layers curl_cffi TLS
+    # impersonation, session/cookie rotation and a Camoufox stealth fallback.
+    cf_bypass_enabled: bool = False
+    cf_bypass_mode: str = "auto"  # "auto", "curl_cffi", or "stealth"
+    cf_bypass_headless: bool = True  # False = virtual display/visible window
+    cf_bypass_timeout: int = 90  # Seconds to wait for a stealth challenge solve
+    cf_bypass_proxies: str = ""  # Comma-separated proxy URLs, rotated per session
     request_coordinator: Any | None = None
 
 

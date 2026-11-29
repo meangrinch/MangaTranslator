@@ -1088,11 +1088,11 @@ def _translate_or_error_texts(
         and t.strip() not in INVALID_TRANSLATION_VALUES
     ]
     if image_count and not valid_translations:
-        # Keep the provider error in batch failure reports and retry logs.
+        # Surface the root cause (e.g. an exhausted HTTP 524 retry chain)
+        # instead of only the generic sentinel, so batch failure reports and
+        # retry logs carry the actionable error.
         if noncritical_error:
-            raise TranslationError(
-                f"All bubbles failed. Last error: {noncritical_error}"
-            )
+            raise TranslationError(f"All bubbles failed. Last error: {noncritical_error}")
         raise TranslationError("All bubbles failed.")
     return texts, ocr_texts
 

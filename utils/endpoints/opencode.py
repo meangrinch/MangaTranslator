@@ -66,7 +66,10 @@ def call_opencode_endpoint(
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
-        # OpenCode asks clients to identify themselves instead of sending a library default
+        # OpenCode asks clients to identify themselves instead of sending a
+        # library default.  (When the Cloudflare bypass is active this header
+        # is dropped by the transport so the session's browser identity -
+        # which the cf_clearance cookie is bound to - stays consistent.)
         "User-Agent": "MangaTranslator",
     }
 

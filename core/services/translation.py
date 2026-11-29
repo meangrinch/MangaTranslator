@@ -34,6 +34,7 @@ from core.terminology import (
     split_new_terms,
 )
 from utils.cancellation import active_manager, pin_thread, raise_if_cancelled
+from utils.cf_bypass import configure_bypass
 from utils.endpoints import (
     call_anthropic_endpoint,
     call_deepseek_endpoint,
@@ -901,6 +902,10 @@ def _call_llm_endpoint(
             prompt_cache_key,
         )
 
+    # Keep the Cloudflare bypass layer in sync with the user's settings
+    # (cheap no-op when nothing changed); applies to every provider.
+    configure_bypass(config, debug=debug)
+
     if provider == "OpenAI-Compatible":
         # Reached by URL rather than by key, which is optional
         if not config.openai_compatible_url:
@@ -909,6 +914,11 @@ def _call_llm_endpoint(
         provider_args = {
             "base_url": config.openai_compatible_url,
             "api_key": config.openai_compatible_api_key,
+            # SSE streaming keeps bytes flowing through Cloudflare-fronted
+            # endpoints (avoids HTTP 524 on long whole-page generations)
+            "streaming": bool(
+                getattr(config, "openai_compatible_streaming", True)
+            ),
         }
     elif provider in _PROVIDER_ENDPOINTS:
         key_field, key_label, endpoint = _PROVIDER_ENDPOINTS[provider]

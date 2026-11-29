@@ -15,6 +15,50 @@ By default they are saved to `models/`. Launch with `--hf-cache` (e.g., `python 
 - **CLI:** Pass keys/URLs as flags or via environment variables
 - **OpenAI-Compatible:** Supports local endpoints (e.g., `http://localhost:8080/v1`) and Azure OpenAI endpoints (e.g., `https://<resource>.openai.azure.com`)
 
+### Cloudflare Bypass
+
+Many third-party OpenAI-Compatible providers and reverse proxies put Cloudflare (WAF, Turnstile, CAPTCHA) in front of their endpoint. Plain HTTP clients are then detected as bots and blocked (HTTP 403/503 challenge pages, 522/524 errors). The optional **Cloudflare Bypass** layer routes every LLM request through browser-impersonating transports instead:
+
+- **On/Off toggle:** enable or disable at any time in *Config → Translation → Cloudflare Bypass* (web UI), with `--cf-bypass` (CLI), or via the `cf_bypass_enabled` key in `config.json`. When off, requests use the standard HTTP client with zero added overhead.
+- **Multi-layer strategy:**
+  - *TLS fingerprint impersonation* via [curl_cffi](https://github.com/lexiforest/curl_cffi) - the client replays a real Chrome/Firefox TLS fingerprint (JA3/JA4) with a matching User-Agent. The bypass layer owns the User-Agent: per-request UA headers (e.g. a provider asking clients to identify themselves) are dropped so the UA, fingerprint and clearance cookie stay bound to one identity.
+  - *Cookie & header management* - `cf_clearance` / `__cf_bm` cookies are captured (host-domain matched, so Turnstile iframe cookies are never replayed to the API host), stored on disk (`~/MangaTranslator/cf_bypass_state.json`) and reused across runs; the User-Agent stays consistent within a session.
+  - *WAF/CAPTCHA/IP-block handling* - randomized backoff, session rotation (new fingerprint + next proxy from `cf_bypass_proxies`; a trimmed proxy list wraps instead of erroring), a one-shot last-chance stealth solve on the final retry, and escalating cooldowns when an endpoint stays blocked (no request spamming).
+- **Stealth mode (Camoufox):** in `auto` mode, challenges that survive the cheap layers are solved with a [Camoufox](https://github.com/daijro/camoufox) stealth browser (`humanize=True`, consistent OS/browser fingerprint, one profile per session). The harvested clearance cookie is grafted back onto the fast transport; proxy credentials embedded in the URL are passed correctly. As a last resort the request itself runs inside the live browser page via `fetch()` (authenticated GETs included), and a successful in-browser fetch grafts its clearance back so later requests return to the fast transports. Install it with:
+
+  ```bash
+  pip install ".[stealth]"
+  python -m camoufox fetch
+  ```
+
+  With `--no-cf-bypass-headless` the browser renders fully (virtual display on Linux, visible window on desktops), which some challenges - and manual CAPTCHA solving - require.
+
+**Bypass modes:** `auto` (layered escalation, recommended) · `curl_cffi` (TLS impersonation only, never launches a browser) · `stealth` (every request runs inside the stealth browser; slowest but toughest).
+
+**Config keys** (`config.json`, all under the flat root): `cf_bypass_enabled`, `cf_bypass_mode`, `cf_bypass_headless`, `cf_bypass_timeout`, `cf_bypass_proxies`. The layer applies to all providers' endpoints, not just OpenAI-Compatible.
+
+**CLI example:**
+
+```bash
+manga-translator --provider "OpenAI-Compatible" \
+  --openai-compatible-url "https://example.com/v1" \
+  --openai-compatible-api-key "sk-..." \
+  --cf-bypass --cf-bypass-mode auto
+```
+
+### SSE Streaming (HTTP 524 fix)
+
+Cloudflare-fronted OpenAI-Compatible providers (and similar reverse proxies) close the connection with **HTTP 524 "A timeout occurred"** when the origin stays silent longer than the proxy's idle window (~100 seconds). A whole-page manga translation easily generates for that long, so a non-streaming request gets cut mid-generation and the tokens are billed but never returned.
+
+SSE streaming is the fix Cloudflare itself recommends, and it is **on by default** for the OpenAI-Compatible provider:
+
+- Requests are sent with `"stream": true`; tokens flow back as they are generated, so bytes keep moving through the proxy and the idle timeout is never hit (a multi-minute generation streams through untouched).
+- The stream is reassembled transparently into a normal `chat.completion` body (`utils/sse_stream.py`), so parsing, retries and the Cloudflare bypass layer all work unchanged on both streaming and non-streaming replies.
+- Transient failures are retried with backoff: **408** (request timeout) and the Cloudflare origin range **520/521/522/523/524/525/526** join the retryable statuses in both HTTP paths (`utils/endpoints/_http.py` and `utils/cf_bypass/detector.py`).
+- Endpoints that ignore `stream` (answering buffered JSON) are supported as-is, and endpoints that reject it with a 400 are retried once without streaming automatically.
+
+**Config keys:** `openai_compatible_streaming` (`true` by default) in `config.json`, or `--openai-compatible-streaming / --no-openai-compatible-streaming` on the CLI. Other providers are untouched.
+
 ### Environment Variables
 
 | Provider | Variable |

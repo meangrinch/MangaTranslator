@@ -9,6 +9,7 @@ from PIL import Image
 
 from core.config import env_api_key
 from core.llm_defaults import get_provider_sampling_defaults
+from utils.cf_bypass import bypass_enabled, configure_bypass, get_bypass_manager
 from utils.endpoints import openrouter_is_reasoning_model
 from utils.endpoints.openai_compatible import build_openai_compatible_url
 from utils.logging import log_message
@@ -1583,9 +1584,18 @@ def fetch_and_update_compatible_models(
             + "/models"
         )
 
-        response = requests.get(fetch_url, headers=headers, timeout=15)
-        response.raise_for_status()
-        data = response.json()
+        # Keep the bypass layer in sync with the saved settings so model
+        # fetching benefits from it too (same hosts as translation requests)
+        saved_settings = get_saved_settings()
+        configure_bypass(saved_settings, debug=verbose)
+        if bypass_enabled():
+            data = get_bypass_manager().get_json(
+                fetch_url, headers, timeout=20, label="Model list"
+            )
+        else:
+            response = requests.get(fetch_url, headers=headers, timeout=15)
+            response.raise_for_status()
+            data = response.json()
 
         all_models_data = data.get("data")
         if not all_models_data or not isinstance(all_models_data, list):

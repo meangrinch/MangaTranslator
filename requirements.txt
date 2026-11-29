@@ -1,3 +1,4 @@
+curl_cffi>=0.7.0
 diffusers>=0.42.0
 fonttools>=4.56.0
 gradio>=6.30.0,<7

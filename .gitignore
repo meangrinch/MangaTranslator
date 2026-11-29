@@ -1,38 +1,52 @@
 # Python
 __pycache__/
 *.py[cod]
+*$py.class
 *.egg-info/
+.eggs/
 /build/
 /dist/
 
-# Environments
+# Environments & secrets
 /venv/
 /.venv/
+/env/
 /runtime/
 /deps/
 .env
 .env.*
 !.env.example
 /config.json
+cf_bypass_state.json
+cf_bypass_state.json.tmp
 
-# Tool caches
+# Tool caches & test coverage
 /.pytest_cache/
 /.ruff_cache/
+/.mypy_cache/
+.coverage
+.coverage.*
+/htmlcov/
 .ipynb_checkpoints/
 
 # Editors and OS
 /.vscode/
 /.idea/
+*.swp
+*.swo
 .DS_Store
 Thumbs.db
+desktop.ini
 
 # Local launchers
 start-webui.bat
 start-webui.sh
 
-# Output, logs, and scratch
+# Output, Gradio runtime, logs, and scratch
 /output/
 /.scratch/
+/.gradio/
+/flagged/
 *.log
 
 # Models (downloaded at runtime)

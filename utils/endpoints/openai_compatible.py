@@ -2,7 +2,7 @@ import json
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from utils.exceptions import ValidationError
+from utils.exceptions import TranslationError, ValidationError
 from utils.logging import log_message
 from utils.model_metadata import (
     is_azure_url,
@@ -186,6 +186,7 @@ def call_openai_compatible_endpoint(
     timeout: int = 480,
     max_retries: int = 5,
     base_delay: float = 1.0,
+    streaming: bool = True,
 ) -> str | None:
     """
     Calls a generic or Azure OpenAI-Compatible Chat Completions API endpoint and handles retries.
@@ -203,6 +204,10 @@ def call_openai_compatible_endpoint(
         timeout (int): Request timeout in seconds.
         max_retries (int): Maximum number of retries for rate limiting errors.
         base_delay (float): Initial delay for retries in seconds.
+        streaming (bool): Ask the server to stream the completion (SSE). Streaming keeps bytes
+                          flowing through Cloudflare-fronted providers, which otherwise cut a
+                          silent long generation with HTTP 524 after ~100 seconds. A server that
+                          rejects streaming is retried once without it.
 
     Returns:
         Optional[str]: The raw text content from the API response if successful,
@@ -272,19 +277,60 @@ def call_openai_compatible_endpoint(
 
     payload = {k: v for k, v in payload.items() if v is not None}
 
-    return post_with_retries(
-        url,
-        headers,
-        payload,
-        lambda result: read_chat_reply(result, "OpenAI-Compatible", debug),
-        label="OpenAI-Compatible",
-        debug=debug,
-        timeout=timeout,
-        max_retries=max_retries,
-        base_delay=base_delay,
-        status_hints={
-            400: "Check payload",
-            401: "Check API key if provided",
-            403: "Permission denied",
-        },
-    )
+    status_hints = {
+        400: "Check payload",
+        401: "Check API key if provided",
+        403: "Permission denied",
+    }
+
+    if streaming:
+        # SSE streaming: tokens flow back as they are generated, so a
+        # Cloudflare-fronted provider never hits its ~100 s origin idle
+        # timeout (HTTP 524) mid-generation. Both HTTP stacks reassemble
+        # the stream into a normal completion body.
+        payload["stream"] = True
+
+    try:
+        return post_with_retries(
+            url,
+            headers,
+            payload,
+            lambda result: read_chat_reply(result, "OpenAI-Compatible", debug),
+            label="OpenAI-Compatible",
+            debug=debug,
+            timeout=timeout,
+            max_retries=max_retries,
+            base_delay=base_delay,
+            status_hints=status_hints,
+        )
+    except TranslationError as e:
+        if not streaming or not _is_streaming_rejection(e):
+            raise
+        # A small minority of OpenAI-compatible servers answer ``stream``
+        # with a 400 instead of ignoring it. Retry once without streaming;
+        # the provider then works as before this feature existed.
+        log_message(
+            "OpenAI-Compatible endpoint rejected SSE streaming; "
+            "retrying without streaming (long requests behind Cloudflare "
+            "may then hit HTTP 524 timeouts)",
+            always_print=True,
+        )
+        payload.pop("stream", None)
+        return post_with_retries(
+            url,
+            headers,
+            payload,
+            lambda result: read_chat_reply(result, "OpenAI-Compatible", debug),
+            label="OpenAI-Compatible",
+            debug=debug,
+            timeout=timeout,
+            max_retries=max_retries,
+            base_delay=base_delay,
+            status_hints=status_hints,
+        )
+
+
+def _is_streaming_rejection(error: TranslationError) -> bool:
+    """Whether an error says the server refused the ``stream`` parameter."""
+    message = str(error).lower()
+    return "status 400" in message and "stream" in message

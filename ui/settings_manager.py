@@ -148,6 +148,14 @@ DEFAULT_SETTINGS = {
     "openrouter_api_key": "",
     "openai_compatible_url": "http://localhost:8080/v1",
     "openai_compatible_api_key": "",
+    # SSE streaming for OpenAI-Compatible endpoints (avoids Cloudflare 524)
+    "openai_compatible_streaming": True,
+    # Cloudflare bypass for LLM endpoints behind Cloudflare protection
+    "cf_bypass_enabled": False,
+    "cf_bypass_mode": "auto",  # "auto", "curl_cffi", or "stealth"
+    "cf_bypass_headless": True,
+    "cf_bypass_timeout": 90,
+    "cf_bypass_proxies": "",
     "model_name": (
         PROVIDER_MODELS[DEFAULT_PROVIDER][0]
         if PROVIDER_MODELS[DEFAULT_PROVIDER]
@@ -348,6 +356,13 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "openrouter_api_key",
     "openai_compatible_url",
     "openai_compatible_api_key",
+    "openai_compatible_streaming",
+    # Cloudflare bypass
+    "cf_bypass_enabled",
+    "cf_bypass_mode",
+    "cf_bypass_headless",
+    "cf_bypass_timeout",
+    "cf_bypass_proxies",
     # Translation behavior / LLM options
     "input_language",
     "output_language",
@@ -501,6 +516,7 @@ def save_config(incoming_settings: dict[str, Any]):
         all_defaults = {**DEFAULT_SETTINGS, **DEFAULT_BATCH_SETTINGS}
         known_keys.add("openai_compatible_url")
         known_keys.add("openai_compatible_api_key")
+        known_keys.add("openai_compatible_streaming")
         known_keys.add("translation_mode")
 
         config_to_write = {}

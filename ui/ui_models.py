@@ -67,6 +67,14 @@ class UITranslationProviderSettings:
     openrouter_api_key: str | None = ""
     openai_compatible_url: str = "http://localhost:8080/v1"
     openai_compatible_api_key: str | None = ""
+    # SSE streaming for the OpenAI-Compatible endpoint (HTTP 524 avoidance)
+    openai_compatible_streaming: bool = True
+    # Cloudflare bypass (applies to every provider's endpoint)
+    cf_bypass_enabled: bool = False
+    cf_bypass_mode: str = "auto"  # "auto", "curl_cffi", or "stealth"
+    cf_bypass_headless: bool = True
+    cf_bypass_timeout: int = 90
+    cf_bypass_proxies: str = ""
 
 
 @dataclass
@@ -285,6 +293,12 @@ class UIConfigState:
             "openrouter_api_key": self.provider_settings.openrouter_api_key,
             "openai_compatible_url": self.provider_settings.openai_compatible_url,
             "openai_compatible_api_key": self.provider_settings.openai_compatible_api_key,
+            "openai_compatible_streaming": self.provider_settings.openai_compatible_streaming,
+            "cf_bypass_enabled": self.provider_settings.cf_bypass_enabled,
+            "cf_bypass_mode": self.provider_settings.cf_bypass_mode,
+            "cf_bypass_headless": self.provider_settings.cf_bypass_headless,
+            "cf_bypass_timeout": self.provider_settings.cf_bypass_timeout,
+            "cf_bypass_proxies": self.provider_settings.cf_bypass_proxies,
             "model_name": self.llm_settings.model_name,
             "temperature": self.llm_settings.temperature,
             "top_p": self.llm_settings.top_p,
@@ -629,6 +643,27 @@ class UIConfigState:
                 openai_compatible_api_key=data.get(
                     "openai_compatible_api_key", defaults["openai_compatible_api_key"]
                 ),
+                openai_compatible_streaming=bool(
+                    data.get(
+                        "openai_compatible_streaming",
+                        defaults.get("openai_compatible_streaming", True),
+                    )
+                ),
+                cf_bypass_enabled=data.get(
+                    "cf_bypass_enabled", defaults.get("cf_bypass_enabled", False)
+                ),
+                cf_bypass_mode=data.get(
+                    "cf_bypass_mode", defaults.get("cf_bypass_mode", "auto")
+                ),
+                cf_bypass_headless=data.get(
+                    "cf_bypass_headless", defaults.get("cf_bypass_headless", True)
+                ),
+                cf_bypass_timeout=data.get(
+                    "cf_bypass_timeout", defaults.get("cf_bypass_timeout", 90)
+                ),
+                cf_bypass_proxies=data.get(
+                    "cf_bypass_proxies", defaults.get("cf_bypass_proxies", "")
+                ),
             ),
             llm_settings=UITranslationLLMSettings(
                 model_name=data.get("model_name"),
@@ -866,6 +901,12 @@ def map_ui_to_backend_config(
         openrouter_api_key=ui_state.provider_settings.openrouter_api_key or "",
         openai_compatible_url=ui_state.provider_settings.openai_compatible_url,
         openai_compatible_api_key=ui_state.provider_settings.openai_compatible_api_key,
+        openai_compatible_streaming=ui_state.provider_settings.openai_compatible_streaming,
+        cf_bypass_enabled=ui_state.provider_settings.cf_bypass_enabled,
+        cf_bypass_mode=ui_state.provider_settings.cf_bypass_mode,
+        cf_bypass_headless=ui_state.provider_settings.cf_bypass_headless,
+        cf_bypass_timeout=ui_state.provider_settings.cf_bypass_timeout,
+        cf_bypass_proxies=ui_state.provider_settings.cf_bypass_proxies,
         model_name=ui_state.llm_settings.model_name or "",
         temperature=ui_state.llm_settings.temperature,
         top_p=ui_state.llm_settings.top_p,

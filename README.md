@@ -82,6 +82,7 @@ One-click app that translates manga, manhwa, manhua, and comics using ML models.
 - **Detection**: Speech bubble and outside-bubble text detection (YOLO, SAM 2.1/3)
 - **Cleaning**: Inpaint speech bubbles and background text (Fibo 2.0, FLUX.3 Image Klein, Qwen-Image 2.1, FLUX.2 Klein, FLUX.1 Kontext, LaMa, or OpenCV)
 - **Translation**: OCR and translation supporting 60+ languages (cloud API or local LLM)
+- **Cloudflare Bypass**: Optional bypass layer for LLM endpoints behind Cloudflare (TLS fingerprint impersonation via curl_cffi, persistent cf_clearance cookies, session/IP rotation, and a Camoufox stealth-browser fallback) - see [Configuration](docs/CONFIGURATION.md#cloudflare-bypass)
 - **Rendering**: Custom text rendering with alignment, word wrap, and custom font packs
 - **Upscaling**: Text region and full-page artwork upscaling (2x-AnimeSharpV4)
 - **Configuration**: Flexible controls to adapt to diverse page layouts and fine-tune output quality

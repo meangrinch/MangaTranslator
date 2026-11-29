@@ -23,6 +23,9 @@ manga-translator-web = "app:main"
 
 [project.optional-dependencies]
 dev = ["ruff", "pytest"]
+# Cloudflare bypass stealth layer (Camoufox browser); the base curl_cffi
+# impersonation layer is a regular dependency in requirements.txt
+stealth = ["camoufox[geoip]>=0.4.0", "PyVirtualDisplay>=3.0"]
 
 [tool.ruff]
 target-version = "py311"
