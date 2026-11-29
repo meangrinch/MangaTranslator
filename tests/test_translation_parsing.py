@@ -1,4 +1,5 @@
 import base64
+import json
 from types import SimpleNamespace
 
 import cv2
@@ -147,6 +148,11 @@ def test_endpoint_keeps_labels_next_to_their_images(monkeypatch):
 
         def json(self):
             return {"choices": [{"message": {"content": "ok"}}]}
+
+        @property
+        def text(self):
+            # Streaming callers read the body as text before parsing
+            return json.dumps({"choices": [{"message": {"content": "ok"}}]})
 
     def fake_post(url, json=None, **kwargs):
         sent.update(json)
