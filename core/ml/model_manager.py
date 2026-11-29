@@ -19,7 +19,21 @@ from transformers import (
 )
 from ultralytics import YOLO
 
-from core.device import empty_cache, get_best_device, get_best_dtype, get_device_info
+from core.device import (
+    empty_cache,
+    get_best_device,
+    get_best_dtype,
+    get_device_info,
+    gpu_profile,
+)
+from core.ml.osb_presets import (
+    classify_osb_error,
+    describe_plan,
+    low_vram_mode,
+    model_family,
+    next_osb_fallback,
+    plan_osb_load,
+)
 from core.ml.rtdetr_adapter import RTDetrYOLOAdapter
 from core.ml.sdcpp_server import SDCppServerManager
 from utils.cancellation import raise_if_cancelled
@@ -168,10 +182,17 @@ class ModelManager:
                 self.model_paths[ModelType.SDCPP_SERVER]
             )
 
-            # Serializes Flux pipeline inference across threads (CPU offload is not thread-safe)
-            self.flux_inference_lock = threading.Lock()
+            # Serializes Flux pipeline inference across threads (CPU offload is not thread-safe).
+            # Reentrant: an OSB fallback unloads (which stops the sd.cpp server under
+            # this lock) while the failed inference still holds it.
+            self.flux_inference_lock = threading.RLock()
             # SAM-TS-L sits in RAM after park_text_sam until load_text_sam returns it
             self._text_sam_parked = False
+            # OSB SDNQ presets: session fallback overrides and last plan per model key
+            self._osb_overrides = {}
+            self._osb_plans = {}
+            # Flux.2 Klein prompt embeddings encoded before a load without its text encoder
+            self._osb_prompt_embeds = {}
 
             self._initialized = True
             log_message(
@@ -1634,19 +1655,24 @@ class ModelManager:
         self,
         model_type: ModelType,
         variant: str,
-        low_vram: bool = False,
+        low_vram: bool | str = False,
         verbose: bool = False,
+        prompt: str | None = None,
     ):
         """Load a Flux.2 Klein model pipeline using SDNQ quantization.
 
-        Both 4B and 9B use Disty0's SDNQ 4-bit quantized models.
-        Supports AMD, Intel ARC, and NVIDIA GPUs with INT8 MatMul optimization.
+        NVIDIA GPUs get a GPU-first preset (core.ml.osb_presets): the prompt is
+        encoded by the text encoder alone on the GPU, then the transformer and
+        VAE load straight into VRAM (8-bit where it fits). Other GPUs (AMD,
+        Intel ARC, Apple) load Disty0's 4-bit model with the default dtype.
 
         Args:
             model_type: ModelType.FLUX_KLEIN_9B_PIPELINE or FLUX_KLEIN_4B_PIPELINE
             variant: "9b" or "4b" for logging
-            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            low_vram: "auto", "on" or "off" (True means "on", False "off"); "on"
+                offloads the weights to system RAM (slower but lowest VRAM)
             verbose: Whether to print verbose logging
+            prompt: The fixed prompt, encoded before the transformer loads
 
         Returns:
             The loaded Flux2KleinPipeline
@@ -1666,46 +1692,49 @@ class ModelManager:
                 from diffusers import Flux2KleinPipeline
                 from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
                 from sdnq.common import use_torch_compile as triton_is_available
-                from sdnq.loader import apply_sdnq_options_to_model
-
-                hf_info = self.model_hf_repos[model_type]
-                repo_id = hf_info["repo_id"]
-
-                log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
-                pipeline = Flux2KleinPipeline.from_pretrained(
-                    repo_id,
-                    dtype=self.dtype,
-                    cache_dir=self._hf_cache_dir(self.diffusers_cache_dir),
-                )
 
                 # Enable INT8 MatMul for GPU acceleration (AMD, Intel ARC, NVIDIA)
                 has_gpu = torch.cuda.is_available() or (
                     hasattr(torch, "xpu") and torch.xpu.is_available()
                 )
-                use_quantized_matmul = triton_is_available and has_gpu
-                if use_quantized_matmul:
-                    log_message(
-                        "Applying SDNQ INT8 MatMul optimization...", verbose=verbose
-                    )
-                pipeline.transformer = apply_sdnq_options_to_model(
-                    pipeline.transformer,
-                    dtype=self.dtype,
-                    use_quantized_matmul=use_quantized_matmul,
+                model_key = f"flux_klein_{variant}"
+                plan = self._plan_osb_load(
+                    model_key,
+                    low_vram,
+                    triton_is_available and has_gpu,
+                    verbose,
+                    use_gpu_preset=bool(prompt),
                 )
-                pipeline.text_encoder = apply_sdnq_options_to_model(
-                    pipeline.text_encoder,
-                    dtype=self.dtype,
-                    use_quantized_matmul=use_quantized_matmul,
-                )
+                repo_id = plan["repo_id"]
+                cache_dir = self._hf_cache_dir(self.diffusers_cache_dir)
 
-                if low_vram:
-                    log_message(
-                        "Using sequential CPU offload (low VRAM mode)...",
+                log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
+                if plan["gpu_class"] is None:
+                    pipeline = Flux2KleinPipeline.from_pretrained(
+                        repo_id, dtype=plan["dtypes"]["default"], cache_dir=cache_dir
+                    )
+                    self._apply_osb_sdnq(
+                        plan,
+                        ("transformer", pipeline.transformer),
+                        ("text_encoder", pipeline.text_encoder),
                         verbose=verbose,
                     )
-                    pipeline.enable_sequential_cpu_offload()
+                    if plan["offload"] == "lowest":
+                        log_message(
+                            "Using sequential CPU offload (low VRAM mode)...",
+                            verbose=verbose,
+                        )
+                        pipeline.enable_sequential_cpu_offload()
+                    elif plan["offload"] == "model":
+                        pipeline.enable_model_cpu_offload()
+                    else:
+                        pipeline.to(self.device)
                 else:
-                    pipeline.enable_model_cpu_offload()
+                    pipeline = self._build_flux_klein_pipeline(
+                        plan, prompt, cache_dir, verbose
+                    )
+                if plan["vae_tiling"]:
+                    pipeline.vae.enable_tiling()
 
                 self.models[model_type] = pipeline
                 log_message(
@@ -1723,34 +1752,255 @@ class ModelManager:
                     f"Failed to load Flux.2 Klein {variant.upper()} model: {e}"
                 ) from e
 
-    def load_flux_klein_9b(self, low_vram: bool = False, verbose: bool = False):
-        """Load Flux.2 Klein 9B pipeline with FP8 transformer.
+    def _build_flux_klein_pipeline(self, plan, prompt, cache_dir, verbose=False):
+        """Encode the prompt, then assemble Flux2KleinPipeline without a text encoder.
 
-        Note: Requires HuggingFace token with access to gated repo.
-
-        Args:
-            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
-            verbose: Whether to print verbose logging
-
-        Returns:
-            Flux2KleinPipeline instance
+        Loading per subfolder also covers repos that ship only a
+        modular_model_index.json (the 8-bit 4B repo).
         """
-        return self._load_flux_klein(
-            ModelType.FLUX_KLEIN_9B_PIPELINE, "9b", low_vram=low_vram, verbose=verbose
+        from diffusers import (
+            AutoencoderKLFlux2,
+            FlowMatchEulerDiscreteScheduler,
+            Flux2KleinPipeline,
+            Flux2Transformer2DModel,
         )
 
-    def load_flux_klein_4b(self, low_vram: bool = False, verbose: bool = False):
-        """Load Flux.2 Klein 4B pipeline with FP8 transformer.
+        self._encode_osb_prompt(plan, prompt, cache_dir, verbose)
+        transformer, vae = self._load_osb_transformer_and_vae(
+            plan, Flux2Transformer2DModel, AutoencoderKLFlux2, cache_dir, verbose
+        )
+        scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(
+            plan["repo_id"], subfolder="scheduler", cache_dir=cache_dir
+        )
+        return Flux2KleinPipeline(
+            scheduler=scheduler,
+            vae=vae,
+            text_encoder=None,
+            tokenizer=None,
+            transformer=transformer,
+            is_distilled=True,
+        )
+
+    def _load_osb_transformer_and_vae(
+        self, plan, transformer_cls, vae_cls, cache_dir, verbose=False
+    ):
+        """Load the transformer and VAE straight into VRAM (no full copy in RAM).
+
+        With offload "lowest" the transformer stays in RAM and streams to the
+        GPU layer by layer; the small VAE always lives on the GPU.
+        """
+        dtypes = plan["dtypes"]
+        resident = plan["offload"] == "none"
+        transformer = transformer_cls.from_pretrained(
+            plan["repo_id"],
+            subfolder="transformer",
+            dtype=dtypes.get("transformer", dtypes["default"]),
+            cache_dir=cache_dir,
+            device_map=str(self.device) if resident else None,
+        )
+        self._apply_osb_sdnq(plan, ("transformer", transformer), verbose=verbose)
+        if not resident:
+            log_message(
+                "Offloading the transformer weights to system RAM (low VRAM)...",
+                always_print=True,
+            )
+            self._group_offload(transformer)
+        vae = vae_cls.from_pretrained(
+            plan["repo_id"],
+            subfolder="vae",
+            dtype=dtypes.get("vae", dtypes["default"]),
+            cache_dir=cache_dir,
+            device_map=str(self.device),
+        )
+        return transformer, vae
+
+    def _encode_osb_prompt(self, plan, prompt, cache_dir, verbose=False):
+        """Encode `prompt` with the text encoder alone, then free it.
+
+        The text encoder loads straight into VRAM (or, with te_offload, streams
+        from system RAM) and is gone before the transformer loads, so peak VRAM
+        is the larger of the two. The embeddings stay on CPU for
+        osb_prompt_embeds.
+        """
+        if not prompt:
+            raise ModelError(f"Encoding the {plan['model_key']} prompt needs a prompt.")
+        repo_id, dtypes = plan["repo_id"], plan["dtypes"]
+        offload = plan["te_offload"]
+        log_message(
+            "Encoding the prompt with the text encoder "
+            + ("offloaded to system RAM" if offload else "on the GPU")
+            + " before loading the transformer...",
+            always_print=True,
+        )
+        load_kwargs = {
+            "subfolder": "text_encoder",
+            "dtype": dtypes.get("text_encoder", dtypes["default"]),
+            "cache_dir": cache_dir,
+        }
+        if not offload:
+            load_kwargs["device_map"] = {"": self.device}
+        if model_family(plan["model_key"]) == "flux3":
+            from diffusers.modular_pipelines.flux3.encoders import (
+                Flux3DistilledTextEncoderStep,
+            )
+            from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
+
+            text_encoder = Qwen3VLForConditionalGeneration.from_pretrained(
+                repo_id, **load_kwargs
+            )
+            # Text only: the vision tower would just hold memory
+            del text_encoder.model.visual
+            tokenizer = AutoProcessor.from_pretrained(
+                repo_id, subfolder="text_encoder", cache_dir=cache_dir
+            )
+            encode = Flux3DistilledTextEncoderStep._get_qwen3_vl_prompt_embeds
+        else:
+            from diffusers import Flux2KleinPipeline
+            from transformers import Qwen2Tokenizer, Qwen3ForCausalLM
+
+            text_encoder = Qwen3ForCausalLM.from_pretrained(repo_id, **load_kwargs)
+            # The class model_index.json names; AutoTokenizer needs a config.json
+            tokenizer = Qwen2Tokenizer.from_pretrained(
+                repo_id, subfolder="tokenizer", cache_dir=cache_dir
+            )
+            encode = Flux2KleinPipeline._get_qwen3_prompt_embeds
+        try:
+            self._apply_osb_sdnq(plan, ("text_encoder", text_encoder))
+            if offload:
+                self._group_offload(text_encoder)
+            with torch.inference_mode():
+                prompt_embeds = encode(
+                    text_encoder, tokenizer, prompt, device=self.device
+                ).cpu()
+        finally:
+            del text_encoder
+            empty_cache(self.device)
+        self._osb_prompt_embeds[plan["model_key"]] = (prompt, prompt_embeds)
+
+    def osb_prompt_embeds(self, model_key: str, prompt: str):
+        """CPU prompt embeddings encoded while loading `model_key`, or None."""
+        cached = self._osb_prompt_embeds.get(model_key)
+        return cached[1] if cached and cached[0] == prompt else None
+
+    def _plan_osb_load(
+        self, model_key, low_vram, quant_matmul_ok, verbose=False, *, use_gpu_preset=True
+    ):
+        """Plan an OSB SDNQ load for this device and remember it for fallbacks."""
+        # Existing callers can load a pipeline to encode their own prompts.
+        # Those pipelines must keep the text encoder attached.
+        profile = gpu_profile(self.device) if use_gpu_preset else None
+        plan = plan_osb_load(
+            model_key,
+            profile,
+            low_vram,
+            self._osb_overrides.get(model_key),
+            quant_matmul_ok=quant_matmul_ok,
+            generic_dtype=self.dtype,
+        )
+        self._osb_plans[model_key] = plan
+        log_message(
+            f"Load plan: {describe_plan(plan)}",
+            verbose=verbose,
+            always_print=profile is not None,
+        )
+        for warning in plan["warnings"]:
+            log_message(f"Warning: {warning}.", always_print=True)
+        if plan["gpu_class"] == "t4":
+            # FP16 matmuls accumulate in FP32 (T4 has no BF16 to fall back to)
+            torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+            if model_family(model_key) == "flux3":
+                log_message(
+                    "Note: Flux.3 Image Klein runs in FP32 on this GPU (its "
+                    "activations overflow FP16 and there is no native BF16), so "
+                    "each crop can take minutes. Flux.2 Klein 4B is faster.",
+                    always_print=True,
+                )
+        return plan
+
+    def osb_fallback(self, model_key, error, low_vram, during_load=False):
+        """Record the next safer load after `error`; None when nothing is left.
+
+        Returns a description for the log. The caller unloads and reloads; the
+        override lasts for the session.
+        """
+        plan = self._osb_plans.get(model_key)
+        if plan is None:
+            return None
+        kind = classify_osb_error(error)
+        if kind is None and during_load:
+            kind = "load"
+        step = next_osb_fallback(
+            kind, plan, self._osb_overrides.get(model_key), low_vram
+        )
+        if step is None:
+            if kind == "oom" and low_vram_mode(low_vram) == "off":
+                log_message(
+                    f"{model_key} ran out of VRAM and Low VRAM Mode is Off, so it "
+                    "will not offload to system RAM. Set Low VRAM Mode to Auto or "
+                    "On, or disable crop upscaling.",
+                    always_print=True,
+                )
+            return None
+        self._osb_overrides[model_key], description = step
+        if kind == "compile":
+            import torch._dynamo
+
+            torch._dynamo.config.disable = True  # SDNQ's compiled kernels run eager
+        return description
+
+    def _apply_osb_sdnq(self, plan, *named_modules, verbose: bool = False) -> None:
+        """Apply the plan's SDNQ options per component; sdnq updates in place."""
+        from sdnq.loader import apply_sdnq_options_to_model
+
+        if plan["sdnq"]["use_quantized_matmul"]:
+            log_message("Applying SDNQ INT8 MatMul optimization...", verbose=verbose)
+        dtypes = plan["dtypes"]
+        for name, module in named_modules:
+            if module is not None:
+                apply_sdnq_options_to_model(
+                    module, dtype=dtypes.get(name, dtypes["default"]), **plan["sdnq"]
+                )
+
+    def load_flux_klein_9b(
+        self, low_vram: bool | str = False, verbose: bool = False, prompt: str | None = None
+    ):
+        """Load the Flux.2 Klein 9B SDNQ pipeline.
 
         Args:
-            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            low_vram: "auto", "on" or "off" (True means "on", False "off")
             verbose: Whether to print verbose logging
+            prompt: Fixed prompt to encode up front if the preset needs it
 
         Returns:
             Flux2KleinPipeline instance
         """
         return self._load_flux_klein(
-            ModelType.FLUX_KLEIN_4B_PIPELINE, "4b", low_vram=low_vram, verbose=verbose
+            ModelType.FLUX_KLEIN_9B_PIPELINE,
+            "9b",
+            low_vram=low_vram,
+            verbose=verbose,
+            prompt=prompt,
+        )
+
+    def load_flux_klein_4b(
+        self, low_vram: bool | str = False, verbose: bool = False, prompt: str | None = None
+    ):
+        """Load the Flux.2 Klein 4B SDNQ pipeline.
+
+        Args:
+            low_vram: "auto", "on" or "off" (True means "on", False "off")
+            verbose: Whether to print verbose logging
+            prompt: Fixed prompt to encode up front if the preset needs it
+
+        Returns:
+            Flux2KleinPipeline instance
+        """
+        return self._load_flux_klein(
+            ModelType.FLUX_KLEIN_4B_PIPELINE,
+            "4b",
+            low_vram=low_vram,
+            verbose=verbose,
+            prompt=prompt,
         )
 
     def _apply_sdnq_options(self, models, verbose: bool = False) -> None:
@@ -1782,12 +2032,21 @@ class ModelManager:
                 use_stream=self.device.type == "cuda",
             )
 
-    def load_flux3_klein_sdnq(self, low_vram: bool = False, verbose: bool = False):
-        """Load the Flux.3 Image Klein SDNQ 4-bit modular pipeline.
+    def load_flux3_klein_sdnq(
+        self, low_vram: bool | str = False, verbose: bool = False, prompt: str | None = None
+    ):
+        """Load the Flux.3 Image Klein SDNQ modular pipeline.
+
+        NVIDIA GPUs get a GPU-first preset (core.ml.osb_presets): the prompt is
+        encoded by the text encoder alone on the GPU, then the transformer and
+        VAE load straight into VRAM and the pipeline runs without a text
+        encoder. Other GPUs load the full 4-bit pipeline with the default dtype.
 
         Args:
-            low_vram: If True, use leaf-level group offload (slower but lower VRAM)
+            low_vram: "auto", "on" or "off" (True means "on", False "off"); "on"
+                uses leaf-level group offload (slower but lowest VRAM)
             verbose: Whether to print verbose logging
+            prompt: The fixed prompt, encoded before the transformer loads
 
         Returns:
             Flux3DistilledModularPipeline instance
@@ -1803,39 +2062,96 @@ class ModelManager:
                 )
                 from diffusers import ComponentsManager, ModularPipeline
                 from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
+                from sdnq.common import use_torch_compile as triton_is_available
 
-                repo_id = self.model_hf_repos[ModelType.FLUX3_KLEIN_SDNQ_PIPELINE][
-                    "repo_id"
-                ]
+                has_gpu = torch.cuda.is_available() or (
+                    hasattr(torch, "xpu") and torch.xpu.is_available()
+                )
+                plan = self._plan_osb_load(
+                    "flux3_klein",
+                    low_vram,
+                    triton_is_available and has_gpu,
+                    verbose,
+                    use_gpu_preset=bool(prompt),
+                )
+                offload = plan["offload"]
+                repo_id = plan["repo_id"]
+                dtypes = plan["dtypes"]
                 cache_dir = self._hf_cache_dir(self.diffusers_cache_dir)
+                split = plan["split_text_encoder"]
+                if split:
+                    self._encode_osb_prompt(plan, prompt, cache_dir, verbose)
                 log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
-                blocks = ModularPipeline.from_pretrained(
-                    repo_id, cache_dir=cache_dir
-                ).blocks
+                source = ModularPipeline.from_pretrained(repo_id, cache_dir=cache_dir)
+                blocks = source.blocks
                 # The app sends its own prompt, so BFL's 9B prompt upsampler is never loaded
                 blocks.sub_blocks.pop("prompt_upsampler")
+                if split:
+                    # Denoising takes the prompt_embeds encoded above
+                    blocks.sub_blocks.pop("text_encoder")
                 _add_cancel_check_to_denoise_loops(blocks)
-                components_manager = None if low_vram else ComponentsManager()
-                pipeline = blocks.init_pipeline(
-                    repo_id, components_manager=components_manager
+                components_manager = ComponentsManager() if offload == "model" else None
+                # blocks.init_pipeline() takes no cache_dir, so it would look for the
+                # repo config in the default HF cache instead of the app's models dir
+                pipeline = type(source)(
+                    blocks=blocks,
+                    pretrained_model_name_or_path=repo_id,
+                    components_manager=components_manager,
+                    cache_dir=cache_dir,
                 )
-                pipeline.load_components(dtype=self.dtype, cache_dir=cache_dir)
-                # Flux.3 encodes text only (the reference goes through the VAE), so
-                # Qwen3-VL's vision tower would just hold memory and, under group
-                # offload, trigger diffusers' "layers were not executed" warning
-                del pipeline.text_encoder.model.visual
-                self._apply_sdnq_options(
-                    (pipeline.transformer, pipeline.text_encoder), verbose=verbose
-                )
+                del source
 
-                if low_vram:
-                    log_message(
-                        "Using group offload (low VRAM mode)...", verbose=verbose
+                if split:
+                    resident = offload == "none"
+                    pipeline.load_components(
+                        names=["transformer"],
+                        dtype=dtypes.get("transformer", dtypes["default"]),
+                        cache_dir=cache_dir,
+                        device_map=str(self.device) if resident else None,
                     )
-                    self._group_offload(pipeline.transformer, pipeline.text_encoder)
-                    pipeline.vae.to(self.device)
+                    self._apply_osb_sdnq(
+                        plan, ("transformer", pipeline.transformer), verbose=verbose
+                    )
+                    if not resident:
+                        log_message(
+                            "Offloading the transformer weights to system RAM "
+                            "(low VRAM)...",
+                            always_print=True,
+                        )
+                        self._group_offload(pipeline.transformer)
+                    pipeline.load_components(
+                        names=["vae"],
+                        dtype=dtypes.get("vae", dtypes["default"]),
+                        cache_dir=cache_dir,
+                        device_map=str(self.device),
+                    )
                 else:
-                    components_manager.enable_auto_cpu_offload(device=self.device)
+                    pipeline.load_components(
+                        dtype=dtypes if len(dtypes) > 1 else dtypes["default"],
+                        cache_dir=cache_dir,
+                    )
+                    # Flux.3 encodes text only (the reference goes through the VAE), so
+                    # Qwen3-VL's vision tower would just hold memory and, under group
+                    # offload, trigger diffusers' "layers were not executed" warning
+                    del pipeline.text_encoder.model.visual
+                    self._apply_osb_sdnq(
+                        plan,
+                        ("transformer", pipeline.transformer),
+                        ("text_encoder", pipeline.text_encoder),
+                        verbose=verbose,
+                    )
+                    if offload == "lowest":
+                        log_message(
+                            "Using group offload (low VRAM mode)...", verbose=verbose
+                        )
+                        self._group_offload(pipeline.transformer, pipeline.text_encoder)
+                        pipeline.vae.to(self.device)
+                    elif offload == "model":
+                        components_manager.enable_auto_cpu_offload(device=self.device)
+                    else:
+                        pipeline.to(self.device)
+                if plan["vae_tiling"]:
+                    pipeline.vae.enable_tiling()
 
                 self.models[ModelType.FLUX3_KLEIN_SDNQ_PIPELINE] = pipeline
                 log_message(
@@ -1940,8 +2256,13 @@ class ModelManager:
                 f"generator.{key}": tensor
                 for key, tensor in load_file(str(path)).items()
             }
+            # FP32 on every GPU: LaMa's FFT layers fail or overflow in FP16/BF16
             model = (
-                ModelLoader().load_from_state_dict(state_dict).to(self.device).eval()
+                ModelLoader()
+                .load_from_state_dict(state_dict)
+                .float()
+                .to(self.device)
+                .eval()
             )
             self.models[ModelType.LAMA_MANGA] = model
             log_message("LaMa manga inpainting model loaded.", verbose=verbose)
@@ -2055,6 +2376,8 @@ class ModelManager:
             (ModelType.FLUX_KLEIN_9B_PIPELINE, ModelType.FLUX_KLEIN_4B_PIPELINE),
             verbose,
         )
+        self._osb_prompt_embeds.pop("flux_klein_9b", None)
+        self._osb_prompt_embeds.pop("flux_klein_4b", None)
         self.shutdown_sdcpp_server("flux_klein_9b", verbose=verbose)
         self.shutdown_sdcpp_server("flux_klein_4b", verbose=verbose)
         if unloaded:
@@ -2063,6 +2386,7 @@ class ModelManager:
     def unload_flux3_klein_models(self, verbose: bool = False):
         """Unload Flux.3 Image Klein (SDNQ pipeline and sd.cpp server)."""
         unloaded = self._unload_models((ModelType.FLUX3_KLEIN_SDNQ_PIPELINE,), verbose)
+        self._osb_prompt_embeds.pop("flux3_klein", None)
         self.shutdown_sdcpp_server("flux3_klein", verbose=verbose)
         if unloaded:
             log_message("Flux.3 Image Klein model unloaded.", verbose=verbose)

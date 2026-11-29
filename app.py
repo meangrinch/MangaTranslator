@@ -80,10 +80,11 @@ def main():
     # PyTorch 2.9.0+ uses PYTORCH_ALLOC_CONF, older versions use PYTORCH_CUDA_ALLOC_CONF
     _pytorch_version = _get_pytorch_version_tuple(torch.__version__)
     if _pytorch_version >= (2, 9, 0):
-        # Helps prevent fragmentation OOM errors on some GPUs
-        os.environ["PYTORCH_ALLOC_CONF"] = "max_split_size_mb:512"
+        # Helps prevent fragmentation OOM errors on some GPUs. setdefault: a
+        # value the user (or a launcher script) already tuned is respected.
+        os.environ.setdefault("PYTORCH_ALLOC_CONF", "max_split_size_mb:512")
     else:
-        os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:512"
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:512")
 
     MODELS_DIR = Path(args.models)
     FONTS_BASE_DIR = Path(args.fonts)

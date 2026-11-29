@@ -1,5 +1,6 @@
 # Python
 __pycache__/
+*.py[cod]
 *.egg-info/
 /build/
 /dist/
@@ -10,10 +11,14 @@ __pycache__/
 /runtime/
 /deps/
 .env
+.env.*
+!.env.example
+/config.json
 
 # Tool caches
 /.pytest_cache/
 /.ruff_cache/
+.ipynb_checkpoints/
 
 # Editors and OS
 /.vscode/

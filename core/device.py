@@ -216,3 +216,37 @@ def synchronize(device: torch.device | None = None) -> None:
 
     if torch.backends.mps.is_available():
         torch.mps.synchronize()
+
+
+def gpu_profile(device: torch.device | None = None) -> dict | None:
+    """Describe an NVIDIA CUDA GPU for the OSB inpainting presets.
+
+    Returns None off NVIDIA CUDA (CPU, MPS, XPU, ROCm) so callers keep their
+    generic behavior there.
+
+    Returns:
+        dict with "cls" ("a10" for compute capability >= 8.0, i.e. native BF16
+        such as A10/Ampere; "t4" below, e.g. T4/Turing), "capability",
+        "free_vram_gb" (free memory plus torch's reusable cache) and
+        "free_ram_gb" (None when psutil is missing).
+    """
+    if device is None:
+        device = get_best_device()
+    if device.type != "cuda" or not torch.cuda.is_available() or torch.version.hip:
+        return None
+    index = device.index if device.index is not None else torch.cuda.current_device()
+    capability = torch.cuda.get_device_capability(index)
+    free, _total = torch.cuda.mem_get_info(index)
+    free += torch.cuda.memory_reserved(index) - torch.cuda.memory_allocated(index)
+    try:
+        import psutil
+
+        free_ram_gb = psutil.virtual_memory().available / 1024**3
+    except ImportError:
+        free_ram_gb = None
+    return {
+        "cls": "a10" if capability >= (8, 0) else "t4",
+        "capability": capability,
+        "free_vram_gb": free / 1024**3,
+        "free_ram_gb": free_ram_gb,
+    }

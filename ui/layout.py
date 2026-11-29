@@ -1934,12 +1934,21 @@ def create_layout(
                                 _show_sdcpp_quant = (
                                     _backend_visible and _initial_backend == "sdcpp"
                                 )
-                                outside_text_flux_low_vram = gr.Checkbox(
+                                outside_text_flux_low_vram = gr.Radio(
+                                    choices=[
+                                        ("Auto", "auto"),
+                                        ("On", "on"),
+                                        ("Off", "off"),
+                                    ],
                                     value=saved_settings.get(
-                                        "outside_text_flux_low_vram", True
+                                        "outside_text_flux_low_vram", "auto"
                                     ),
                                     label="Low VRAM Mode",
-                                    info="CPU offload for SDNQ (slower, but uses less VRAM).",
+                                    info=(
+                                        "CPU offload for SDNQ. For NVIDIA FLUX Klein "
+                                        "presets, Auto uses the GPU when the model fits, "
+                                        "On saves VRAM, and Off keeps weights on the GPU."
+                                    ),
                                     visible=_show_low_vram,
                                 )
                                 outside_text_flux_sdcpp_cache_mode = gr.Radio(

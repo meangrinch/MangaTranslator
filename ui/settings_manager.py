@@ -265,7 +265,7 @@ DEFAULT_SETTINGS = {
     "outside_text_huggingface_token": "",
     "outside_text_inpainting_method": "flux_klein_4b",
     "outside_text_flux_backend": "sdnq",
-    "outside_text_flux_low_vram": True,
+    "outside_text_flux_low_vram": "auto",
     "outside_text_flux_sdcpp_cache_mode": "step-skip",
     "outside_text_flux_sdcpp_diffusion_quant": "Q4_K_M",
     "outside_text_flux_sdcpp_text_encoder_quant": "Q4_K_XL",
@@ -605,6 +605,15 @@ def get_saved_settings() -> dict[str, Any]:
             for key in settings:
                 if key in saved_config:
                     settings[key] = saved_config[key]
+
+            # Preserve the choices saved by the old Low VRAM checkbox.
+            low_vram = settings.get("outside_text_flux_low_vram")
+            if isinstance(low_vram, bool):
+                settings["outside_text_flux_low_vram"] = (
+                    "on" if low_vram else "off"
+                )
+            elif low_vram not in ("auto", "on", "off"):
+                settings["outside_text_flux_low_vram"] = "auto"
 
             if "provider_models" not in settings:
                 settings["provider_models"] = DEFAULT_SETTINGS["provider_models"].copy()

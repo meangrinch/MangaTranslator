@@ -806,12 +806,23 @@ def main():
         ),
     )
     parser.add_argument(
+        "--osb-flux-low-vram",
+        dest="osb_flux_low_vram",
+        choices=["auto", "on", "off"],
+        help=(
+            "CPU offload for SDNQ models (default: auto). For NVIDIA FLUX Klein "
+            "presets, 'auto' uses the GPU when the model fits, 'on' uses CPU "
+            "offload to save VRAM, and 'off' keeps the weights on the GPU."
+        ),
+    )
+    parser.add_argument(
         "--osb-no-flux-low-vram",
         dest="osb_flux_low_vram",
-        action="store_false",
-        help="Disable CPU offload for SDNQ models. Faster but uses more VRAM.)",
+        action="store_const",
+        const="off",
+        help="Same as --osb-flux-low-vram off.",
     )
-    parser.set_defaults(osb_flux_low_vram=True)
+    parser.set_defaults(osb_flux_low_vram="auto")
     parser.add_argument(
         "--osb-flux-sdcpp-cache-mode",
         type=str,

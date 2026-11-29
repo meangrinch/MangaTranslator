@@ -391,7 +391,7 @@ def _get_cached_previous_context_image(
     image_path: Path,
     config: MangaTranslatorConfig,
     context_cache: OrderedDict | None,
-    context_cache_lock: threading.Lock | None,
+    context_cache_lock: "threading.Lock | None",
 ) -> dict[str, str] | None:
     verbose = config.verbose
     if context_cache is None:
@@ -427,7 +427,7 @@ def _build_previous_context_images(
     image_index: int,
     config: MangaTranslatorConfig,
     context_cache: OrderedDict | None = None,
-    context_cache_lock: threading.Lock | None = None,
+    context_cache_lock: "threading.Lock | None" = None,
 ) -> list[dict[str, str]]:
     if not getattr(config.translation, "send_full_page_context", False):
         return []
@@ -460,7 +460,7 @@ def _build_previous_context_texts(
     image_index: int,
     config: MangaTranslatorConfig,
     ocr_text_history: dict[Path, list[str]] | None = None,
-    ocr_text_history_lock: threading.Lock | None = None,
+    ocr_text_history_lock: "threading.Lock | None" = None,
 ) -> list[list[str]]:
     """Collect OCR transcripts from up to N already-processed prior pages.
 
@@ -1054,6 +1054,7 @@ def _translate_or_error_texts(
     ocr_texts_out: list[str] | None,
 ) -> tuple[list[str], list[str]]:
     """Run the translation; non-critical failures become per-bubble error text."""
+    noncritical_error: str | None = None
     try:
         texts, ocr_texts = get_result()
     except TranslationError as e:
@@ -1061,6 +1062,7 @@ def _translate_or_error_texts(
         if any(t in error_str for t in CRITICAL_TRANSLATION_ERRORS):
             raise
         log_message(f"Translation failed: {e}", always_print=True)
+        noncritical_error = str(e)
         texts = [f"[Translation Error: {e}]"] * image_count
         ocr_texts = []
     except CancellationError:
@@ -1086,6 +1088,11 @@ def _translate_or_error_texts(
         and t.strip() not in INVALID_TRANSLATION_VALUES
     ]
     if image_count and not valid_translations:
+        # Keep the provider error in batch failure reports and retry logs.
+        if noncritical_error:
+            raise TranslationError(
+                f"All bubbles failed. Last error: {noncritical_error}"
+            )
         raise TranslationError("All bubbles failed.")
     return texts, ocr_texts
 

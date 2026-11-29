@@ -21,6 +21,18 @@ Additive costs on top of baseline. VRAM figures are approximate and hardware-dep
 | FLUX.3 Image Klein | +5.1 GB | +3.0 GB | TBD | +6.2 GB |
 | Qwen-Image 2.1 Turbo | TBD | +4.3 GB | TBD | +10.7 GB |
 
+"Low VRAM" in the table corresponds to On in Low VRAM Mode. For the NVIDIA FLUX Klein presets,
+Auto (the default for new configurations) loads the text encoder first, encodes the fixed prompt and
+frees it before loading the transformer and VAE. Auto offloads weights to system RAM if they cannot
+fit in free VRAM or if GPU-resident fallbacks fail after an out-of-memory error. On uses the 4-bit
+model and offloads it to save the most VRAM. Off keeps the weights on the GPU in these presets.
+Other SDNQ models and hardware retain their existing offload behavior.
+On NVIDIA T4-class GPUs (compute capability below 8.0) the FLUX.2 Klein transformer runs in FP16 (8-bit
+4B, 4-bit 9B) with FP32 text encoder and VAE; FLUX.3 Image Klein runs 4-bit in full FP32, because its
+activations overflow FP16 and T4 has no BF16, so it is slower. On A10-class and newer GPUs everything
+runs in BF16 (VAE in FP32) with the 8-bit models and INT8 matmul when supported. Out-of-memory and NaN
+errors retry with a safer setup. LaMa Manga uses FP32 on the selected device.
+
 ### sd.cpp backend
 
 <table>

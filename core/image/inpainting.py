@@ -9,6 +9,7 @@ from scipy.ndimage import distance_transform_edt
 from core.caching import get_cache
 from core.device import empty_cache, get_best_device, get_best_dtype
 from core.ml.model_manager import get_model_manager
+from core.ml.osb_presets import FP16_MAX, low_vram_mode
 from core.ml.sdcpp_server import pil_to_base64_png, run_image_job
 from utils.cancellation import is_cancelled, raise_if_cancelled
 from utils.exceptions import ModelError
@@ -85,6 +86,19 @@ def _encode_flux_prompt(pipeline, prompt: str, device: torch.device):
     return encoded[0], encoded[1]
 
 
+def _embeds_for_dtype(embeds: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    """Cast text embeddings to the transformer dtype; FP16 saturates, not inf."""
+    if dtype == torch.float16 and embeds.dtype != torch.float16:
+        embeds = embeds.float().clamp(-FP16_MAX, FP16_MAX)
+    return embeds.to(dtype)
+
+
+def _check_finite(tensor: torch.Tensor, label: str) -> None:
+    """Raise FloatingPointError on NaN/Inf output (a precision overflow)."""
+    if not torch.isfinite(tensor).all():
+        raise FloatingPointError(f"{label} produced NaN/Inf values.")
+
+
 def _flux_prompt_kwargs(
     prompt_embeds, pooled_prompt_embeds, include_pooled: bool = True
 ) -> dict:
@@ -94,6 +108,9 @@ def _flux_prompt_kwargs(
     return kwargs
 
 
+_OSB_PRESET_METHODS = ("flux_klein_9b", "flux_klein_4b", "flux3_klein")
+
+
 def make_flux_inpainter(
     method: str,
     *,
@@ -101,7 +118,7 @@ def make_flux_inpainter(
     huggingface_token: str,
     num_inference_steps: int,
     backend: str,
-    low_vram: bool,
+    low_vram: bool | str | None,
     residual_diff_threshold: float,
     luminance_correction: bool,
     upscale_small_crops: bool,
@@ -115,11 +132,14 @@ def make_flux_inpainter(
         return LamaInpainter(
             device=device, luminance_correction=luminance_correction, verbose=verbose
         )
+    mode = low_vram_mode(low_vram)
+    # Only the OSB preset models understand "auto"; the rest keep on/off
+    legacy_low_vram = mode != "off"
     edit_model_kwargs = {
         "device": device,
         "huggingface_token": huggingface_token,
         "num_inference_steps": int(num_inference_steps),
-        "low_vram": low_vram,
+        "low_vram": mode if method in _OSB_PRESET_METHODS else legacy_low_vram,
         "luminance_correction": luminance_correction,
         "upscale_small_crops": upscale_small_crops,
         "backend": backend,
@@ -141,7 +161,7 @@ def make_flux_inpainter(
         residual_diff_threshold=float(residual_diff_threshold),
         backend=backend,
         # Only SDNQ offloads to the CPU
-        low_vram=low_vram if backend == "sdnq" else False,
+        low_vram=legacy_low_vram if backend == "sdnq" else False,
         luminance_correction=luminance_correction,
         sdcpp_cache_mode=sdcpp_cache_mode,
         sdcpp_diffusion_quant=sdcpp_diffusion_quant,
@@ -1287,6 +1307,13 @@ class _CropInpainter:
     def unload_models(self):
         raise NotImplementedError
 
+    def _recover_from_error(self, error: Exception, during_load: bool) -> bool:
+        """Record a safer setup after a load or inference error; False re-raises.
+
+        On True the caller unloads the models and runs the crop again.
+        """
+        return False
+
     def _generate_patch(
         self,
         image: Image.Image,
@@ -1587,23 +1614,35 @@ class _CropInpainter:
                 raise_if_cancelled()  # Jobs queued on the lock skip their inference
                 if self.PARKS_TEXT_SAM:
                     self.manager.park_text_sam(verbose=verbose)
-                self.load_models()
+                while True:
+                    during_load = True
+                    try:
+                        self.load_models()
 
-                if self.pipeline is None:
-                    log_message(
-                        f"Warning: {self.label} pipeline unavailable.",
-                        always_print=True,
-                    )
-                    return image_pil
+                        if self.pipeline is None:
+                            log_message(
+                                f"Warning: {self.label} pipeline unavailable.",
+                                always_print=True,
+                            )
+                            return image_pil
 
-                generated_patch_pil = self._generate_patch(
-                    inference_image,
-                    mask_crop_np,
-                    inference_w,
-                    inference_h,
-                    seed,
-                    verbose,
-                )
+                        during_load = False
+                        generated_patch_pil = self._generate_patch(
+                            inference_image,
+                            mask_crop_np,
+                            inference_w,
+                            inference_h,
+                            seed,
+                            verbose,
+                        )
+                        break
+                    except Exception as error:
+                        if not self._recover_from_error(error, during_load):
+                            raise
+                    # Unload after the except block, once the traceback no longer
+                    # pins the failed pipeline's tensors
+                    self.unload_models()
+                    raise_if_cancelled()
 
             raise_if_cancelled()  # An interrupted run returns a half-denoised patch
             if (inference_w, inference_h) != (width, height):
@@ -1642,13 +1681,15 @@ class _EditModelInpainter(_CropInpainter):
     )
     # Distilled models bake guidance into weights and require CFG 1.0
     GUIDANCE_SCALE = 1.0
+    # SDNQ loads use the per-GPU presets and fallbacks in core.ml.osb_presets
+    OSB_PRESETS = False
 
     def __init__(
         self,
         device: torch.device | None = None,
         huggingface_token: str = "",
         num_inference_steps: int = 4,
-        low_vram: bool = False,
+        low_vram: bool | str = False,
         luminance_correction: bool = True,
         upscale_small_crops: bool = True,
         backend: str = "sdnq",
@@ -1663,7 +1704,8 @@ class _EditModelInpainter(_CropInpainter):
             device: PyTorch device to use. Auto-detects if None.
             huggingface_token: HuggingFace token for model downloads.
             num_inference_steps: Number of denoising steps.
-            low_vram: If True, use the low-VRAM CPU offload for SDNQ.
+            low_vram: If True, use the low-VRAM CPU offload for SDNQ. OSB preset
+                models also take "auto", "on" or "off" (see core.ml.osb_presets).
             luminance_correction: If True, match patch luminance to surrounding context.
             upscale_small_crops: If True, scale small crops to ~1MP before inference.
             backend: "sdnq" for Diffusers/SDNQ or "sdcpp" for stable-diffusion.cpp.
@@ -1696,6 +1738,17 @@ class _EditModelInpainter(_CropInpainter):
             sdcpp_text_encoder_quant or flux_sdcpp_text_encoder_default(self.model_key)
         )
         self.sdcpp_assets = None
+
+    def _recover_from_error(self, error: Exception, during_load: bool) -> bool:
+        if not self.OSB_PRESETS or self.backend != "sdnq":
+            return False
+        step = self.manager.osb_fallback(
+            self.model_key, error, self.low_vram, during_load=during_load
+        )
+        if step is None:
+            return False
+        log_message(f"{self.label}: {step}.", always_print=True)
+        return True
 
     def load_models(self):
         """Start the sd.cpp server or load the SDNQ pipeline via the model manager."""
@@ -1810,6 +1863,8 @@ class FluxKleinInpainter(_EditModelInpainter):
     Unlike FluxKontextInpainter, this works on CPU/ROCm/MPS without Nunchaku.
     """
 
+    OSB_PRESETS = True
+
     def __init__(self, variant: str = "4b", **kwargs):
         """Initialize the Flux Klein Inpainter.
 
@@ -1829,10 +1884,10 @@ class FluxKleinInpainter(_EditModelInpainter):
     def _load_sdnq_pipeline(self):
         if self.variant == "9b":
             return self.manager.load_flux_klein_9b(
-                low_vram=self.low_vram, verbose=self.verbose
+                low_vram=self.low_vram, verbose=self.verbose, prompt=self.PROMPT
             )
         return self.manager.load_flux_klein_4b(
-            low_vram=self.low_vram, verbose=self.verbose
+            low_vram=self.low_vram, verbose=self.verbose, prompt=self.PROMPT
         )
 
     def unload_models(self):
@@ -1848,7 +1903,13 @@ class FluxKleinInpainter(_EditModelInpainter):
             self.manager.unload_flux_klein_models()
 
     def _get_prompt_embeddings(self, device: torch.device, verbose: bool = False):
-        if self._prompt_embeds_cpu is None:
+        if self._prompt_embeds_cpu is None and self.pipeline.text_encoder is None:
+            # Loaded without its text encoder: the manager encoded the prompt first
+            prompt_embeds = self.manager.osb_prompt_embeds(self.model_key, self.PROMPT)
+            if prompt_embeds is None:
+                raise ModelError(f"{self.label} prompt embeddings are missing.")
+            self._prompt_embeds_cpu = prompt_embeds
+        elif self._prompt_embeds_cpu is None:
             log_message("  - Encoding Flux.2 Klein prompt embeddings", verbose=verbose)
             prompt_embeds, pooled_prompt_embeds = _encode_flux_prompt(
                 self.pipeline, self.PROMPT, device
@@ -1872,6 +1933,9 @@ class FluxKleinInpainter(_EditModelInpainter):
             prompt_embeds, pooled_prompt_embeds = self._get_prompt_embeddings(
                 prompt_device, verbose=verbose
             )
+            prompt_embeds = _embeds_for_dtype(
+                prompt_embeds, self.pipeline.transformer.dtype
+            )
             out = self.pipeline(
                 **_flux_prompt_kwargs(
                     prompt_embeds,
@@ -1885,8 +1949,24 @@ class FluxKleinInpainter(_EditModelInpainter):
                 num_inference_steps=self.num_inference_steps,
                 generator=gen,
                 callback_on_step_end=_interrupt_on_cancel,
+                output_type="latent",
             )
-            return out.images[0]
+            from diffusers.utils.torch_utils import get_module_execution_device
+
+            latents = out.images
+            _check_finite(latents, self.label)
+            # The pipeline decodes in the transformer dtype; the presets keep the
+            # VAE in FP32, so decode here with the latents cast to the VAE.
+            vae = self.pipeline.vae
+            decoded = vae.decode(
+                latents.to(get_module_execution_device(vae), vae.dtype),
+                return_dict=False,
+            )[0]
+            _check_finite(decoded, f"{self.label} VAE")
+            self.pipeline.maybe_free_model_hooks()
+            return self.pipeline.image_processor.postprocess(
+                decoded, output_type="pil"
+            )[0]
 
 
 class Flux3KleinInpainter(_EditModelInpainter):
@@ -1894,10 +1974,11 @@ class Flux3KleinInpainter(_EditModelInpainter):
 
     model_key = "flux3_klein"
     label = "Flux.3 Image Klein"
+    OSB_PRESETS = True
 
     def _load_sdnq_pipeline(self):
         return self.manager.load_flux3_klein_sdnq(
-            low_vram=self.low_vram, verbose=self.verbose
+            low_vram=self.low_vram, verbose=self.verbose, prompt=self.PROMPT
         )
 
     def _unload_backend(self):
@@ -1907,16 +1988,28 @@ class Flux3KleinInpainter(_EditModelInpainter):
         self, image: Image.Image, width: int, height: int, seed: int, verbose: bool
     ) -> Image.Image:
         with torch.inference_mode():
-            images = self.pipeline(
-                prompt=self.PROMPT,
+            # NVIDIA presets load without the text encoder: the manager encoded
+            # the prompt first
+            prompt_embeds = self.manager.osb_prompt_embeds(self.model_key, self.PROMPT)
+            if prompt_embeds is None:
+                prompt_kwargs = {"prompt": self.PROMPT}
+            else:
+                prompt_kwargs = {
+                    "prompt_embeds": _embeds_for_dtype(
+                        prompt_embeds, self.pipeline.transformer.dtype
+                    ).to(_pipeline_execution_device(self.pipeline, self.DEVICE))
+                }
+            out = self.pipeline(
+                **prompt_kwargs,
                 image=image,
                 height=height,
                 width=width,
                 num_inference_steps=self.num_inference_steps,
                 generator=torch.Generator("cpu").manual_seed(seed),
-                output="images",
+                output=["images", "latents"],
             )
-        return images[0].convert("RGB")
+            _check_finite(out["latents"], self.label)
+        return out["images"][0].convert("RGB")
 
 
 class Fibo2Inpainter(_EditModelInpainter):

@@ -151,7 +151,7 @@
   - Use OpenCV (no VRAM required)
 
 - **Slow OSB inpainting:**
-  - Disable "Low VRAM Mode" if you have sufficient VRAM (SDNQ only)
+  - Set "Low VRAM Mode" to Auto or Off if you have sufficient VRAM (SDNQ only); On is the slowest
   - Enable "Group Inpainting Regions" to inpaint multiple OSB masks in one pass (at the cost of quality)
   - Disable "Upscale Crops to ~1MP" (at the cost of quality)
   - Try switching to a different model/backend; LaMa Manga is much faster, but rebuilds less detail
