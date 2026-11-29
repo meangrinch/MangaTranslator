@@ -122,7 +122,7 @@ def install_transport(mgr, transport):
         (200, '{"ok": 1}', {}, Outcome.OK),
         (200, '{"data": []}', {}, Outcome.OK),
         (403, "<html>Just a moment...</html>", {"cf-mitigated": "challenge"}, Outcome.CHALLENGE),
-        (403, "<html>cf-chl-widget turnstile</html>", {"cf-ray": "x"}, Outcome.CHALLENGE),
+        (403, '<html>cf-chl-widget turnstile</html>', {"cf-ray": "x"}, Outcome.CHALLENGE),
         (503, "<html>Checking your browser</html>", {"server": "cloudflare"}, Outcome.CHALLENGE),
         (200, "<html>Verify you are human - Turnstile</html>", {}, Outcome.CHALLENGE),
         (403, "<html>you have been blocked</html>", {"server": "cloudflare"}, Outcome.CHALLENGE),
