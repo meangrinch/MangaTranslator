@@ -24,12 +24,6 @@ def custom_except_hook(gr, exc_type, exc_value, exc_traceback):
         log_message("--------------------------", always_print=True)
 
 
-def _get_pytorch_version_tuple(version_str):
-    """Convert version string like '2.9.0' to tuple (2, 9, 0) for comparison."""
-    parts = version_str.split("+")[0].split("-")[0].split(".")
-    return tuple(int(part) for part in parts[:3])
-
-
 def main():
     parser = argparse.ArgumentParser(description="MangaTranslator")
     parser.add_argument(
@@ -76,14 +70,6 @@ def main():
     sys.excepthook = lambda exc_type, exc_value, exc_traceback: custom_except_hook(
         gr, exc_type, exc_value, exc_traceback
     )
-
-    # PyTorch 2.9.0+ uses PYTORCH_ALLOC_CONF, older versions use PYTORCH_CUDA_ALLOC_CONF
-    _pytorch_version = _get_pytorch_version_tuple(torch.__version__)
-    if _pytorch_version >= (2, 9, 0):
-        # Helps prevent fragmentation OOM errors on some GPUs
-        os.environ["PYTORCH_ALLOC_CONF"] = "max_split_size_mb:512"
-    else:
-        os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:512"
 
     MODELS_DIR = Path(args.models)
     FONTS_BASE_DIR = Path(args.fonts)
