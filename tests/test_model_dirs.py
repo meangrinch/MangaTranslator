@@ -111,3 +111,91 @@ def test_validated_yolo_path_matches_the_managers_path():
     ):
         path = autodetect_yolo_model_path(manager.models_dir, detector)
         assert path == manager.model_paths[model_type]
+
+
+def test_ensure_hf_repo_prunes_existing_ignored_files(tmp_path):
+    manager = get_model_manager()
+    original = manager.models_dir
+    original_use_hf_cache = manager.use_hf_cache
+    try:
+        manager.set_models_dir(tmp_path)
+        manager.use_hf_cache = False
+        repo_dir = tmp_path / "detection" / "rtdetr" / "comic-text-and-bubble-detector"
+        _write(repo_dir / "model.safetensors", "weights")
+        _write(repo_dir / "config.json", "{}")
+        _write(repo_dir / "detector.onnx", "onnx")
+        _write(repo_dir / "onnx" / "sub" / "model.onnx", "nested-onnx")
+        _write(repo_dir / "assets" / "preview.png", "png")
+        _write(
+            repo_dir
+            / ".cache"
+            / "huggingface"
+            / "download"
+            / "model.safetensors.metadata",
+            "keep-meta",
+        )
+        _write(
+            repo_dir / ".cache" / "huggingface" / "download" / "detector.onnx.metadata",
+            "drop-meta",
+        )
+        _write(
+            repo_dir
+            / ".cache"
+            / "huggingface"
+            / "download"
+            / "onnx"
+            / "sub"
+            / "model.onnx.metadata",
+            "drop-nested-meta",
+        )
+
+        result = manager._ensure_hf_repo(
+            "ogkalu/comic-text-and-bubble-detector",
+            repo_dir,
+            ignore_patterns=["onnx/*", "*.onnx", "assets/*"],
+        )
+
+        assert result == repo_dir
+        assert (repo_dir / "model.safetensors").exists()
+        assert (repo_dir / "config.json").exists()
+        assert (
+            repo_dir
+            / ".cache"
+            / "huggingface"
+            / "download"
+            / "model.safetensors.metadata"
+        ).exists()
+        assert not (repo_dir / "detector.onnx").exists()
+        assert not (repo_dir / "onnx").exists()
+        assert not (repo_dir / "assets").exists()
+        assert not (
+            repo_dir / ".cache" / "huggingface" / "download" / "detector.onnx.metadata"
+        ).exists()
+        assert not (repo_dir / ".cache" / "huggingface" / "download" / "onnx").exists()
+    finally:
+        manager.use_hf_cache = original_use_hf_cache
+        manager.set_models_dir(original)
+
+
+def test_ensure_hf_repo_does_not_prune_outside_models_dir(tmp_path):
+    manager = get_model_manager()
+    original = manager.models_dir
+    original_use_hf_cache = manager.use_hf_cache
+    try:
+        manager.set_models_dir(tmp_path / "models")
+        manager.use_hf_cache = False
+        external_repo = tmp_path / "external_repo"
+        _write(external_repo / "model.safetensors", "weights")
+        _write(external_repo / "detector.onnx", "onnx")
+
+        result = manager._ensure_hf_repo(
+            "ogkalu/comic-text-and-bubble-detector",
+            external_repo,
+            ignore_patterns=["*.onnx"],
+        )
+
+        assert result == external_repo
+        assert (external_repo / "detector.onnx").exists()
+    finally:
+        manager.use_hf_cache = original_use_hf_cache
+        manager.set_models_dir(original)

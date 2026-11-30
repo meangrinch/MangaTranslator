@@ -1,4 +1,5 @@
 import contextlib
+import fnmatch
 import logging
 import os
 import shutil
@@ -289,6 +290,7 @@ class ModelManager:
             },
             ModelType.RTDETR_CONJOINED_BUBBLE: {
                 "repo_id": "ogkalu/comic-text-and-bubble-detector",
+                "ignore_patterns": ["onnx/*", "*.onnx"],
             },
             ModelType.YOLO_OSBTEXT: {
                 "repo_id": "deepghs/AnimeText_yolo",
@@ -401,6 +403,64 @@ class ModelManager:
                 )
             except OSError:
                 pass
+
+    def _prune_ignored_repo_files(
+        self,
+        target_dir: Path,
+        ignore_patterns: list[str] | str | None,
+        verbose: bool = False,
+    ) -> None:
+        if not ignore_patterns or not target_dir.is_dir():
+            return
+        target_resolved = target_dir.resolve()
+        try:
+            target_resolved.relative_to(self.models_dir)
+        except ValueError:
+            return
+        if target_resolved == self.models_dir:
+            return
+
+        patterns = (
+            [ignore_patterns] if isinstance(ignore_patterns, str) else ignore_patterns
+        )
+        normalized_patterns = [
+            f"{p}*" if p.endswith("/") else p
+            for p in (pattern.replace("\\", "/") for pattern in patterns)
+        ]
+
+        removed = 0
+        metadata_root = target_dir / ".cache" / "huggingface" / "download"
+        for path in list(target_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(target_dir)
+            if rel.parts and rel.parts[0] == ".cache":
+                continue
+            rel_posix = rel.as_posix()
+            if not any(
+                fnmatch.fnmatchcase(rel_posix, pattern)
+                for pattern in normalized_patterns
+            ):
+                continue
+            try:
+                path.unlink()
+                removed += 1
+            except OSError as e:
+                log_message(
+                    f"Warning: Could not prune ignored model file {path}: {e}",
+                    verbose=verbose,
+                )
+                continue
+            metadata_path = metadata_root / f"{rel_posix}.metadata"
+            with contextlib.suppress(OSError):
+                metadata_path.unlink(missing_ok=True)
+
+        if removed:
+            self._remove_empty_child_dirs(target_dir, verbose=verbose)
+            log_message(
+                f"Pruned {removed} ignored file(s) from {target_dir.name}.",
+                always_print=True,
+            )
 
     def _flux_sdcpp_quant_asset(
         self, model_key: str, asset_key: str, quant: str
@@ -698,6 +758,7 @@ class ModelManager:
             is_downloaded = True
 
         if is_downloaded:
+            self._prune_ignored_repo_files(target_dir, ignore_patterns, verbose=verbose)
             return target_dir
 
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -885,7 +946,13 @@ class ModelManager:
             )
             path = self.model_paths[ModelType.RTDETR_CONJOINED_BUBBLE]
             hf_info = self.model_hf_repos[ModelType.RTDETR_CONJOINED_BUBBLE]
-            path = self._ensure_hf_repo(hf_info["repo_id"], path, verbose=verbose)
+            path = self._ensure_hf_repo(
+                hf_info["repo_id"],
+                path,
+                revision=hf_info.get("revision"),
+                ignore_patterns=hf_info.get("ignore_patterns"),
+                verbose=verbose,
+            )
 
             try:
                 processor = RTDetrImageProcessor.from_pretrained(str(path))
@@ -976,6 +1043,7 @@ class ModelManager:
                 hf_info["repo_id"],
                 model_path,
                 revision=hf_info.get("revision"),
+                ignore_patterns=hf_info.get("ignore_patterns"),
                 verbose=verbose,
             )
             log_message("manga-ocr model repository ready.", verbose=verbose)
@@ -1260,6 +1328,7 @@ class ModelManager:
                 hf_info["repo_id"],
                 model_path,
                 revision=hf_info.get("revision"),
+                ignore_patterns=hf_info.get("ignore_patterns"),
                 verbose=verbose,
             )
             log_message("PaddleOCR-VL-1.6 model repository ready.", verbose=verbose)

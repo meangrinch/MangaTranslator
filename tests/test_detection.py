@@ -81,6 +81,53 @@ def test_rtdetr_boxes_are_clipped_to_the_image_like_yolo():
     assert boxes.xyxy.tolist() == [[0.0, 0.0, 50.0, 120.0]]
 
 
+def test_rtdetr_conjoined_download_skips_onnx_files(monkeypatch, tmp_path):
+    import core.ml.model_manager as mm
+
+    manager = get_model_manager()
+    hf_info = manager.model_hf_repos[ModelType.RTDETR_CONJOINED_BUBBLE]
+    ignore_patterns = hf_info.get("ignore_patterns", [])
+    assert "*.onnx" in ignore_patterns
+    assert "onnx/*" in ignore_patterns
+
+    captured = {}
+
+    def fake_ensure_hf_repo(repo_id, target_dir, **kwargs):
+        captured["repo_id"] = repo_id
+        captured["target_dir"] = target_dir
+        captured["ignore_patterns"] = kwargs.get("ignore_patterns")
+        return tmp_path
+
+    class FakeModel:
+        config = SimpleNamespace(id2label={0: "bubble"})
+
+        def to(self, _device):
+            return self
+
+        def eval(self):
+            return self
+
+    monkeypatch.setattr(manager, "_ensure_hf_repo", fake_ensure_hf_repo)
+    monkeypatch.setattr(
+        mm.RTDetrImageProcessor, "from_pretrained", staticmethod(lambda _p: object())
+    )
+    monkeypatch.setattr(
+        mm.RTDetrV2ForObjectDetection,
+        "from_pretrained",
+        staticmethod(lambda _p: FakeModel()),
+    )
+
+    previous = manager.models.get(ModelType.RTDETR_CONJOINED_BUBBLE)
+    manager.models[ModelType.RTDETR_CONJOINED_BUBBLE] = None
+    try:
+        adapter = manager.load_rtdetr_conjoined_bubble()
+        assert isinstance(adapter, RTDetrYOLOAdapter)
+        assert captured["repo_id"] == "ogkalu/comic-text-and-bubble-detector"
+        assert captured["ignore_patterns"] == ignore_patterns
+    finally:
+        manager.models[ModelType.RTDETR_CONJOINED_BUBBLE] = previous
+
+
 class _FakeOsbModel:
     """Finds fixed page-space boxes, translated into each crop, at every size."""
 
