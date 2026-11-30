@@ -1085,9 +1085,6 @@ def _translate_or_error_texts(
         ]
         ocr_texts = []
 
-    if ocr_texts and ocr_texts_out is not None:
-        ocr_texts_out.extend(_pair_context_lines(ocr_texts, texts))
-
     provider_prefixes = _provider_error_prefixes(config.translation.provider)
     valid_translations = [
         t
@@ -1115,8 +1112,17 @@ def _translate_or_error_texts(
     )
     if image_count and not valid_translations and not all_ocr_failed:
         if last_error is None:
-            last_error = ocr_provider_error or next(
-                (t.strip() for t in reversed(texts) if t and t.strip()), None
+            last_error = (
+                ocr_provider_error
+                or next(
+                    (
+                        t.strip()
+                        for t in reversed(texts)
+                        if t and t.strip() and t.strip().upper() != "[OCR FAILED]"
+                    ),
+                    None,
+                )
+                or next((t.strip() for t in reversed(texts) if t and t.strip()), None)
             )
         message = (
             f"All bubbles failed. Last error: {last_error}"
@@ -1126,6 +1132,13 @@ def _translate_or_error_texts(
         if last_exc is not None:
             raise TranslationError(message) from last_exc
         raise TranslationError(message)
+
+    if ocr_texts and ocr_texts_out is not None:
+        safe_ocr_texts = [
+            "[OCR FAILED]" if t and t.startswith(provider_prefixes) else t
+            for t in ocr_texts
+        ]
+        ocr_texts_out.extend(_pair_context_lines(safe_ocr_texts, texts))
     return texts, ocr_texts
 
 

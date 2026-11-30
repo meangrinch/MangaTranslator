@@ -204,3 +204,56 @@ def test_mixed_ocr_failed_and_provider_error_still_raises():
             config=_config(),
             ocr_texts_out=None,
         )
+
+
+def test_mixed_provider_error_before_trailing_ocr_failed_surfaces_provider_error():
+    with pytest.raises(
+        TranslationError,
+        match=r"^All bubbles failed\. Last error: \[Google-Translate: Missing item 1\]$",
+    ):
+        pipeline._translate_or_error_texts(
+            lambda: (
+                ["[Google-Translate: Missing item 1]", "[OCR FAILED]"],
+                ["こんにちは", "[OCR FAILED]"],
+            ),
+            sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}, {"bbox": (10, 0, 20, 10)}],
+            image_count=2,
+            config=_config(),
+            ocr_texts_out=None,
+        )
+
+
+def test_all_failed_page_does_not_leak_provider_ocr_errors_into_context_out():
+    ocr_texts_out: list[str] = []
+    with pytest.raises(
+        TranslationError,
+        match=r"^All bubbles failed\. Last error: \[Google-OCR: Empty response\]$",
+    ):
+        pipeline._translate_or_error_texts(
+            lambda: (
+                ["[OCR FAILED]", "[OCR FAILED]"],
+                ["[Google-OCR: Empty response]", "[Google-OCR: Empty response]"],
+            ),
+            sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}, {"bbox": (10, 0, 20, 10)}],
+            image_count=2,
+            config=_config(),
+            ocr_texts_out=ocr_texts_out,
+        )
+    assert ocr_texts_out == []
+
+
+def test_partial_provider_ocr_error_is_sanitized_in_context_out():
+    ocr_texts_out: list[str] = []
+    texts, ocr_texts = pipeline._translate_or_error_texts(
+        lambda: (
+            ["Hello", "[OCR FAILED]"],
+            ["こんにちは", "[Google-OCR: Missing item 2]"],
+        ),
+        sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}, {"bbox": (10, 0, 20, 10)}],
+        image_count=2,
+        config=_config(),
+        ocr_texts_out=ocr_texts_out,
+    )
+    assert texts == ["Hello", "[OCR FAILED]"]
+    assert ocr_texts == ["こんにちは", "[Google-OCR: Missing item 2]"]
+    assert ocr_texts_out == ["こんにちは → Hello", "[OCR FAILED]"]

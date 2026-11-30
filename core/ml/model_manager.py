@@ -2353,7 +2353,6 @@ class ModelManager:
                     cache_dir=self._hf_cache_dir(self.diffusers_cache_dir),
                 )
                 if fp16:
-                    _wrap_fp32_vae(pipeline.vae)
                     _wrap_encode_prompt_dtype(pipeline, self.dtype)
                 self._apply_sdnq_options(
                     (pipeline.text_encoder,), dtype=te_dtype, verbose=verbose

@@ -1623,8 +1623,9 @@ def test_fp16_fibo2_uses_fp32_qwen3_te_and_vae_and_casts_prompt_embeds(monkeypat
     assert embeds.dtype == torch.float16
     assert mask.dtype == torch.bool
 
-    pipe.vae.decode(torch.ones(1, 32, 4, 4, dtype=torch.float16))
-    assert pipe.vae.decode_dtypes == [torch.float32]
+    # BriaFibo2Pipeline casts VAE inputs to vae.dtype natively; vae should not be monkeypatched
+    assert pipe.vae.encode.__func__ is _FakeVae.encode
+    assert pipe.vae.decode.__func__ is _FakeVae.decode
 
     manager.unload_fibo2_models()
 
