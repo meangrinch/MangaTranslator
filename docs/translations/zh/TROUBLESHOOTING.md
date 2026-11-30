@@ -145,6 +145,7 @@
   - 确保已设置 `hf_token`（参见 配置/对话框外文本设置）
 
 - **显存不足 (Out of VRAM) / CUDA 错误：**
+  - 启用“低显存模式 (Low VRAM Mode)”（仅限 SDNQ）
   - 选择较低的量化版本（sd.cpp，或支持多量化的 SDNQ 模型）
   - 禁用“将裁剪块放大到约 100万像素 (Upscale Crops to ~1MP)”
   - 切换至 Flux.2 Klein 4B（最小的扩散模型）或 LaMa Manga（显存低于 1 GB）

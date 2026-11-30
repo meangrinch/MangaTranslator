@@ -8,7 +8,12 @@ from scipy.ndimage import distance_transform_edt
 
 from core.caching import get_cache
 from core.device import empty_cache, get_best_device, get_best_dtype
-from core.ml.model_manager import get_model_manager
+from core.ml.model_manager import (
+    FLUX_EDIT_DEFAULT_PROMPT,
+    FLUX_KONTEXT_DEFAULT_PROMPT,
+    ModelType,
+    get_model_manager,
+)
 from core.ml.sdcpp_server import pil_to_base64_png, run_image_job
 from utils.cancellation import is_cancelled, raise_if_cancelled
 from utils.exceptions import ModelError
@@ -430,7 +435,7 @@ class FluxKontextInpainter:
             num_inference_steps: Number of denoising steps for inference.
             residual_diff_threshold: Residual diff threshold for Flux caching (Nunchaku only).
             backend: "nunchaku" (CUDA + Nunchaku + HF token), "sdnq", or "sdcpp".
-            low_vram: If True, use sequential CPU offload for SDNQ.
+            low_vram: If True, force CPU group offload for SDNQ.
             luminance_correction: If True, match patch luminance to surrounding context.
             sdcpp_cache_mode: sd.cpp cache mode to use when backend is "sdcpp".
             sdcpp_diffusion_quant: Flux sd.cpp diffusion model quant.
@@ -487,7 +492,7 @@ class FluxKontextInpainter:
         self._pooled_prompt_embeds_cpu = None
 
         self.guidance_scale = FLUX_GUIDANCE_SCALE
-        self.prompt = "Remove all text."
+        self.prompt = FLUX_KONTEXT_DEFAULT_PROMPT
         self.context_padding_ratio = CONTEXT_PADDING_RATIO
         self.max_context_padding = MAX_CONTEXT_PADDING
 
@@ -502,6 +507,7 @@ class FluxKontextInpainter:
         if self.backend == "sdnq":
             self.pipeline = self.manager.load_flux_kontext_sdnq(
                 low_vram=self.low_vram,
+                prompt=self.prompt,
                 verbose=True,
             )
             # CPU offload handled internally; separate model references not needed
@@ -950,12 +956,19 @@ class FluxKontextInpainter:
 
         if self.backend == "sdnq":
             with torch.inference_mode():
-                gen_device = "cpu" if self.low_vram else self.DEVICE
-                gen = torch.Generator(device=gen_device).manual_seed(seed)
+                gen = torch.Generator(device="cpu").manual_seed(seed)
                 prompt_device = _pipeline_execution_device(self.pipeline, self.DEVICE)
-                prompt_embeds, pooled_prompt_embeds = self._get_prompt_embeddings(
-                    prompt_device, verbose=verbose
+                cached = self.manager.get_sdnq_prompt_embeds(
+                    ModelType.FLUX_KONTEXT_SDNQ_PIPELINE
                 )
+                if cached is not None:
+                    prompt_embeds, pooled_prompt_embeds = _prompt_value_to_device(
+                        cached, prompt_device
+                    )
+                else:
+                    prompt_embeds, pooled_prompt_embeds = self._get_prompt_embeddings(
+                        prompt_device, verbose=verbose
+                    )
                 return self._run_pipeline(
                     image, width, height, gen, prompt_embeds, pooled_prompt_embeds
                 )
@@ -1642,10 +1655,7 @@ class _CropInpainter:
 class _EditModelInpainter(_CropInpainter):
     """A distilled reference-image edit model run through sd.cpp or Diffusers/SDNQ."""
 
-    PROMPT = (
-        "Erase only the Japanese lettering and sound effect characters. "
-        "Do not remove or alter any other lines or marks in the artwork."
-    )
+    PROMPT = FLUX_EDIT_DEFAULT_PROMPT
     # Distilled models bake guidance into weights and require CFG 1.0
     GUIDANCE_SCALE = 1.0
 
@@ -1839,13 +1849,23 @@ class FluxKleinInpainter(_EditModelInpainter):
         self._prompt_embeds_cpu = None
         self._pooled_prompt_embeds_cpu = None
 
+    def _sdnq_model_type(self) -> ModelType:
+        if self.variant == "9b":
+            return ModelType.FLUX_KLEIN_9B_PIPELINE
+        if self.sdnq_quant == "8bit":
+            return ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE
+        return ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE
+
     def _load_sdnq_pipeline(self):
         if self.variant == "9b":
             return self.manager.load_flux_klein_9b(
-                low_vram=self.low_vram, verbose=self.verbose
+                low_vram=self.low_vram, prompt=self.PROMPT, verbose=self.verbose
             )
         return self.manager.load_flux_klein_4b(
-            quant=self.sdnq_quant, low_vram=self.low_vram, verbose=self.verbose
+            quant=self.sdnq_quant,
+            low_vram=self.low_vram,
+            prompt=self.PROMPT,
+            verbose=self.verbose,
         )
 
     def unload_models(self):
@@ -1880,11 +1900,16 @@ class FluxKleinInpainter(_EditModelInpainter):
         self, image: Image.Image, width: int, height: int, seed: int, verbose: bool
     ) -> Image.Image:
         with torch.inference_mode():
-            gen = torch.Generator(device=self.DEVICE).manual_seed(seed)
+            gen = torch.Generator(device="cpu").manual_seed(seed)
             prompt_device = _pipeline_execution_device(self.pipeline, self.DEVICE)
-            prompt_embeds, pooled_prompt_embeds = self._get_prompt_embeddings(
-                prompt_device, verbose=verbose
-            )
+            cached = self.manager.get_sdnq_prompt_embeds(self._sdnq_model_type())
+            if cached is not None:
+                prompt_embeds = _prompt_value_to_device(cached, prompt_device)
+                pooled_prompt_embeds = None
+            else:
+                prompt_embeds, pooled_prompt_embeds = self._get_prompt_embeddings(
+                    prompt_device, verbose=verbose
+                )
             out = self.pipeline(
                 **_flux_prompt_kwargs(
                     prompt_embeds,
@@ -1908,9 +1933,17 @@ class Flux3KleinInpainter(_EditModelInpainter):
     model_key = "flux3_klein"
     label = "Flux.3 Image Klein"
 
+    def _sdnq_model_type(self) -> ModelType:
+        if self.sdnq_quant == "8bit":
+            return ModelType.FLUX3_KLEIN_SDNQ_8BIT_PIPELINE
+        return ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE
+
     def _load_sdnq_pipeline(self):
         return self.manager.load_flux3_klein_sdnq(
-            quant=self.sdnq_quant, low_vram=self.low_vram, verbose=self.verbose
+            quant=self.sdnq_quant,
+            low_vram=self.low_vram,
+            prompt=self.PROMPT,
+            verbose=self.verbose,
         )
 
     def _unload_backend(self):
@@ -1920,8 +1953,15 @@ class Flux3KleinInpainter(_EditModelInpainter):
         self, image: Image.Image, width: int, height: int, seed: int, verbose: bool
     ) -> Image.Image:
         with torch.inference_mode():
+            prompt_device = _pipeline_execution_device(self.pipeline, self.DEVICE)
+            cached = self.manager.get_sdnq_prompt_embeds(self._sdnq_model_type())
+            prompt_kwargs = (
+                {"prompt_embeds": _prompt_value_to_device(cached, prompt_device)}
+                if cached is not None
+                else {"prompt": self.PROMPT}
+            )
             images = self.pipeline(
-                prompt=self.PROMPT,
+                **prompt_kwargs,
                 image=image,
                 height=height,
                 width=width,

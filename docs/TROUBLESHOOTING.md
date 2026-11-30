@@ -145,6 +145,7 @@
   - Ensure hf_token is set (see Configuration/OSB Text Setup)
 
 - **Out of VRAM / CUDA errors:**
+  - Enable "Low VRAM Mode" (SDNQ only)
   - Select a lower quant (sd.cpp, or SDNQ where available)
   - Disable "Upscale Crops to ~1MP"
   - Switch to Flux.2 Klein 4B (smallest diffusion model) or LaMa Manga (under 1 GB VRAM)

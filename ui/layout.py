@@ -1938,10 +1938,10 @@ def create_layout(
                                 )
                                 outside_text_flux_low_vram = gr.Checkbox(
                                     value=saved_settings.get(
-                                        "outside_text_flux_low_vram", True
+                                        "outside_text_flux_low_vram", False
                                     ),
                                     label="Low VRAM Mode",
-                                    info="CPU offload for SDNQ (slower, but uses less VRAM).",
+                                    info="Force CPU group offload for SDNQ (slower, lower VRAM).",
                                     visible=_show_low_vram,
                                 )
                                 _available_sdnq_quants = flux_sdnq_quants(

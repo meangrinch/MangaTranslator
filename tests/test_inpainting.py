@@ -231,8 +231,8 @@ def test_fibo_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatch):
     class FakePipe:
         def __init__(self, repo_id):
             self.repo_id = repo_id
-            self.transformer = object()
-            self.text_encoder = object()
+            self.transformer = _DeviceRecorder()
+            self.text_encoder = _DeviceRecorder()
             self.vae = _DeviceRecorder()
 
         def enable_model_cpu_offload(self):
@@ -242,6 +242,7 @@ def test_fibo_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatch):
         loaded_repos.append(repo_id)
         return FakePipe(repo_id)
 
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
     monkeypatch.setattr(
         diffusers.BriaFibo2Pipeline,
         "from_pretrained",
@@ -269,8 +270,81 @@ def test_fibo_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatch):
     assert not manager.is_loaded(ModelType.FIBO2_SDNQ_4BIT_PIPELINE)
     assert ("model_cpu_offload", pipe8.repo_id) in offload_calls
 
+    # Toggling low_vram reloads the same quant in the new mode
+    pipe8_low = manager.load_fibo2_sdnq(quant="8bit", low_vram=True)
+    assert pipe8_low is not pipe8
+    assert offload_calls.count(("group_offload", 2)) == 2
+
     manager.unload_fibo2_models()
     assert not manager.is_loaded(ModelType.FIBO2_SDNQ_8BIT_PIPELINE)
+
+
+def test_flux_kontext_sdnq_encodes_prompt_frees_te_and_places_dit_vae(monkeypatch):
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    offload_calls = []
+    encode_calls = []
+
+    class FakeKontextPipe:
+        def __init__(self, repo_id):
+            self.repo_id = repo_id
+            self.transformer = _DeviceRecorder()
+            self.vae = _DeviceRecorder()
+            self.text_encoder = _DeviceRecorder()
+            self.text_encoder_2 = _DeviceRecorder()
+            self.tokenizer = object()
+            self.tokenizer_2 = object()
+
+        def encode_prompt(self, prompt, prompt_2=None, device=None):
+            encode_calls.append((prompt, str(device), list(self.text_encoder_2.moves)))
+            return torch.ones(1, 2, 4), torch.full((1, 4), 2.0), torch.zeros(2, 3)
+
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(
+        diffusers.FluxKontextPipeline,
+        "from_pretrained",
+        staticmethod(lambda repo_id, **kwargs: FakeKontextPipe(repo_id)),
+    )
+    monkeypatch.setattr(
+        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+    )
+    monkeypatch.setattr(
+        manager,
+        "_group_offload",
+        lambda *modules: offload_calls.append(("group_offload", len(modules))),
+    )
+    monkeypatch.setitem(manager.models, ModelType.FLUX_KONTEXT_SDNQ_PIPELINE, None)
+
+    pipe_gpu = manager.load_flux_kontext_sdnq(low_vram=False, prompt="Remove text.")
+    assert pipe_gpu.text_encoder is None
+    assert pipe_gpu.text_encoder_2 is None
+    assert pipe_gpu.tokenizer is None
+    assert pipe_gpu.tokenizer_2 is None
+    assert pipe_gpu.transformer.moves == ["cuda"]
+    assert pipe_gpu.vae.moves == ["cuda"]
+    assert offload_calls == []
+    assert encode_calls == [("Remove text.", "cuda", ["cuda"])]
+    embeds, pooled = manager.get_sdnq_prompt_embeds(
+        ModelType.FLUX_KONTEXT_SDNQ_PIPELINE
+    )
+    assert embeds.device.type == "cpu"
+    assert pooled.device.type == "cpu"
+
+    # Switching to low_vram=True reloads and uses group offload for TE then DiT
+    pipe_low = manager.load_flux_kontext_sdnq(low_vram=True, prompt="Remove text.")
+    assert pipe_low is not pipe_gpu
+    assert pipe_low.text_encoder is None
+    assert pipe_low.text_encoder_2 is None
+    assert pipe_low.transformer.moves == []
+    assert pipe_low.vae.moves == ["cuda"]
+    assert offload_calls == [("group_offload", 2), ("group_offload", 1)]
+
+    manager.unload_flux_kontext_sdnq_models()
+    assert not manager.is_loaded(ModelType.FLUX_KONTEXT_SDNQ_PIPELINE)
+    assert manager.get_sdnq_prompt_embeds(ModelType.FLUX_KONTEXT_SDNQ_PIPELINE) is None
 
 
 def test_flux_klein_4b_sdnq_loader_handles_4bit_and_modular_8bit(monkeypatch):
@@ -284,6 +358,7 @@ def test_flux_klein_4b_sdnq_loader_handles_4bit_and_modular_8bit(monkeypatch):
     manager = get_model_manager()
     offload_calls = []
     modular_calls = []
+    encode_calls = []
 
     class FakeFlux2KleinPipe:
         def __init__(
@@ -296,23 +371,29 @@ def test_flux_klein_4b_sdnq_loader_handles_4bit_and_modular_8bit(monkeypatch):
             is_distilled=False,
             repo_id=None,
         ):
-            self.scheduler = scheduler or object()
-            self.vae = vae or object()
-            self.text_encoder = text_encoder or object()
-            self.tokenizer = tokenizer or object()
-            self.transformer = transformer or object()
+            self.scheduler = scheduler
+            self.vae = vae
+            self.text_encoder = text_encoder
+            self.tokenizer = tokenizer
+            self.transformer = transformer
             self.is_distilled = is_distilled
             self.repo_id = repo_id
 
         @classmethod
         def from_pretrained(cls, repo_id, **kwargs):
-            return cls(repo_id=repo_id, is_distilled=True)
+            return cls(
+                scheduler=object(),
+                vae=_DeviceRecorder(),
+                text_encoder=_DeviceRecorder(),
+                tokenizer=object(),
+                transformer=_DeviceRecorder(),
+                repo_id=repo_id,
+                is_distilled=True,
+            )
 
-        def enable_sequential_cpu_offload(self):
-            offload_calls.append(("sequential", self.repo_id))
-
-        def enable_model_cpu_offload(self):
-            offload_calls.append(("model", self.repo_id))
+        def encode_prompt(self, prompt, device=None):
+            encode_calls.append((prompt, str(device)))
+            return torch.ones(1, 3, 4), torch.zeros(3, 4)
 
     missing_component = False
 
@@ -328,12 +409,18 @@ def test_flux_klein_4b_sdnq_loader_handles_4bit_and_modular_8bit(monkeypatch):
 
         def load_components(self, names=None, **kwargs):
             modular_calls.append((self.repo_id, list(names) if names else None, kwargs))
-            self.scheduler = object()
-            self.vae = object()
-            self.text_encoder = object()
-            self.tokenizer = object()
-            self.transformer = None if missing_component else object()
+            if "text_encoder" in names:
+                self.text_encoder = _DeviceRecorder()
+            if "tokenizer" in names:
+                self.tokenizer = object()
+            if "scheduler" in names:
+                self.scheduler = object()
+            if "vae" in names:
+                self.vae = _DeviceRecorder()
+            if "transformer" in names:
+                self.transformer = None if missing_component else _DeviceRecorder()
 
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
     monkeypatch.setattr(diffusers, "Flux2KleinPipeline", FakeFlux2KleinPipe)
     monkeypatch.setattr(
         diffusers.ModularPipeline,
@@ -342,6 +429,11 @@ def test_flux_klein_4b_sdnq_loader_handles_4bit_and_modular_8bit(monkeypatch):
     )
     monkeypatch.setattr(
         manager, "_apply_sdnq_options", lambda models, verbose=False: None
+    )
+    monkeypatch.setattr(
+        manager,
+        "_group_offload",
+        lambda *modules: offload_calls.append(("group_offload", len(modules))),
     )
     monkeypatch.setitem(
         manager.models, ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE, None
@@ -352,28 +444,59 @@ def test_flux_klein_4b_sdnq_loader_handles_4bit_and_modular_8bit(monkeypatch):
 
     pipe4 = manager.load_flux_klein_4b(quant="4bit", low_vram=True)
     assert pipe4.repo_id == "Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic"
+    assert pipe4.text_encoder is None
+    assert pipe4.tokenizer is None
+    assert pipe4.transformer.moves == []
+    assert pipe4.vae.moves == ["cuda"]
     assert manager.is_loaded(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
-    assert ("sequential", pipe4.repo_id) in offload_calls
+    assert offload_calls == [("group_offload", 1), ("group_offload", 1)]
+    assert (
+        manager.get_sdnq_prompt_embeds(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
+        is not None
+    )
 
+    offload_calls.clear()
     pipe8 = manager.load_flux_klein_4b(quant="8bit", low_vram=False)
     assert isinstance(pipe8, FakeFlux2KleinPipe)
     assert pipe8.is_distilled is True
+    assert pipe8.text_encoder is None
+    assert pipe8.tokenizer is None
+    assert pipe8.transformer.moves == ["cuda"]
+    assert pipe8.vae.moves == ["cuda"]
+    assert offload_calls == []
     assert manager.is_loaded(ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE)
     assert not manager.is_loaded(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
-    assert ("model", None) in offload_calls
+    assert (
+        manager.get_sdnq_prompt_embeds(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
+        is None
+    )
+    assert (
+        manager.get_sdnq_prompt_embeds(ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE)
+        is not None
+    )
+    expected_kwargs = {
+        "dtype": manager.dtype,
+        "cache_dir": manager._hf_cache_dir(manager.diffusers_cache_dir),
+    }
     assert modular_calls == [
         (
             "SamuelTallet/FLUX.2-klein-4B-SDNQ-8bit-dynamic-hadamard256",
-            ["scheduler", "vae", "text_encoder", "tokenizer", "transformer"],
-            {
-                "dtype": manager.dtype,
-                "cache_dir": manager._hf_cache_dir(manager.diffusers_cache_dir),
-            },
-        )
+            ["text_encoder", "tokenizer"],
+            expected_kwargs,
+        ),
+        (
+            "SamuelTallet/FLUX.2-klein-4B-SDNQ-8bit-dynamic-hadamard256",
+            ["scheduler", "vae", "transformer"],
+            expected_kwargs,
+        ),
     ]
 
     manager.unload_flux_klein_models()
     assert not manager.is_loaded(ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE)
+    assert (
+        manager.get_sdnq_prompt_embeds(ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE)
+        is None
+    )
 
     missing_component = True
     with pytest.raises(ModelError, match="transformer"):
@@ -390,36 +513,53 @@ def test_flux3_klein_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatc
     manager = get_model_manager()
     loaded_repos = []
     offload_calls = []
+    te_prompts = []
 
-    class FakeComponentsManager:
-        def enable_auto_cpu_offload(self, device):
-            offload_calls.append(("auto_cpu_offload", str(device)))
-
-    class FakePipe:
+    class FakeTePipe:
         def __init__(self, repo_id):
             self.repo_id = repo_id
-            self.transformer = object()
-            self.text_encoder = types.SimpleNamespace(
-                model=types.SimpleNamespace(visual=object())
-            )
+            self.text_encoder = _DeviceRecorder()
+            self.text_encoder.model = types.SimpleNamespace(visual=object())
+
+        def load_components(self, **kwargs):
+            pass
+
+        def __call__(self, prompt=None, output=None):
+            assert not hasattr(self.text_encoder.model, "visual")
+            te_prompts.append((self.repo_id, prompt, output))
+            return torch.ones(1, 4, 8)
+
+    class FakeMainPipe:
+        def __init__(self, repo_id):
+            self.repo_id = repo_id
+            self.transformer = _DeviceRecorder()
             self.vae = _DeviceRecorder()
 
         def load_components(self, **kwargs):
             pass
 
+    class FakeTeBlock:
+        def init_pipeline(self, repo_id):
+            return FakeTePipe(repo_id)
+
     class FakeBlocks:
         def __init__(self, repo_id):
             self.repo_id = repo_id
-            self.sub_blocks = {"prompt_upsampler": object()}
+            self.sub_blocks = {
+                "prompt_upsampler": object(),
+                "text_encoder": FakeTeBlock(),
+            }
 
-        def init_pipeline(self, repo_id, components_manager=None):
-            return FakePipe(repo_id)
+        def init_pipeline(self, repo_id):
+            assert "prompt_upsampler" not in self.sub_blocks
+            assert "text_encoder" not in self.sub_blocks
+            return FakeMainPipe(repo_id)
 
     def fake_modular_from_pretrained(repo_id, **kwargs):
         loaded_repos.append(repo_id)
         return types.SimpleNamespace(blocks=FakeBlocks(repo_id))
 
-    monkeypatch.setattr(diffusers, "ComponentsManager", FakeComponentsManager)
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
     monkeypatch.setattr(
         diffusers.ModularPipeline,
         "from_pretrained",
@@ -438,18 +578,36 @@ def test_flux3_klein_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatc
 
     pipe4 = manager.load_flux3_klein_sdnq(quant="4bit", low_vram=True)
     assert pipe4.repo_id == "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_4bit"
-    assert not hasattr(pipe4.text_encoder.model, "visual")
+    assert pipe4.transformer.moves == []
+    assert pipe4.vae.moves == ["cuda"]
     assert manager.is_loaded(ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE)
-    assert ("group_offload", 2) in offload_calls
+    assert offload_calls == [("group_offload", 1), ("group_offload", 1)]
+    embeds4 = manager.get_sdnq_prompt_embeds(ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE)
+    assert embeds4 is not None and embeds4.device.type == "cpu"
 
+    offload_calls.clear()
     pipe8 = manager.load_flux3_klein_sdnq(quant="8bit", low_vram=False)
     assert pipe8.repo_id == "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_8bit"
+    assert pipe8.transformer.moves == ["cuda"]
+    assert pipe8.vae.moves == ["cuda"]
+    assert offload_calls == []
     assert manager.is_loaded(ModelType.FLUX3_KLEIN_SDNQ_8BIT_PIPELINE)
     assert not manager.is_loaded(ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE)
-    assert ("auto_cpu_offload", str(manager.device)) in offload_calls
+    assert (
+        manager.get_sdnq_prompt_embeds(ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE) is None
+    )
+    assert (
+        manager.get_sdnq_prompt_embeds(ModelType.FLUX3_KLEIN_SDNQ_8BIT_PIPELINE)
+        is not None
+    )
+    assert len(te_prompts) == 2
+    assert te_prompts[0][2] == "prompt_embeds"
 
     manager.unload_flux3_klein_models()
     assert not manager.is_loaded(ModelType.FLUX3_KLEIN_SDNQ_8BIT_PIPELINE)
+    assert (
+        manager.get_sdnq_prompt_embeds(ModelType.FLUX3_KLEIN_SDNQ_8BIT_PIPELINE) is None
+    )
 
 
 def test_qwen_image_21_sdnq_loader_selects_repo_and_uses_texture_fix_vae_for_8bit(
@@ -476,8 +634,8 @@ def test_qwen_image_21_sdnq_loader_selects_repo_and_uses_texture_fix_vae_for_8bi
     class FakePipe:
         def __init__(self, repo_id, vae=None):
             self.repo_id = repo_id
-            self.transformer = object()
-            self.text_encoder = object()
+            self.transformer = _DeviceRecorder()
+            self.text_encoder = _DeviceRecorder()
             self.vae = vae or FakeVae("bundled")
 
         def enable_model_cpu_offload(self):
@@ -493,6 +651,7 @@ def test_qwen_image_21_sdnq_loader_selects_repo_and_uses_texture_fix_vae_for_8bi
         pipe_calls.append((repo_id, kwargs))
         return FakePipe(repo_id, vae=kwargs.get("vae"))
 
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
     monkeypatch.setattr(
         diffusers.AutoencoderKLQwenImage21,
         "from_pretrained",
@@ -549,6 +708,55 @@ def test_qwen_image_21_sdnq_loader_selects_repo_and_uses_texture_fix_vae_for_8bi
     assert not manager.is_loaded(ModelType.QWEN_IMAGE_21_SDNQ_8BIT_PIPELINE)
 
 
+def test_sdnq_loader_on_cpu_skips_gpu_placement_and_still_frees_te(monkeypatch):
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    offload_calls = []
+
+    class FakeKontextPipe:
+        def __init__(self, repo_id):
+            self.repo_id = repo_id
+            self.transformer = _DeviceRecorder()
+            self.vae = _DeviceRecorder()
+            self.text_encoder = _DeviceRecorder()
+            self.text_encoder_2 = _DeviceRecorder()
+            self.tokenizer = object()
+            self.tokenizer_2 = object()
+
+        def encode_prompt(self, prompt, prompt_2=None, device=None):
+            return torch.ones(1, 2, 4), torch.ones(1, 4), torch.zeros(2, 3)
+
+    monkeypatch.setattr(manager, "device", torch.device("cpu"))
+    monkeypatch.setattr(
+        diffusers.FluxKontextPipeline,
+        "from_pretrained",
+        staticmethod(lambda repo_id, **kwargs: FakeKontextPipe(repo_id)),
+    )
+    monkeypatch.setattr(
+        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+    )
+    monkeypatch.setattr(
+        manager,
+        "_group_offload",
+        lambda *modules: offload_calls.append(("group_offload", len(modules))),
+    )
+    monkeypatch.setitem(manager.models, ModelType.FLUX_KONTEXT_SDNQ_PIPELINE, None)
+
+    pipe = manager.load_flux_kontext_sdnq(low_vram=True)
+    assert pipe.text_encoder is None
+    assert pipe.text_encoder_2 is None
+    assert pipe.transformer.moves == []
+    assert pipe.vae.moves == []
+    assert offload_calls == []
+    assert (
+        manager.get_sdnq_prompt_embeds(ModelType.FLUX_KONTEXT_SDNQ_PIPELINE) is not None
+    )
+    manager.unload_flux_kontext_sdnq_models()
+
+
 @pytest.mark.parametrize(
     ("method", "loader_name"),
     [
@@ -573,6 +781,66 @@ def test_multi_quant_inpainters_forward_sdnq_quant_to_manager(
 
     assert seen["quant"] == "8bit"
     assert seen["low_vram"] is False
+    if method in ("flux_klein_4b", "flux3_klein"):
+        assert seen["prompt"] == inpainter.PROMPT
+
+
+def test_text_only_sdnq_inpainters_reuse_manager_prompt_embeds(monkeypatch):
+    from core.ml.model_manager import ModelType
+
+    # Flux.1 Kontext SDNQ uses cached (prompt_embeds, pooled_prompt_embeds) without calling encode_prompt
+    kontext = _make("flux_kontext", backend="sdnq", low_vram=False)
+    kontext_seen = {}
+
+    def fake_kontext_pipe(**kwargs):
+        kontext_seen.update(kwargs)
+        return type("Out", (), {"images": [torch.zeros(3, 16, 16)]})()
+
+    kontext.pipeline = fake_kontext_pipe
+    monkeypatch.setitem(
+        kontext.manager._sdnq_prompt_embeds,
+        ModelType.FLUX_KONTEXT_SDNQ_PIPELINE,
+        (torch.ones(1, 2, 4), torch.full((1, 4), 3.0)),
+    )
+    kontext._generate_patch(Image.new("RGB", (16, 16)), 16, 16, seed=1, verbose=False)
+    assert torch.equal(kontext_seen["prompt_embeds"], torch.ones(1, 2, 4))
+    assert torch.equal(kontext_seen["pooled_prompt_embeds"], torch.full((1, 4), 3.0))
+
+    # Flux.2 Klein 4B SDNQ uses cached prompt_embeds without calling encode_prompt
+    klein = _make("flux_klein_4b", backend="sdnq", sdnq_quant="8bit", low_vram=False)
+    klein_seen = {}
+
+    def fake_klein_pipe(**kwargs):
+        klein_seen.update(kwargs)
+        return type("Out", (), {"images": [Image.new("RGB", (16, 16))]})()
+
+    klein.pipeline = fake_klein_pipe
+    monkeypatch.setitem(
+        klein.manager._sdnq_prompt_embeds,
+        ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE,
+        torch.full((1, 3, 4), 2.0),
+    )
+    klein._run_sdnq_inference(Image.new("RGB", (16, 16)), 16, 16, seed=1, verbose=False)
+    assert torch.equal(klein_seen["prompt_embeds"], torch.full((1, 3, 4), 2.0))
+    assert "pooled_prompt_embeds" not in klein_seen
+
+    # Flux.3 Image Klein SDNQ passes prompt_embeds (not prompt) when cached on manager
+    flux3 = _make("flux3_klein", backend="sdnq", sdnq_quant="4bit", low_vram=False)
+    flux3_seen = {}
+
+    def fake_flux3_pipe(**kwargs):
+        flux3_seen.update(kwargs)
+        return [Image.new("RGB", (16, 16))]
+
+    flux3.pipeline = fake_flux3_pipe
+    monkeypatch.setitem(
+        flux3.manager._sdnq_prompt_embeds,
+        ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE,
+        torch.full((1, 4, 8), 5.0),
+    )
+    flux3._run_sdnq_inference(Image.new("RGB", (16, 16)), 16, 16, seed=1, verbose=False)
+    assert torch.equal(flux3_seen["prompt_embeds"], torch.full((1, 4, 8), 5.0))
+    assert "prompt" not in flux3_seen
 
 
 def test_new_models_default_to_their_own_quants():
@@ -747,3 +1015,38 @@ def test_parking_twice_moves_the_text_sam_once(monkeypatch):
     manager.park_text_sam()
 
     assert model.moves == ["cpu", "cuda", "cpu"]
+
+
+def test_flux_low_vram_defaults_to_false_across_config_ui_and_cli(monkeypatch):
+    import argparse
+
+    import main
+    from core.config import OutsideTextConfig
+    from ui.settings_manager import DEFAULT_SETTINGS
+    from ui.ui_models import UIConfigState, UIOutsideTextSettings
+
+    assert OutsideTextConfig().flux_low_vram is False
+    assert UIOutsideTextSettings().flux_low_vram is False
+    assert DEFAULT_SETTINGS["outside_text_flux_low_vram"] is False
+    assert UIConfigState.from_dict({}).outside_text.flux_low_vram is False
+
+    captured = {}
+    real_parse_args = argparse.ArgumentParser.parse_args
+
+    def capture_parser(self, *args, **kwargs):
+        captured["parser"] = self
+        raise SystemExit(0)
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", capture_parser)
+    with pytest.raises(SystemExit):
+        main.main()
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", real_parse_args)
+
+    parser = captured["parser"]
+    assert parser.parse_args(["--input", "page.png"]).osb_flux_low_vram is False
+    assert (
+        parser.parse_args(
+            ["--input", "page.png", "--osb-flux-low-vram"]
+        ).osb_flux_low_vram
+        is True
+    )

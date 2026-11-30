@@ -144,6 +144,7 @@
   - `hf_token` が設定されていることを確認してください（設定/吹き出し外テキスト設定を参照）。
 
 - **VRAM 不足 / CUDA エラー:**
+  - 「低 VRAM モード（Low VRAM Mode）」を有効にしてください（SDNQ のみ）。
   - より低い量子化を選択してください（sd.cpp、または対応モデルの SDNQ）。
   - 「クロップ領域を ~1MP にアップスケール（Upscale Crops to ~1MP）」を無効にしてください。
   - Flux.2 Klein 4B（最も小さい拡散モデル）または LaMa Manga（VRAM 1 GB 未満）に切り替えてください。

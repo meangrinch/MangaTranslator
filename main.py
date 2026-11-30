@@ -808,12 +808,11 @@ def main():
         ),
     )
     parser.add_argument(
-        "--osb-no-flux-low-vram",
+        "--osb-flux-low-vram",
         dest="osb_flux_low_vram",
-        action="store_false",
-        help="Disable CPU offload for SDNQ models. Faster but uses more VRAM.)",
+        action="store_true",
+        help="Force CPU group offload for SDNQ models (slower, lower VRAM).",
     )
-    parser.set_defaults(osb_flux_low_vram=True)
     parser.add_argument(
         "--osb-flux-sdnq-quant",
         type=str,

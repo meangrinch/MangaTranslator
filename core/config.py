@@ -175,7 +175,7 @@ class OutsideTextConfig:
     # qwen_image_2_1_turbo, lama_manga, opencv, none
     inpainting_method: str = "flux_klein_4b"
     flux_backend: str = "sdnq"  # "sdcpp", "sdnq", "nunchaku"; see FLUX_METHOD_BACKENDS
-    flux_low_vram: bool = True  # Use CPU offload for SDNQ
+    flux_low_vram: bool = False  # Force CPU group offload for SDNQ
     flux_sdnq_quant: str = "4bit"
     flux_sdcpp_cache_mode: str = "step-skip"
     flux_sdcpp_diffusion_quant: str = "Q4_K_M"

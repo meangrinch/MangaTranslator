@@ -33,6 +33,12 @@ from utils.model_metadata import (
     flux_sdnq_quant_default,
 )
 
+FLUX_KONTEXT_DEFAULT_PROMPT = "Remove all text."
+FLUX_EDIT_DEFAULT_PROMPT = (
+    "Erase only the Japanese lettering and sound effect characters. "
+    "Do not remove or alter any other lines or marks in the artwork."
+)
+
 
 def _add_cancel_check_to_denoise_loops(blocks) -> None:
     """Raise CancellationError after each denoising step of a modular pipeline.
@@ -182,6 +188,9 @@ class ModelManager:
             self.flux_inference_lock = threading.Lock()
             # SAM-TS-L sits in RAM after park_text_sam until load_text_sam returns it
             self._text_sam_parked = False
+            # Active (low_vram, prompt) state and pre-encoded CPU prompt embeddings per SDNQ model
+            self._sdnq_load_state: dict[ModelType, tuple[bool, str | None]] = {}
+            self._sdnq_prompt_embeds: dict[ModelType, object] = {}
 
             self._initialized = True
             log_message(
@@ -1645,22 +1654,86 @@ class ModelManager:
                     f"Failed to load Flux/Nunchaku inpainting models: {e}"
                 ) from e
 
-    def load_flux_kontext_sdnq(self, low_vram: bool = False, verbose: bool = False):
+    def get_sdnq_prompt_embeds(self, model_type: ModelType):
+        """Return cached CPU prompt embeddings for a loaded text-only SDNQ model, or None."""
+        with self._lock:
+            return self._sdnq_prompt_embeds.get(model_type)
+
+    def _get_cached_sdnq_pipeline(
+        self,
+        model_type: ModelType,
+        low_vram: bool,
+        prompt: str | None = None,
+        verbose: bool = False,
+    ):
+        """Return a cached SDNQ pipeline when its load state matches; otherwise unload it."""
+        if not self.is_loaded(model_type):
+            return None
+        if self._sdnq_load_state.get(model_type) == (low_vram, prompt):
+            return self.models[model_type]
+        self.unload_model(model_type, verbose=verbose)
+        return None
+
+    @staticmethod
+    def _detach_to_cpu(value):
+        if isinstance(value, torch.Tensor):
+            return value.detach().to("cpu")
+        if isinstance(value, tuple):
+            return tuple(ModelManager._detach_to_cpu(item) for item in value)
+        if isinstance(value, list):
+            return [ModelManager._detach_to_cpu(item) for item in value]
+        return value
+
+    def _prepare_modules_for_device(self, modules, *, low_vram: bool) -> None:
+        """Place modules on the accelerator directly or via leaf-level CPU group offload."""
+        if self.device.type == "cpu":
+            return
+        if low_vram:
+            self._group_offload(*modules)
+        else:
+            for module in modules:
+                module.to(self.device)
+
+    def _place_sdnq_dit_and_vae(
+        self, pipeline, *, low_vram: bool, verbose: bool = False
+    ) -> None:
+        """Place DiT and VAE on device after text encoders have been freed."""
+        if self.device.type == "cpu":
+            return
+        if low_vram:
+            log_message("Using group offload (low VRAM mode)...", verbose=verbose)
+            self._group_offload(pipeline.transformer)
+            pipeline.vae.to(self.device)
+        else:
+            pipeline.transformer.to(self.device)
+            pipeline.vae.to(self.device)
+
+    def load_flux_kontext_sdnq(
+        self,
+        low_vram: bool = False,
+        prompt: str = FLUX_KONTEXT_DEFAULT_PROMPT,
+        verbose: bool = False,
+    ):
         """Load Flux.1 Kontext pipeline using SDNQ quantization (cross-platform).
 
-        Unlike the Nunchaku method, this does not require a HuggingFace token
-        and works on CUDA, ROCm, MPS, and CPU.
+        Encodes the prompt once, frees both text encoders, and loads DiT + VAE
+        directly onto GPU (or via CPU group offload when `low_vram` is True).
 
         Args:
-            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            low_vram: If True, force leaf-level CPU group offload (slower, lower VRAM)
+            prompt: Fixed prompt to pre-encode before freeing the text encoders
             verbose: Whether to print verbose logging
 
         Returns:
             FluxKontextPipeline instance
         """
+        model_type = ModelType.FLUX_KONTEXT_SDNQ_PIPELINE
         with self._lock:
-            if self.is_loaded(ModelType.FLUX_KONTEXT_SDNQ_PIPELINE):
-                return self.models[ModelType.FLUX_KONTEXT_SDNQ_PIPELINE]
+            cached = self._get_cached_sdnq_pipeline(
+                model_type, low_vram, prompt=prompt, verbose=verbose
+            )
+            if cached is not None:
+                return cached
 
             log_message(
                 "Loading Flux.1 Kontext SDNQ model (cross-platform)...", verbose=verbose
@@ -1672,10 +1745,8 @@ class ModelManager:
                 )
                 from diffusers import FluxKontextPipeline
                 from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
-                from sdnq.common import use_torch_compile as triton_is_available
-                from sdnq.loader import apply_sdnq_options_to_model
 
-                hf_info = self.model_hf_repos[ModelType.FLUX_KONTEXT_SDNQ_PIPELINE]
+                hf_info = self.model_hf_repos[model_type]
                 repo_id = hf_info["repo_id"]
 
                 log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
@@ -1685,36 +1756,33 @@ class ModelManager:
                     cache_dir=self._hf_cache_dir(self.diffusers_cache_dir),
                 )
 
-                # Enable INT8 MatMul for GPU acceleration (AMD, Intel ARC, NVIDIA)
-                has_gpu = torch.cuda.is_available() or (
-                    hasattr(torch, "xpu") and torch.xpu.is_available()
+                self._apply_sdnq_options(
+                    (pipeline.transformer, pipeline.text_encoder_2), verbose=verbose
                 )
-                use_quantized_matmul = triton_is_available and has_gpu
-                if use_quantized_matmul:
-                    log_message(
-                        "Applying SDNQ INT8 MatMul optimization...", verbose=verbose
+                self._prepare_modules_for_device(
+                    (pipeline.text_encoder, pipeline.text_encoder_2),
+                    low_vram=low_vram,
+                )
+                with torch.inference_mode():
+                    prompt_embeds, pooled_prompt_embeds, *_ = pipeline.encode_prompt(
+                        prompt=prompt, prompt_2=None, device=self.device
                     )
-                pipeline.transformer = apply_sdnq_options_to_model(
-                    pipeline.transformer,
-                    dtype=self.dtype,
-                    use_quantized_matmul=use_quantized_matmul,
+                cached_embeds = self._detach_to_cpu(
+                    (prompt_embeds, pooled_prompt_embeds)
                 )
-                pipeline.text_encoder_2 = apply_sdnq_options_to_model(
-                    pipeline.text_encoder_2,
-                    dtype=self.dtype,
-                    use_quantized_matmul=use_quantized_matmul,
+                pipeline.text_encoder = None
+                pipeline.text_encoder_2 = None
+                pipeline.tokenizer = None
+                pipeline.tokenizer_2 = None
+                empty_cache(self.device)
+
+                self._place_sdnq_dit_and_vae(
+                    pipeline, low_vram=low_vram, verbose=verbose
                 )
 
-                if low_vram:
-                    log_message(
-                        "Using sequential CPU offload (low VRAM mode)...",
-                        verbose=verbose,
-                    )
-                    pipeline.enable_sequential_cpu_offload()
-                else:
-                    pipeline.enable_model_cpu_offload()
-
-                self.models[ModelType.FLUX_KONTEXT_SDNQ_PIPELINE] = pipeline
+                self.models[model_type] = pipeline
+                self._sdnq_load_state[model_type] = (low_vram, prompt)
+                self._sdnq_prompt_embeds[model_type] = cached_embeds
                 log_message(
                     "Flux.1 Kontext SDNQ model loaded successfully.",
                     verbose=verbose,
@@ -1751,18 +1819,21 @@ class ModelManager:
         model_type: ModelType,
         variant: str,
         low_vram: bool = False,
+        prompt: str = FLUX_EDIT_DEFAULT_PROMPT,
         verbose: bool = False,
         other_types: tuple[ModelType, ...] = (),
         quant_label: str = "",
     ):
         """Load a Flux.2 Klein model pipeline using SDNQ quantization.
 
-        Supports AMD, Intel ARC, and NVIDIA GPUs with INT8 MatMul optimization.
+        Encodes the prompt once, frees the text encoder, and loads DiT + VAE
+        directly onto GPU (or via CPU group offload when `low_vram` is True).
 
         Args:
             model_type: ModelType for the Klein pipeline variant/quant
             variant: "9b" or "4b" for logging
-            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            low_vram: If True, force leaf-level CPU group offload (slower, lower VRAM)
+            prompt: Fixed prompt to pre-encode before freeing the text encoder
             verbose: Whether to print verbose logging
             other_types: Sibling quant ModelTypes to unload before loading
             quant_label: Optional quant label (e.g. "8bit", "4bit") for logging
@@ -1776,8 +1847,11 @@ class ModelManager:
             else f"Flux.2 Klein {variant.upper()}"
         )
         with self._lock:
-            if self.is_loaded(model_type):
-                return self.models[model_type]
+            cached = self._get_cached_sdnq_pipeline(
+                model_type, low_vram, prompt=prompt, verbose=verbose
+            )
+            if cached is not None:
+                return cached
 
             self._unload_models(other_types, verbose=verbose)
             log_message(f"Loading {label} model...", verbose=verbose)
@@ -1797,24 +1871,56 @@ class ModelManager:
                 if hf_info.get("modular"):
                     from diffusers import ModularPipeline
 
-                    required = (
-                        "scheduler",
-                        "vae",
-                        "text_encoder",
-                        "tokenizer",
-                        "transformer",
-                    )
+                    te_required = ("text_encoder", "tokenizer")
+                    dit_required = ("scheduler", "vae", "transformer")
                     modular = ModularPipeline.from_pretrained(
                         repo_id, cache_dir=cache_dir
                     )
                     modular.load_components(
-                        names=list(required),
+                        names=list(te_required),
                         dtype=self.dtype,
                         cache_dir=cache_dir,
                     )
                     missing = [
                         name
-                        for name in required
+                        for name in te_required
+                        if getattr(modular, name, None) is None
+                    ]
+                    if missing:
+                        raise ModelError(
+                            f"Failed to load {label} components from {repo_id}: "
+                            f"{', '.join(missing)}"
+                        )
+                    self._apply_sdnq_options((modular.text_encoder,), verbose=verbose)
+                    self._prepare_modules_for_device(
+                        (modular.text_encoder,), low_vram=low_vram
+                    )
+                    te_pipeline = Flux2KleinPipeline(
+                        scheduler=None,
+                        vae=None,
+                        text_encoder=modular.text_encoder,
+                        tokenizer=modular.tokenizer,
+                        transformer=None,
+                        is_distilled=getattr(modular.config, "is_distilled", True),
+                    )
+                    with torch.inference_mode():
+                        prompt_embeds, *_ = te_pipeline.encode_prompt(
+                            prompt=prompt, device=self.device
+                        )
+                    cached_embeds = self._detach_to_cpu(prompt_embeds)
+                    del te_pipeline
+                    modular.text_encoder = None
+                    modular.tokenizer = None
+                    empty_cache(self.device)
+
+                    modular.load_components(
+                        names=list(dit_required),
+                        dtype=self.dtype,
+                        cache_dir=cache_dir,
+                    )
+                    missing = [
+                        name
+                        for name in dit_required
                         if getattr(modular, name, None) is None
                     ]
                     if missing:
@@ -1825,32 +1931,40 @@ class ModelManager:
                     pipeline = Flux2KleinPipeline(
                         scheduler=modular.scheduler,
                         vae=modular.vae,
-                        text_encoder=modular.text_encoder,
-                        tokenizer=modular.tokenizer,
+                        text_encoder=None,
+                        tokenizer=None,
                         transformer=modular.transformer,
                         is_distilled=getattr(modular.config, "is_distilled", True),
                     )
+                    self._apply_sdnq_options((pipeline.transformer,), verbose=verbose)
                 else:
                     pipeline = Flux2KleinPipeline.from_pretrained(
                         repo_id,
                         dtype=self.dtype,
                         cache_dir=cache_dir,
                     )
+                    self._apply_sdnq_options(
+                        (pipeline.transformer, pipeline.text_encoder), verbose=verbose
+                    )
+                    self._prepare_modules_for_device(
+                        (pipeline.text_encoder,), low_vram=low_vram
+                    )
+                    with torch.inference_mode():
+                        prompt_embeds, *_ = pipeline.encode_prompt(
+                            prompt=prompt, device=self.device
+                        )
+                    cached_embeds = self._detach_to_cpu(prompt_embeds)
+                    pipeline.text_encoder = None
+                    pipeline.tokenizer = None
+                    empty_cache(self.device)
 
-                self._apply_sdnq_options(
-                    (pipeline.transformer, pipeline.text_encoder), verbose=verbose
+                self._place_sdnq_dit_and_vae(
+                    pipeline, low_vram=low_vram, verbose=verbose
                 )
 
-                if low_vram:
-                    log_message(
-                        "Using sequential CPU offload (low VRAM mode)...",
-                        verbose=verbose,
-                    )
-                    pipeline.enable_sequential_cpu_offload()
-                else:
-                    pipeline.enable_model_cpu_offload()
-
                 self.models[model_type] = pipeline
+                self._sdnq_load_state[model_type] = (low_vram, prompt)
+                self._sdnq_prompt_embeds[model_type] = cached_embeds
                 log_message(
                     f"{label} model loaded successfully.",
                     verbose=verbose,
@@ -1866,31 +1980,43 @@ class ModelManager:
             except Exception as e:
                 raise ModelError(f"Failed to load {label} model: {e}") from e
 
-    def load_flux_klein_9b(self, low_vram: bool = False, verbose: bool = False):
+    def load_flux_klein_9b(
+        self,
+        low_vram: bool = False,
+        prompt: str = FLUX_EDIT_DEFAULT_PROMPT,
+        verbose: bool = False,
+    ):
         """Load Flux.2 Klein 9B SDNQ 4-bit pipeline.
 
         Args:
-            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            low_vram: If True, force leaf-level CPU group offload (slower, lower VRAM)
+            prompt: Fixed prompt to pre-encode before freeing the text encoder
             verbose: Whether to print verbose logging
 
         Returns:
             Flux2KleinPipeline instance
         """
         return self._load_flux_klein(
-            ModelType.FLUX_KLEIN_9B_PIPELINE, "9b", low_vram=low_vram, verbose=verbose
+            ModelType.FLUX_KLEIN_9B_PIPELINE,
+            "9b",
+            low_vram=low_vram,
+            prompt=prompt,
+            verbose=verbose,
         )
 
     def load_flux_klein_4b(
         self,
         quant: str = "",
         low_vram: bool = False,
+        prompt: str = FLUX_EDIT_DEFAULT_PROMPT,
         verbose: bool = False,
     ):
         """Load Flux.2 Klein 4B SDNQ pipeline (8-bit or 4-bit).
 
         Args:
             quant: SDNQ quant variant ("8bit" or "4bit", defaults to model default)
-            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            low_vram: If True, force leaf-level CPU group offload (slower, lower VRAM)
+            prompt: Fixed prompt to pre-encode before freeing the text encoder
             verbose: Whether to print verbose logging
 
         Returns:
@@ -1907,6 +2033,7 @@ class ModelManager:
             model_type,
             "4b",
             low_vram=low_vram,
+            prompt=prompt,
             verbose=verbose,
             other_types=other_types,
             quant_label=selected_quant,
@@ -1945,13 +2072,19 @@ class ModelManager:
         self,
         quant: str = "",
         low_vram: bool = False,
+        prompt: str = FLUX_EDIT_DEFAULT_PROMPT,
         verbose: bool = False,
     ):
         """Load the Flux.3 Image Klein SDNQ modular pipeline (8-bit or 4-bit).
 
+        Encodes the prompt once in the popped text_encoder block, frees the text
+        encoder before loading DiT + VAE, and places DiT + VAE on GPU (or via CPU
+        group offload when `low_vram` is True).
+
         Args:
             quant: SDNQ quant variant ("8bit" or "4bit", defaults to model default)
-            low_vram: If True, use leaf-level group offload (slower but lower VRAM)
+            low_vram: If True, force leaf-level CPU group offload (slower, lower VRAM)
+            prompt: Fixed prompt to pre-encode before freeing the text encoder
             verbose: Whether to print verbose logging
 
         Returns:
@@ -1966,8 +2099,11 @@ class ModelManager:
         )
 
         with self._lock:
-            if self.is_loaded(model_type):
-                return self.models[model_type]
+            cached = self._get_cached_sdnq_pipeline(
+                model_type, low_vram, prompt=prompt, verbose=verbose
+            )
+            if cached is not None:
+                return cached
 
             self._unload_models(other_types, verbose=verbose)
             log_message(
@@ -1978,7 +2114,7 @@ class ModelManager:
                 logging.getLogger("sdnq").setLevel(
                     logging.WARNING if verbose else logging.ERROR
                 )
-                from diffusers import ComponentsManager, ModularPipeline
+                from diffusers import ModularPipeline
                 from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
 
                 repo_id = self.model_hf_repos[model_type]["repo_id"]
@@ -1989,30 +2125,35 @@ class ModelManager:
                 ).blocks
                 # The app sends its own prompt, so BFL's 9B prompt upsampler is never loaded
                 blocks.sub_blocks.pop("prompt_upsampler")
+                te_block = blocks.sub_blocks.pop("text_encoder")
                 _add_cancel_check_to_denoise_loops(blocks)
-                components_manager = None if low_vram else ComponentsManager()
-                pipeline = blocks.init_pipeline(
-                    repo_id, components_manager=components_manager
-                )
-                pipeline.load_components(dtype=self.dtype, cache_dir=cache_dir)
+
+                te_pipeline = te_block.init_pipeline(repo_id)
+                te_pipeline.load_components(dtype=self.dtype, cache_dir=cache_dir)
                 # Flux.3 encodes text only (the reference goes through the VAE), so
                 # Qwen3-VL's vision tower would just hold memory and, under group
                 # offload, trigger diffusers' "layers were not executed" warning
-                del pipeline.text_encoder.model.visual
-                self._apply_sdnq_options(
-                    (pipeline.transformer, pipeline.text_encoder), verbose=verbose
+                del te_pipeline.text_encoder.model.visual
+                self._apply_sdnq_options((te_pipeline.text_encoder,), verbose=verbose)
+                self._prepare_modules_for_device(
+                    (te_pipeline.text_encoder,), low_vram=low_vram
+                )
+                with torch.inference_mode():
+                    prompt_embeds = te_pipeline(prompt=prompt, output="prompt_embeds")
+                cached_embeds = self._detach_to_cpu(prompt_embeds)
+                del te_pipeline
+                empty_cache(self.device)
+
+                pipeline = blocks.init_pipeline(repo_id)
+                pipeline.load_components(dtype=self.dtype, cache_dir=cache_dir)
+                self._apply_sdnq_options((pipeline.transformer,), verbose=verbose)
+                self._place_sdnq_dit_and_vae(
+                    pipeline, low_vram=low_vram, verbose=verbose
                 )
 
-                if low_vram:
-                    log_message(
-                        "Using group offload (low VRAM mode)...", verbose=verbose
-                    )
-                    self._group_offload(pipeline.transformer, pipeline.text_encoder)
-                    pipeline.vae.to(self.device)
-                else:
-                    components_manager.enable_auto_cpu_offload(device=self.device)
-
                 self.models[model_type] = pipeline
+                self._sdnq_load_state[model_type] = (low_vram, prompt)
+                self._sdnq_prompt_embeds[model_type] = cached_embeds
                 log_message(
                     f"Flux.3 Image Klein SDNQ ({selected_quant}) model loaded successfully.",
                     verbose=verbose,
@@ -2054,8 +2195,11 @@ class ModelManager:
         )
 
         with self._lock:
-            if self.is_loaded(model_type):
-                return self.models[model_type]
+            cached = self._get_cached_sdnq_pipeline(
+                model_type, low_vram, verbose=verbose
+            )
+            if cached is not None:
+                return cached
 
             self._unload_models(other_types, verbose=verbose)
             log_message(
@@ -2080,16 +2224,18 @@ class ModelManager:
                     (pipeline.transformer, pipeline.text_encoder), verbose=verbose
                 )
 
-                if low_vram:
-                    log_message(
-                        "Using group offload (low VRAM mode)...", verbose=verbose
-                    )
-                    self._group_offload(pipeline.transformer, pipeline.text_encoder)
-                    pipeline.vae.to(self.device)
-                else:
-                    pipeline.enable_model_cpu_offload()
+                if self.device.type != "cpu":
+                    if low_vram:
+                        log_message(
+                            "Using group offload (low VRAM mode)...", verbose=verbose
+                        )
+                        self._group_offload(pipeline.transformer, pipeline.text_encoder)
+                        pipeline.vae.to(self.device)
+                    else:
+                        pipeline.enable_model_cpu_offload()
 
                 self.models[model_type] = pipeline
+                self._sdnq_load_state[model_type] = (low_vram, None)
                 log_message(
                     f"Fibo 2.0 Edit Turbo SDNQ ({selected_quant}) model loaded successfully.",
                     verbose=verbose,
@@ -2131,8 +2277,11 @@ class ModelManager:
         )
 
         with self._lock:
-            if self.is_loaded(model_type):
-                return self.models[model_type]
+            cached = self._get_cached_sdnq_pipeline(
+                model_type, low_vram, verbose=verbose
+            )
+            if cached is not None:
+                return cached
 
             self._unload_models(other_types, verbose=verbose)
             log_message(
@@ -2174,20 +2323,22 @@ class ModelManager:
                     (pipeline.transformer, pipeline.text_encoder), verbose=verbose
                 )
 
-                if low_vram:
-                    log_message(
-                        "Using group offload (low VRAM mode)...", verbose=verbose
-                    )
-                    self._group_offload(pipeline.transformer, pipeline.text_encoder)
-                    pipeline.vae.to(self.device)
-                    # An untiled ~1MP decode alone peaks above 8 GB
-                    pipeline.vae.enable_tiling(
-                        tile_sample_min_height=512, tile_sample_min_width=512
-                    )
-                else:
-                    pipeline.enable_model_cpu_offload()
+                if self.device.type != "cpu":
+                    if low_vram:
+                        log_message(
+                            "Using group offload (low VRAM mode)...", verbose=verbose
+                        )
+                        self._group_offload(pipeline.transformer, pipeline.text_encoder)
+                        pipeline.vae.to(self.device)
+                        # An untiled ~1MP decode alone peaks above 8 GB
+                        pipeline.vae.enable_tiling(
+                            tile_sample_min_height=512, tile_sample_min_width=512
+                        )
+                    else:
+                        pipeline.enable_model_cpu_offload()
 
                 self.models[model_type] = pipeline
+                self._sdnq_load_state[model_type] = (low_vram, None)
                 log_message(
                     f"Qwen-Image 2.1 Turbo SDNQ ({selected_quant}) model loaded successfully.",
                     verbose=verbose,
@@ -2277,6 +2428,8 @@ class ModelManager:
             log_message(f"Unloading {model_type.value}...", verbose=verbose)
             del self.models[model_type]
             self.models[model_type] = None
+            self._sdnq_load_state.pop(model_type, None)
+            self._sdnq_prompt_embeds.pop(model_type, None)
 
             if force_gc:
                 empty_cache(self.device)
@@ -2424,6 +2577,8 @@ class ModelManager:
                 if self.is_loaded(model_type):
                     del self.models[model_type]
                     self.models[model_type] = None
+            self._sdnq_load_state.clear()
+            self._sdnq_prompt_embeds.clear()
 
             empty_cache(self.device)
             log_message("All models unloaded.", verbose=verbose)
