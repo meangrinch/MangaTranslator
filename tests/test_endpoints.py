@@ -561,6 +561,13 @@ def test_retry_backs_off_on_server_overload(net):
     assert net.sleeps == [1.0, 2.0]
 
 
+@pytest.mark.parametrize("status", [408, 520, 521, 522, 523, 524, 525, 526])
+def test_retry_backs_off_on_timeout_and_cloudflare_errors(net, status):
+    net.queue = [status, {"text": "ok"}]
+    assert retrying_post() == "ok"
+    assert net.sleeps == [1.0]
+
+
 def test_other_http_errors_raise_at_once_with_hint(net):
     net.queue = [401]
     with pytest.raises(

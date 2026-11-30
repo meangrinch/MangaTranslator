@@ -16,8 +16,24 @@ COMMON_STATUS_HINTS = {
     401: "Check API key",
     403: "Permission denied, check API key/plan",
 }
-# Rate limits and transient server overloads (529 is Anthropic's "overloaded")
-RETRY_STATUSES = {429, 500, 502, 503, 504, 529}
+# Rate limits, request timeouts, and transient server/origin errors
+# (520-526 are Cloudflare origin errors; 529 is Anthropic's "overloaded")
+RETRY_STATUSES = {
+    408,
+    429,
+    500,
+    502,
+    503,
+    504,
+    520,
+    521,
+    522,
+    523,
+    524,
+    525,
+    526,
+    529,
+}
 
 
 def api_error(error: Any, label: str) -> TranslationError:
@@ -42,8 +58,9 @@ def post_with_retries(
     status_hints: dict[int, str] | None = None,
 ) -> T:
     """
-    POST `payload` and return `parse(response_json)`, retrying rate limits (429),
-    server overloads (5xx) and connection errors with exponential backoff.
+    POST `payload` and return `parse(response_json)`, retrying timeouts (408),
+    rate limits (429), transient server/origin errors (5xx), and connection errors
+    with exponential backoff.
 
     Args:
         url (str): Endpoint URL.
@@ -58,7 +75,7 @@ def post_with_retries(
         status_hints (Optional[Dict[int, str]]): Advice appended to the error for a given HTTP status.
 
     Raises:
-        TranslationError: If the call fails after retries, returns a non-429 HTTP error,
+        TranslationError: If the call fails after retries, returns a non-retryable HTTP error,
                           or `parse` cannot read the response body.
     """
     # core/pipeline.py matches on the wording of these errors ("429", "rate limit", ...)
