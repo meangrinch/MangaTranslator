@@ -14,6 +14,8 @@ from utils.endpoints.openai_compatible import build_openai_compatible_url
 from utils.logging import log_message
 from utils.model_metadata import (
     FLUX_BACKENDS,
+    FLUX_SDNQ_QUANT_LABELS,
+    FLUX_SDNQ_QUANTS,
     NO_WEB_SEARCH_PROVIDERS,
     REASONING_MODEL_CHECKS,
     anthropic_effort_config,
@@ -24,6 +26,7 @@ from utils.model_metadata import (
     default_gemini_thinking_level,
     default_qwencloud_reasoning_effort,
     flux_method_backends,
+    flux_sdnq_quants,
     gemini_thinking_levels,
     get_gpt5_generation,
     get_hy_mt2_sampling_defaults,
@@ -91,6 +94,16 @@ def flux_backend_choices(method: str) -> list[tuple[str, str]]:
     """
     backends = flux_method_backends(method) or FLUX_BACKENDS
     return [(_FLUX_BACKEND_LABELS[backend], backend) for backend in backends]
+
+
+def flux_sdnq_quant_choices(method: str) -> list[tuple[str, str]]:
+    """SDNQ quant radio choices for an inpainting method.
+
+    Single-quant methods hide the radio but keep all SDNQ quant choices valid so
+    the saved choice survives until a multi-quant method is selected again.
+    """
+    quants = flux_sdnq_quants(method) or FLUX_SDNQ_QUANTS
+    return [(FLUX_SDNQ_QUANT_LABELS.get(quant, quant), quant) for quant in quants]
 
 
 def get_available_providers(ocr_method: str) -> list[str]:

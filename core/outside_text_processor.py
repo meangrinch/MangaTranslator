@@ -43,7 +43,7 @@ from core.ml.model_manager import get_model_manager
 from utils.cancellation import raise_if_cancelled
 from utils.exceptions import CancellationError
 from utils.logging import log_message
-from utils.model_metadata import flux_method_backends
+from utils.model_metadata import FLUX_SDNQ_QUANT_LABELS, flux_method_backends
 
 OSB_EXPANSION_PIXEL_BUFFER = 5  # for bubbles, nearby OSB regions, panels
 OSB_SOLID_RATIO_THRESHOLD = (
@@ -1176,6 +1176,7 @@ def _create_osb_inpainter(config: MangaTranslatorConfig, verbose: bool):
                 num_inference_steps=osb.flux_num_inference_steps,
                 backend=osb.flux_backend,
                 low_vram=osb.flux_low_vram,
+                sdnq_quant=osb.flux_sdnq_quant,
                 residual_diff_threshold=osb.flux_residual_diff_threshold,
                 luminance_correction=osb.flux_luminance_correction,
                 upscale_small_crops=osb.flux_upscale_small_crops,
@@ -1190,6 +1191,10 @@ def _create_osb_inpainter(config: MangaTranslatorConfig, verbose: bool):
                     "sdcpp": "sd.cpp",
                     "nunchaku": "Nunchaku",
                 }.get(osb.flux_backend, osb.flux_backend)
+                sdnq_quant = getattr(inpainter, "sdnq_quant", "")
+                if osb.flux_backend == "sdnq" and sdnq_quant:
+                    quant_label = FLUX_SDNQ_QUANT_LABELS.get(sdnq_quant, sdnq_quant)
+                    backend_label = f"{backend_label} {quant_label}"
                 label = f"{label} ({backend_label})"
             log_message(f"Using {label} for inpainting", verbose=verbose)
         except Exception as e:

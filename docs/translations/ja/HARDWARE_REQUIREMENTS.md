@@ -19,6 +19,8 @@
 | FLUX.2 Klein 9B | +8.0 GB | +3.0 GB | +13 GB | +11.7 GB |
 | FLUX.1 Kontext | +9.0 GB | +4.0 GB | +14 GB | +12.6 GB |
 | FLUX.3 Image Klein | +5.1 GB | +3.0 GB | TBD | +6.2 GB |
+| Fibo 2.0 Edit Turbo (4-bit) | TBD | TBD | TBD | TBD |
+| Fibo 2.0 Edit Turbo (8-bit) | TBD | TBD | TBD | +13.2 GB |
 | Qwen-Image 2.1 Turbo | TBD | +4.3 GB | TBD | +10.7 GB |
 
 ### sd.cpp バックエンド

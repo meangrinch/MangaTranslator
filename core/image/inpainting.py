@@ -17,6 +17,7 @@ from utils.model_metadata import (
     flux_method_backends,
     flux_sdcpp_quant_default,
     flux_sdcpp_text_encoder_default,
+    flux_sdnq_quant_default,
     flux_steps_range,
 )
 
@@ -108,6 +109,7 @@ def make_flux_inpainter(
     sdcpp_cache_mode: str,
     sdcpp_diffusion_quant: str,
     sdcpp_text_encoder_quant: str,
+    sdnq_quant: str = "",
     verbose: bool = False,
 ):
     """Build the inpainter for an inpainting method key; Flux.1 Kontext otherwise."""
@@ -123,6 +125,7 @@ def make_flux_inpainter(
         "luminance_correction": luminance_correction,
         "upscale_small_crops": upscale_small_crops,
         "backend": backend,
+        "sdnq_quant": sdnq_quant,
         "sdcpp_cache_mode": sdcpp_cache_mode,
         "sdcpp_diffusion_quant": sdcpp_diffusion_quant,
         "sdcpp_text_encoder_quant": sdcpp_text_encoder_quant,
@@ -161,6 +164,8 @@ def _inpaint_cache_options(
         options["sdcpp_cache"] = inpainter.sdcpp_cache_mode
         options["sdcpp_diffusion_quant"] = inpainter.sdcpp_diffusion_quant
         options["sdcpp_text_encoder_quant"] = inpainter.sdcpp_text_encoder_quant
+    elif inpainter.backend == "sdnq" and getattr(inpainter, "sdnq_quant", ""):
+        options["sdnq_quant"] = inpainter.sdnq_quant
     if strict_mask_clipping:
         options["strict_clip"] = True
     if composite_clip_bbox is not None:
@@ -1652,6 +1657,7 @@ class _EditModelInpainter(_CropInpainter):
         luminance_correction: bool = True,
         upscale_small_crops: bool = True,
         backend: str = "sdnq",
+        sdnq_quant: str = "",
         sdcpp_cache_mode: str = "step-skip",
         sdcpp_diffusion_quant: str = "",
         sdcpp_text_encoder_quant: str = "",
@@ -1667,6 +1673,7 @@ class _EditModelInpainter(_CropInpainter):
             luminance_correction: If True, match patch luminance to surrounding context.
             upscale_small_crops: If True, scale small crops to ~1MP before inference.
             backend: "sdnq" for Diffusers/SDNQ or "sdcpp" for stable-diffusion.cpp.
+            sdnq_quant: SDNQ quant variant for multi-quant models.
             sdcpp_cache_mode: sd.cpp cache mode to use when backend is "sdcpp".
             sdcpp_diffusion_quant: sd.cpp diffusion model quant.
             sdcpp_text_encoder_quant: sd.cpp text encoder quant.
@@ -1688,6 +1695,7 @@ class _EditModelInpainter(_CropInpainter):
         )
         self.low_vram = low_vram
         self.huggingface_token = huggingface_token
+        self.sdnq_quant = sdnq_quant or flux_sdnq_quant_default(self.model_key)
         self.sdcpp_cache_mode = sdcpp_cache_mode
         self.sdcpp_diffusion_quant = sdcpp_diffusion_quant or flux_sdcpp_quant_default(
             self.model_key, "diffusion_model"
@@ -1920,10 +1928,37 @@ class Flux3KleinInpainter(_EditModelInpainter):
 
 
 class Fibo2Inpainter(_EditModelInpainter):
-    """Inpainter using Fibo 2.0 Edit Turbo (sd.cpp only) for text removal."""
+    """Inpainter using Fibo 2.0 Edit Turbo for text removal."""
 
     model_key = "fibo2_edit_turbo"
     label = "Fibo 2.0 Edit Turbo"
+
+    def _load_sdnq_pipeline(self):
+        return self.manager.load_fibo2_sdnq(
+            quant=self.sdnq_quant,
+            low_vram=self.low_vram,
+            verbose=self.verbose,
+        )
+
+    def _unload_backend(self):
+        self.manager.unload_fibo2_models()
+
+    def _run_sdnq_inference(
+        self, image: Image.Image, width: int, height: int, seed: int, verbose: bool
+    ) -> Image.Image:
+        with torch.inference_mode():
+            out = self.pipeline(
+                prompt=self.PROMPT,
+                image=image,
+                height=height,
+                width=width,
+                num_inference_steps=self.num_inference_steps,
+                guidance_scale=self.GUIDANCE_SCALE,
+                render_text_images=False,
+                generator=torch.Generator("cpu").manual_seed(seed),
+                callback_on_step_end=_interrupt_on_cancel,
+            )
+        return out.images[0].convert("RGB")
 
 
 class QwenImage21Inpainter(_EditModelInpainter):

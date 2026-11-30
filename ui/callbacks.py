@@ -20,6 +20,7 @@ from utils.model_metadata import (
     flux_sdcpp_diffusion_quants,
     flux_sdcpp_text_encoder_quants,
     flux_sdcpp_valid_text_encoder_quant,
+    flux_sdnq_quants,
     is_anthropic_model_family,
     is_deepseek_vision_model,
     is_mimo_multimodal_model,
@@ -167,6 +168,7 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         outside_text_inpainting_method_val,
         outside_text_flux_backend_val,
         outside_text_flux_low_vram_val,
+        outside_text_flux_sdnq_quant_val,
         outside_text_flux_sdcpp_cache_mode_val,
         outside_text_flux_sdcpp_diffusion_quant_val,
         outside_text_flux_sdcpp_text_encoder_quant_val,
@@ -268,6 +270,7 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             inpainting_method=outside_text_inpainting_method_val,
             flux_backend=outside_text_flux_backend_val,
             flux_low_vram=outside_text_flux_low_vram_val,
+            flux_sdnq_quant=outside_text_flux_sdnq_quant_val,
             flux_sdcpp_cache_mode=outside_text_flux_sdcpp_cache_mode_val,
             flux_sdcpp_diffusion_quant=outside_text_flux_sdcpp_diffusion_quant_val,
             flux_sdcpp_text_encoder_quant=outside_text_flux_sdcpp_text_encoder_quant_val,
@@ -1187,6 +1190,7 @@ def handle_save_config_click(*args: Any) -> str:
         outside_text_inpainting_method_val,
         outside_text_flux_backend_val,
         outside_text_flux_low_vram_val,
+        outside_text_flux_sdnq_quant_val,
         outside_text_flux_sdcpp_cache_mode_val,
         outside_text_flux_sdcpp_diffusion_quant_val,
         outside_text_flux_sdcpp_text_encoder_quant_val,
@@ -1267,6 +1271,7 @@ def handle_save_config_click(*args: Any) -> str:
             inpainting_method=outside_text_inpainting_method_val,
             flux_backend=outside_text_flux_backend_val,
             flux_low_vram=outside_text_flux_low_vram_val,
+            flux_sdnq_quant=outside_text_flux_sdnq_quant_val,
             flux_sdcpp_cache_mode=outside_text_flux_sdcpp_cache_mode_val,
             flux_sdcpp_diffusion_quant=outside_text_flux_sdcpp_diffusion_quant_val,
             flux_sdcpp_text_encoder_quant=outside_text_flux_sdcpp_text_encoder_quant_val,
@@ -1763,6 +1768,20 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
         ),
         default_ui_state.outside_text.flux_backend,
         default_ui_state.outside_text.flux_low_vram,
+        gr.update(
+            value=default_ui_state.outside_text.flux_sdnq_quant,
+            choices=utils.flux_sdnq_quant_choices(
+                default_ui_state.outside_text.inpainting_method
+            ),
+            visible=(
+                default_ui_state.outside_text.flux_backend == "sdnq"
+                and len(
+                    flux_sdnq_quants(default_ui_state.outside_text.inpainting_method)
+                )
+                > 1
+            ),
+        ),
+        default_ui_state.outside_text.flux_sdnq_quant,
         default_ui_state.outside_text.flux_sdcpp_cache_mode,
         gr.update(
             value=default_ui_state.outside_text.flux_sdcpp_diffusion_quant,

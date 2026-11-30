@@ -17,6 +17,7 @@ from core.config import (
 from utils.model_metadata import (
     flux_sdcpp_valid_diffusion_quant,
     flux_sdcpp_valid_text_encoder_quant,
+    flux_sdnq_valid_quant,
     flux_valid_backend,
 )
 
@@ -141,6 +142,7 @@ class UIOutsideTextSettings:
     inpainting_method: str = "flux_klein_4b"
     flux_backend: str = "sdnq"  # "sdcpp", "sdnq", "nunchaku"; see FLUX_METHOD_BACKENDS
     flux_low_vram: bool = True  # Use CPU offload for SDNQ
+    flux_sdnq_quant: str = "4bit"
     flux_sdcpp_cache_mode: str = "step-skip"
     flux_sdcpp_diffusion_quant: str = "Q4_K_M"
     flux_sdcpp_text_encoder_quant: str = "Q4_K_XL"
@@ -180,6 +182,9 @@ class UIOutsideTextSettings:
     def __post_init__(self) -> None:
         self.flux_backend = flux_valid_backend(
             self.inpainting_method, self.flux_backend
+        )
+        self.flux_sdnq_quant = flux_sdnq_valid_quant(
+            self.inpainting_method, self.flux_sdnq_quant
         )
         self.flux_sdcpp_diffusion_quant = flux_sdcpp_valid_diffusion_quant(
             self.inpainting_method, self.flux_sdcpp_diffusion_quant
@@ -324,6 +329,7 @@ class UIConfigState:
             "outside_text_inpainting_method": self.outside_text.inpainting_method,
             "outside_text_flux_backend": self.outside_text.flux_backend,
             "outside_text_flux_low_vram": self.outside_text.flux_low_vram,
+            "outside_text_flux_sdnq_quant": self.outside_text.flux_sdnq_quant,
             "outside_text_flux_sdcpp_cache_mode": self.outside_text.flux_sdcpp_cache_mode,
             "outside_text_flux_sdcpp_diffusion_quant": self.outside_text.flux_sdcpp_diffusion_quant,
             "outside_text_flux_sdcpp_text_encoder_quant": self.outside_text.flux_sdcpp_text_encoder_quant,
@@ -505,6 +511,10 @@ class UIConfigState:
                     defaults.get("outside_text_flux_backend", "sdnq"),
                 ),
                 flux_low_vram=data.get("outside_text_flux_low_vram", True),
+                flux_sdnq_quant=data.get(
+                    "outside_text_flux_sdnq_quant",
+                    defaults.get("outside_text_flux_sdnq_quant", "4bit"),
+                ),
                 flux_sdcpp_cache_mode=data.get(
                     "outside_text_flux_sdcpp_cache_mode",
                     defaults.get("outside_text_flux_sdcpp_cache_mode", "step-skip"),
@@ -970,6 +980,7 @@ def map_ui_to_backend_config(
         inpainting_method=ui_state.outside_text.inpainting_method,
         flux_backend=ui_state.outside_text.flux_backend,
         flux_low_vram=ui_state.outside_text.flux_low_vram,
+        flux_sdnq_quant=ui_state.outside_text.flux_sdnq_quant,
         flux_sdcpp_cache_mode=ui_state.outside_text.flux_sdcpp_cache_mode,
         flux_sdcpp_diffusion_quant=ui_state.outside_text.flux_sdcpp_diffusion_quant,
         flux_sdcpp_text_encoder_quant=ui_state.outside_text.flux_sdcpp_text_encoder_quant,

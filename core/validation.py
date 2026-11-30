@@ -4,7 +4,7 @@ from typing import Any
 from core.config import MangaTranslatorConfig, RenderingConfig, TranslationConfig
 from utils.archive import ARCHIVE_SUFFIXES
 from utils.exceptions import ValidationError
-from utils.model_metadata import flux_method_backends
+from utils.model_metadata import flux_method_backends, flux_sdnq_quants
 
 SETTING_CONSTRAINTS: dict[str, tuple[float, float]] = {
     "confidence": (0.1, 1.0),
@@ -326,6 +326,16 @@ def validate_config(config: MangaTranslatorConfig) -> None:
             f"The {config.outside_text.flux_backend} backend is not supported with "
             f"{method}. Choose one of: {', '.join(backends)}."
         )
+    if (
+        config.outside_text.flux_backend == "sdnq"
+        and config.outside_text.flux_sdnq_quant
+    ):
+        sdnq_quants = flux_sdnq_quants(method)
+        if sdnq_quants and config.outside_text.flux_sdnq_quant not in sdnq_quants:
+            raise ValidationError(
+                f"The {config.outside_text.flux_sdnq_quant} SDNQ quant is not supported "
+                f"with {method}. Choose one of: {', '.join(sdnq_quants)}."
+            )
 
 
 def validate_zip_file(zip_path: str | Path) -> Path:

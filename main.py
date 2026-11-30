@@ -14,10 +14,12 @@ from utils.archive import ARCHIVE_SUFFIXES, safe_extract_zip
 from utils.model_metadata import (
     FLUX_SDCPP_DIFFUSION_QUANTS,
     FLUX_SDCPP_TEXT_ENCODER_QUANTS,
+    FLUX_SDNQ_QUANTS,
     NO_WEB_SEARCH_PROVIDERS,
     flux_method_backends,
     flux_sdcpp_diffusion_quants,
     flux_sdcpp_text_encoder_quants,
+    flux_sdnq_quants,
     flux_steps_range,
     flux_valid_backend,
 )
@@ -800,8 +802,8 @@ def main():
         choices=["sdcpp", "sdnq", "nunchaku"],
         default=None,
         help=(
-            "Backend for diffusion inpainting (default: sdnq, or sdcpp for Fibo). "
-            "'sdcpp' supports every diffusion model; 'sdnq' all but Fibo 2.0; "
+            "Backend for diffusion inpainting (default: sdnq). "
+            "'sdcpp' and 'sdnq' support every diffusion model; "
             "'nunchaku' is CUDA-only and Kontext-only."
         ),
     )
@@ -812,6 +814,16 @@ def main():
         help="Disable CPU offload for SDNQ models. Faster but uses more VRAM.)",
     )
     parser.set_defaults(osb_flux_low_vram=True)
+    parser.add_argument(
+        "--osb-flux-sdnq-quant",
+        type=str,
+        choices=FLUX_SDNQ_QUANTS,
+        default=None,
+        help=(
+            "Quantization level for multi-quant SDNQ models (Fibo 2.0: 8bit or 4bit; "
+            "default: 4bit)."
+        ),
+    )
     parser.add_argument(
         "--osb-flux-sdcpp-cache-mode",
         type=str,
@@ -1133,6 +1145,16 @@ def main():
         )
     if args.osb_flux_steps is None:
         args.osb_flux_steps = flux_steps_range(osb_method)[0]
+    if args.osb_flux_backend == "sdnq" and args.osb_flux_sdnq_quant:
+        valid_sdnq_quants = flux_sdnq_quants(osb_method)
+        if not valid_sdnq_quants or args.osb_flux_sdnq_quant not in valid_sdnq_quants:
+            parser.error(
+                "--osb-flux-sdnq-quant "
+                f"{args.osb_flux_sdnq_quant} is not available for "
+                f"{osb_method}. "
+                "Valid SDNQ quants: "
+                f"{', '.join(valid_sdnq_quants) or 'none'}."
+            )
     if args.osb_flux_backend == "sdcpp" and args.osb_flux_sdcpp_diffusion_quant:
         valid_diffusion_quants = flux_sdcpp_diffusion_quants(osb_method)
         if args.osb_flux_sdcpp_diffusion_quant not in valid_diffusion_quants:
@@ -1375,6 +1397,7 @@ def main():
             inpainting_method=args.osb_inpainting_method,
             flux_backend=args.osb_flux_backend,
             flux_low_vram=args.osb_flux_low_vram,
+            flux_sdnq_quant=args.osb_flux_sdnq_quant or "",
             flux_sdcpp_cache_mode=args.osb_flux_sdcpp_cache_mode,
             flux_sdcpp_diffusion_quant=args.osb_flux_sdcpp_diffusion_quant or "",
             flux_sdcpp_text_encoder_quant=args.osb_flux_sdcpp_text_encoder_quant or "",

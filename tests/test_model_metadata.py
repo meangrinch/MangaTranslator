@@ -4,6 +4,8 @@ from utils.model_metadata import (
     FLUX_SDCPP_DIFFUSION_QUANTS,
     FLUX_SDCPP_INT8_CONVROT,
     FLUX_SDCPP_TEXT_ENCODER_QUANTS,
+    FLUX_SDNQ_QUANT_REPOS,
+    FLUX_SDNQ_QUANTS,
     anthropic_effort_config,
     anthropic_model_flags,
     anthropic_reasoning_effort_config,
@@ -14,6 +16,9 @@ from utils.model_metadata import (
     flux_sdcpp_diffusion_quants,
     flux_sdcpp_valid_diffusion_quant,
     flux_sdcpp_valid_text_encoder_quant,
+    flux_sdnq_quant_default,
+    flux_sdnq_quants,
+    flux_sdnq_valid_quant,
     flux_steps_fixed,
     flux_steps_range,
     flux_valid_backend,
@@ -380,15 +385,32 @@ def test_flux_valid_backend():
     assert flux_valid_backend("flux_kontext", "bogus") == "sdnq"
     assert flux_valid_backend("flux3_klein", "nunchaku") == "sdnq"
     assert flux_valid_backend("qwen_image_2_1_turbo", "sdcpp") == "sdcpp"
-    # Fibo only ships sd.cpp weights, so the SDNQ default falls back to sd.cpp
-    assert flux_valid_backend("fibo2_edit_turbo", "sdnq") == "sdcpp"
+    assert flux_valid_backend("fibo2_edit_turbo", "sdnq") == "sdnq"
+    assert flux_valid_backend("fibo2_edit_turbo", "nunchaku") == "sdnq"
 
 
 def test_flux_method_backends_cover_only_diffusion_methods():
-    assert flux_method_backends("fibo2_edit_turbo") == ("sdcpp",)
+    assert flux_method_backends("fibo2_edit_turbo") == ("sdcpp", "sdnq")
     assert "nunchaku" in flux_method_backends("flux_kontext")
     assert flux_method_backends("lama_manga") == ()
     assert flux_method_backends("opencv") == ()
+
+
+def test_flux_sdnq_quants_metadata():
+    assert FLUX_SDNQ_QUANTS == ("8bit", "4bit")
+    assert flux_sdnq_quants("fibo2_edit_turbo") == ("8bit", "4bit")
+    assert flux_sdnq_quant_default("fibo2_edit_turbo") == "4bit"
+    assert FLUX_SDNQ_QUANT_REPOS["fibo2_edit_turbo"]["repos"] == {
+        "8bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_8bit",
+        "4bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_4bit",
+    }
+    assert flux_sdnq_quants("flux_klein_4b") == ()
+    assert flux_sdnq_quant_default("flux_klein_4b") == ""
+    assert flux_sdnq_valid_quant("fibo2_edit_turbo", "8bit") == "8bit"
+    assert flux_sdnq_valid_quant("fibo2_edit_turbo", "4bit") == "4bit"
+    assert flux_sdnq_valid_quant("fibo2_edit_turbo", "bogus") == "4bit"
+    assert flux_sdnq_valid_quant("flux_klein_4b", "8bit") == "8bit"
+    assert flux_sdnq_valid_quant("flux_klein_4b", "bogus") == "4bit"
 
 
 def test_flux_text_encoder_quant_falls_back_to_model_default():

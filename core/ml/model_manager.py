@@ -27,7 +27,11 @@ from utils.cancellation import raise_if_cancelled
 from utils.download import download_file
 from utils.exceptions import ModelError
 from utils.logging import log_message
-from utils.model_metadata import FLUX_SDCPP_QUANT_FILES
+from utils.model_metadata import (
+    FLUX_SDCPP_QUANT_FILES,
+    FLUX_SDNQ_QUANT_REPOS,
+    flux_sdnq_quant_default,
+)
 
 
 def _add_cancel_check_to_denoise_loops(blocks) -> None:
@@ -86,6 +90,8 @@ class ModelType(Enum):
     FLUX_KLEIN_9B_PIPELINE = "flux_klein_9b_pipeline"
     FLUX_KLEIN_4B_PIPELINE = "flux_klein_4b_pipeline"
     FLUX3_KLEIN_SDNQ_PIPELINE = "flux3_klein_sdnq_pipeline"
+    FIBO2_SDNQ_8BIT_PIPELINE = "fibo2_sdnq_8bit_pipeline"
+    FIBO2_SDNQ_4BIT_PIPELINE = "fibo2_sdnq_4bit_pipeline"
     QWEN_IMAGE_21_SDNQ_PIPELINE = "qwen_image_21_sdnq_pipeline"
     LAMA_MANGA = "lama_manga"
     TEXT_SAM = "text_sam"
@@ -348,6 +354,13 @@ class ModelManager:
         }
         repos[ModelType.FLUX3_KLEIN_SDNQ_PIPELINE] = {
             "repo_id": "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_4bit",
+        }
+        fibo2_sdnq_repos = FLUX_SDNQ_QUANT_REPOS["fibo2_edit_turbo"]["repos"]
+        repos[ModelType.FIBO2_SDNQ_8BIT_PIPELINE] = {
+            "repo_id": fibo2_sdnq_repos["8bit"],
+        }
+        repos[ModelType.FIBO2_SDNQ_4BIT_PIPELINE] = {
+            "repo_id": fibo2_sdnq_repos["4bit"],
         }
         repos[ModelType.QWEN_IMAGE_21_SDNQ_PIPELINE] = {
             "repo_id": "SamuelTallet/Qwen-Image-2.1-Turbo-SDNQ-4bit-dynamic-hadamard256",
@@ -1923,6 +1936,89 @@ class ModelManager:
                     f"Failed to load Flux.3 Image Klein SDNQ model: {e}"
                 ) from e
 
+    def load_fibo2_sdnq(
+        self,
+        quant: str = "",
+        low_vram: bool = False,
+        verbose: bool = False,
+    ):
+        """Load the Fibo 2.0 Edit Turbo SDNQ pipeline (8-bit or 4-bit).
+
+        Args:
+            quant: SDNQ quant variant ("8bit" or "4bit", defaults to model default)
+            low_vram: If True, use leaf-level group offload (slower but lower VRAM)
+            verbose: Whether to print verbose logging
+
+        Returns:
+            BriaFibo2Pipeline instance
+        """
+        quant_types = {
+            "8bit": ModelType.FIBO2_SDNQ_8BIT_PIPELINE,
+            "4bit": ModelType.FIBO2_SDNQ_4BIT_PIPELINE,
+        }
+        selected_quant = quant or flux_sdnq_quant_default("fibo2_edit_turbo")
+        if selected_quant not in quant_types:
+            options = ", ".join(quant_types)
+            raise ModelError(
+                f"Invalid SDNQ quant '{selected_quant}' for fibo2_edit_turbo. "
+                f"Choose one of: {options}."
+            )
+        model_type = quant_types[selected_quant]
+        other_types = tuple(t for q, t in quant_types.items() if q != selected_quant)
+
+        with self._lock:
+            if self.is_loaded(model_type):
+                return self.models[model_type]
+
+            self._unload_models(other_types, verbose=verbose)
+            log_message(
+                f"Loading Fibo 2.0 Edit Turbo SDNQ ({selected_quant}) model...",
+                verbose=verbose,
+            )
+            try:
+                logging.getLogger("sdnq").setLevel(
+                    logging.WARNING if verbose else logging.ERROR
+                )
+                from diffusers import BriaFibo2Pipeline
+                from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
+
+                repo_id = self.model_hf_repos[model_type]["repo_id"]
+                log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
+                pipeline = BriaFibo2Pipeline.from_pretrained(
+                    repo_id,
+                    dtype=self.dtype,
+                    cache_dir=self._hf_cache_dir(self.diffusers_cache_dir),
+                )
+                self._apply_sdnq_options(
+                    (pipeline.transformer, pipeline.text_encoder), verbose=verbose
+                )
+
+                if low_vram:
+                    log_message(
+                        "Using group offload (low VRAM mode)...", verbose=verbose
+                    )
+                    self._group_offload(pipeline.transformer, pipeline.text_encoder)
+                    pipeline.vae.to(self.device)
+                else:
+                    pipeline.enable_model_cpu_offload()
+
+                self.models[model_type] = pipeline
+                log_message(
+                    f"Fibo 2.0 Edit Turbo SDNQ ({selected_quant}) model loaded successfully.",
+                    verbose=verbose,
+                )
+                return pipeline
+
+            except ImportError as e:
+                raise ModelError(
+                    "diffusers or sdnq not installed or incompatible. "
+                    "Fibo 2.0 Edit Turbo SDNQ requires diffusers>=0.42.0 and sdnq>=0.2.8."
+                ) from e
+            except Exception as e:
+                raise ModelError(
+                    f"Failed to load Fibo 2.0 Edit Turbo SDNQ ({selected_quant}) model: {e}"
+                ) from e
+
     def load_qwen_image_21_sdnq(self, low_vram: bool = False, verbose: bool = False):
         """Load the Qwen-Image 2.1 Turbo SDNQ 4-bit pipeline.
 
@@ -2135,6 +2231,19 @@ class ModelManager:
         self.shutdown_sdcpp_server("flux3_klein", verbose=verbose)
         if unloaded:
             log_message("Flux.3 Image Klein model unloaded.", verbose=verbose)
+
+    def unload_fibo2_models(self, verbose: bool = False):
+        """Unload Fibo 2.0 Edit Turbo (SDNQ pipelines and sd.cpp server)."""
+        unloaded = self._unload_models(
+            (
+                ModelType.FIBO2_SDNQ_8BIT_PIPELINE,
+                ModelType.FIBO2_SDNQ_4BIT_PIPELINE,
+            ),
+            verbose,
+        )
+        self.shutdown_sdcpp_server("fibo2_edit_turbo", verbose=verbose)
+        if unloaded:
+            log_message("Fibo 2.0 Edit Turbo model unloaded.", verbose=verbose)
 
     def unload_qwen_image_21_models(self, verbose: bool = False):
         """Unload Qwen-Image 2.1 Turbo (SDNQ pipeline and sd.cpp server)."""

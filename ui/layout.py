@@ -20,6 +20,8 @@ from utils.model_metadata import (
     flux_sdcpp_text_encoder_quants,
     flux_sdcpp_valid_diffusion_quant,
     flux_sdcpp_valid_text_encoder_quant,
+    flux_sdnq_quants,
+    flux_sdnq_valid_quant,
     flux_steps_fixed,
     flux_steps_range,
     flux_valid_backend,
@@ -1942,6 +1944,33 @@ def create_layout(
                                     info="CPU offload for SDNQ (slower, but uses less VRAM).",
                                     visible=_show_low_vram,
                                 )
+                                _available_sdnq_quants = flux_sdnq_quants(
+                                    _initial_method
+                                )
+                                _initial_sdnq_quant = flux_sdnq_valid_quant(
+                                    _initial_method,
+                                    saved_settings.get(
+                                        "outside_text_flux_sdnq_quant", "4bit"
+                                    ),
+                                )
+                                outside_text_flux_sdnq_quant = gr.Radio(
+                                    choices=utils.flux_sdnq_quant_choices(
+                                        _initial_method
+                                    ),
+                                    value=_initial_sdnq_quant,
+                                    label="SDNQ Quant",
+                                    info=(
+                                        "Quantization level for the SDNQ model. Ordered from "
+                                        "largest/best quality to smallest/lowest quality."
+                                    ),
+                                    visible=(
+                                        _show_low_vram
+                                        and len(_available_sdnq_quants) > 1
+                                    ),
+                                )
+                                outside_text_flux_sdnq_quant_state = gr.State(
+                                    _initial_sdnq_quant
+                                )
                                 outside_text_flux_sdcpp_cache_mode = gr.Radio(
                                     choices=[
                                         ("Spectrum", "spectrum"),
@@ -2598,6 +2627,7 @@ def create_layout(
             outside_text_inpainting_method,
             outside_text_flux_backend_state,
             outside_text_flux_low_vram,
+            outside_text_flux_sdnq_quant_state,
             outside_text_flux_sdcpp_cache_mode,
             outside_text_flux_sdcpp_diffusion_quant_state,
             outside_text_flux_sdcpp_text_encoder_quant_state,
@@ -2744,6 +2774,8 @@ def create_layout(
             outside_text_flux_backend,
             outside_text_flux_backend_state,
             outside_text_flux_low_vram,
+            outside_text_flux_sdnq_quant,
+            outside_text_flux_sdnq_quant_state,
             outside_text_flux_sdcpp_cache_mode,
             outside_text_flux_sdcpp_diffusion_quant,
             outside_text_flux_sdcpp_diffusion_quant_state,
@@ -2886,6 +2918,7 @@ def create_layout(
             outside_text_inpainting_method,
             outside_text_flux_backend_state,
             outside_text_flux_low_vram,
+            outside_text_flux_sdnq_quant_state,
             outside_text_flux_sdcpp_cache_mode,
             outside_text_flux_sdcpp_diffusion_quant_state,
             outside_text_flux_sdcpp_text_encoder_quant_state,
@@ -3330,6 +3363,7 @@ def create_layout(
         def _update_inpainting_controls(
             method: str,
             current_backend: str,
+            current_sdnq_quant: str,
             current_diffusion_quant: str,
             current_text_encoder_quant: str,
             current_steps: int,
@@ -3345,6 +3379,8 @@ def create_layout(
             backend_value = flux_valid_backend(method, current_backend)
             show_low_vram = has_backend and backend_value == "sdnq"
             show_sdcpp_cache = has_backend and backend_value == "sdcpp"
+            available_sdnq_quants = flux_sdnq_quants(method)
+            sdnq_quant_value = flux_sdnq_valid_quant(method, current_sdnq_quant)
             diffusion_quants = (
                 flux_sdcpp_diffusion_quants(method) or FLUX_SDCPP_DIFFUSION_QUANTS
             )
@@ -3377,6 +3413,11 @@ def create_layout(
                     value=backend_value,
                 ),
                 gr.update(visible=show_low_vram),
+                gr.update(
+                    choices=utils.flux_sdnq_quant_choices(method),
+                    value=sdnq_quant_value,
+                    visible=show_low_vram and len(available_sdnq_quants) > 1,
+                ),
                 gr.update(visible=show_sdcpp_cache),
                 gr.update(
                     choices=[(quant, quant) for quant in diffusion_quants],
@@ -3413,12 +3454,13 @@ def create_layout(
             )
 
         # The states hold the user's backend/quant choices, so a method that forces a
-        # value (Fibo is sd.cpp only) doesn't overwrite them; runs coerce them per method
+        # value doesn't overwrite them; runs coerce them per method
         outside_text_inpainting_method.change(
             fn=_update_inpainting_controls,
             inputs=[
                 outside_text_inpainting_method,
                 outside_text_flux_backend_state,
+                outside_text_flux_sdnq_quant_state,
                 outside_text_flux_sdcpp_diffusion_quant_state,
                 outside_text_flux_sdcpp_text_encoder_quant_state,
                 outside_text_flux_num_inference_steps,
@@ -3428,6 +3470,7 @@ def create_layout(
             outputs=[
                 outside_text_flux_backend,
                 outside_text_flux_low_vram,
+                outside_text_flux_sdnq_quant,
                 outside_text_flux_sdcpp_cache_mode,
                 outside_text_flux_sdcpp_diffusion_quant,
                 outside_text_flux_sdcpp_text_encoder_quant,
@@ -3495,9 +3538,12 @@ def create_layout(
             queue=False,
         )
 
-        # Flux backend change -> update sd.cpp-specific, Low VRAM, and Residual diff visibility
+        # Flux backend change -> update sd.cpp-specific, Low VRAM, SDNQ quant, and Residual diff visibility
         def _update_flux_backend_controls(
-            backend: str, method: str, current_text_encoder_quant: str
+            backend: str,
+            method: str,
+            current_sdnq_quant: str,
+            current_text_encoder_quant: str,
         ):
             """Update controls when Flux backend changes."""
             is_kontext = method == "flux_kontext"
@@ -3505,6 +3551,8 @@ def create_layout(
             backend_value = flux_valid_backend(method, backend)
             show_low_vram = has_backend and backend_value == "sdnq"
             show_sdcpp_cache = has_backend and backend_value == "sdcpp"
+            available_sdnq_quants = flux_sdnq_quants(method)
+            sdnq_quant_value = flux_sdnq_valid_quant(method, current_sdnq_quant)
             text_encoder_quants = (
                 flux_sdcpp_text_encoder_quants(method) or FLUX_SDCPP_TEXT_ENCODER_QUANTS
             )
@@ -3519,6 +3567,11 @@ def create_layout(
                 ),
                 backend_value,
                 gr.update(visible=show_low_vram),
+                gr.update(
+                    choices=utils.flux_sdnq_quant_choices(method),
+                    value=sdnq_quant_value,
+                    visible=show_low_vram and len(available_sdnq_quants) > 1,
+                ),
                 gr.update(visible=show_sdcpp_cache),
                 gr.update(visible=show_sdcpp_cache),
                 gr.update(
@@ -3537,17 +3590,26 @@ def create_layout(
             inputs=[
                 outside_text_flux_backend,
                 outside_text_inpainting_method,
+                outside_text_flux_sdnq_quant_state,
                 outside_text_flux_sdcpp_text_encoder_quant_state,
             ],
             outputs=[
                 outside_text_flux_backend,
                 outside_text_flux_backend_state,
                 outside_text_flux_low_vram,
+                outside_text_flux_sdnq_quant,
                 outside_text_flux_sdcpp_cache_mode,
                 outside_text_flux_sdcpp_diffusion_quant,
                 outside_text_flux_sdcpp_text_encoder_quant,
                 outside_text_flux_residual_diff_threshold,
             ],
+            queue=False,
+        )
+
+        outside_text_flux_sdnq_quant.input(
+            fn=lambda quant: quant,
+            inputs=outside_text_flux_sdnq_quant,
+            outputs=outside_text_flux_sdnq_quant_state,
             queue=False,
         )
 

@@ -72,10 +72,21 @@ def test_validate_config_rejects_nunchaku_with_klein():
     validate_config(config)
 
 
-def test_validate_config_rejects_sdnq_with_fibo():
+def test_validate_config_fibo_backends_and_sdnq_quant():
     config = _config()
     config.outside_text.inpainting_method = "fibo2_edit_turbo"
+    config.outside_text.flux_backend = "nunchaku"
+    with pytest.raises(ValidationError):
+        validate_config(config)
+
     config.outside_text.flux_backend = "sdnq"
+    config.outside_text.flux_sdnq_quant = "4bit"
+    validate_config(config)
+
+    config.outside_text.flux_sdnq_quant = "8bit"
+    validate_config(config)
+
+    config.outside_text.flux_sdnq_quant = "bogus"
     with pytest.raises(ValidationError):
         validate_config(config)
 

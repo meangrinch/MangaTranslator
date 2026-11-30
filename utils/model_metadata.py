@@ -196,6 +196,26 @@ def _sdcpp_quant_union(*asset_keys: str) -> tuple[str, ...]:
 
 FLUX_SDCPP_DIFFUSION_QUANTS = _sdcpp_quant_union("diffusion_model")
 FLUX_SDCPP_TEXT_ENCODER_QUANTS = _sdcpp_quant_union("llm", "t5xxl")
+FLUX_SDNQ_QUANT_REPOS = {
+    "fibo2_edit_turbo": {
+        "default": "4bit",
+        "repos": {
+            "8bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_8bit",
+            "4bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_4bit",
+        },
+    },
+}
+FLUX_SDNQ_QUANT_LABELS = {
+    "8bit": "8-bit",
+    "4bit": "4-bit",
+}
+FLUX_SDNQ_QUANTS = tuple(
+    dict.fromkeys(
+        quant
+        for spec in FLUX_SDNQ_QUANT_REPOS.values()
+        for quant in spec.get("repos", ())
+    )
+)
 FLUX_BACKENDS = ("sdcpp", "sdnq", "nunchaku")
 
 # Backends each diffusion inpainting method supports
@@ -204,7 +224,7 @@ FLUX_METHOD_BACKENDS = {
     "flux_klein_4b": ("sdcpp", "sdnq"),
     "flux_kontext": ("sdcpp", "sdnq", "nunchaku"),
     "flux3_klein": ("sdcpp", "sdnq"),
-    "fibo2_edit_turbo": ("sdcpp",),
+    "fibo2_edit_turbo": ("sdcpp", "sdnq"),
     "qwen_image_2_1_turbo": ("sdcpp", "sdnq"),
 }
 
@@ -289,6 +309,27 @@ def flux_sdcpp_valid_text_encoder_quant(model_key: str, quant: str) -> str:
     """Return a text-encoder quant that is valid for the selected Flux model."""
     quants = flux_sdcpp_text_encoder_quants(model_key) or FLUX_SDCPP_TEXT_ENCODER_QUANTS
     return _valid_quant(quants, quant, flux_sdcpp_text_encoder_default(model_key))
+
+
+def flux_sdnq_quants(model_key: str) -> tuple[str, ...]:
+    """SDNQ quant variants offered for a model; empty for single-quant models."""
+    spec = FLUX_SDNQ_QUANT_REPOS.get(model_key)
+    return tuple(spec["repos"]) if spec else ()
+
+
+def flux_sdnq_quant_default(model_key: str) -> str:
+    """Default SDNQ quant for a multi-quant model; empty for single-quant models."""
+    spec = FLUX_SDNQ_QUANT_REPOS.get(model_key)
+    return spec["default"] if spec else ""
+
+
+def flux_sdnq_valid_quant(model_key: str, quant: str) -> str:
+    """Return an SDNQ quant that is valid for the selected model."""
+    quants = flux_sdnq_quants(model_key) or FLUX_SDNQ_QUANTS
+    default = flux_sdnq_quant_default(model_key) or flux_sdnq_quant_default(
+        "fibo2_edit_turbo"
+    )
+    return _valid_quant(quants, quant, default)
 
 
 def flux_method_backends(model_key: str) -> tuple[str, ...]:

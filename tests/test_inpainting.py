@@ -164,9 +164,103 @@ def test_luminance_correction_matches_the_patch_to_its_context(
         assert result[120, 200].min() > 250
 
 
-def test_fibo_rejects_sdnq_backend():
+def test_fibo_rejects_nunchaku_backend():
     with pytest.raises(ValueError):
-        _make("fibo2_edit_turbo", backend="sdnq")
+        _make("fibo2_edit_turbo", backend="nunchaku")
+
+
+def test_fibo_sdnq_defaults_and_cache_options():
+    fibo_default = _make("fibo2_edit_turbo", backend="sdnq")
+    assert fibo_default.sdnq_quant == "4bit"
+    assert fibo_default._cache_options(False, None, None) == {"sdnq_quant": "4bit"}
+
+    fibo_8bit = _make("fibo2_edit_turbo", backend="sdnq", sdnq_quant="8bit")
+    assert fibo_8bit.sdnq_quant == "8bit"
+    assert fibo_8bit._cache_options(False, None, None) == {"sdnq_quant": "8bit"}
+
+
+def test_fibo_sdnq_inference_passes_expected_pipeline_kwargs():
+    inpainter = _make(
+        "fibo2_edit_turbo", backend="sdnq", sdnq_quant="8bit", num_inference_steps=6
+    )
+    seen = {}
+
+    class FakeOut:
+        def __init__(self):
+            self.images = [Image.new("RGBA", (64, 64), (255, 255, 255, 255))]
+
+    def fake_pipeline(**kwargs):
+        seen.update(kwargs)
+        return FakeOut()
+
+    inpainter.pipeline = fake_pipeline
+    src = Image.new("RGB", (64, 64), "black")
+    out = inpainter._run_sdnq_inference(src, 64, 64, seed=42, verbose=False)
+
+    assert out.mode == "RGB"
+    assert seen["prompt"] == inpainter.PROMPT
+    assert seen["image"] is src
+    assert seen["width"] == 64
+    assert seen["height"] == 64
+    assert seen["num_inference_steps"] == 6
+    assert seen["guidance_scale"] == 1.0
+    assert seen["render_text_images"] is False
+    assert seen["callback_on_step_end"] is not None
+    assert isinstance(seen["generator"], torch.Generator)
+
+
+def test_fibo_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatch):
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    loaded_repos = []
+    offload_calls = []
+
+    class FakePipe:
+        def __init__(self, repo_id):
+            self.repo_id = repo_id
+            self.transformer = object()
+            self.text_encoder = object()
+            self.vae = _DeviceRecorder()
+
+        def enable_model_cpu_offload(self):
+            offload_calls.append(("model_cpu_offload", self.repo_id))
+
+    def fake_from_pretrained(repo_id, **kwargs):
+        loaded_repos.append(repo_id)
+        return FakePipe(repo_id)
+
+    monkeypatch.setattr(
+        diffusers.BriaFibo2Pipeline,
+        "from_pretrained",
+        staticmethod(fake_from_pretrained),
+    )
+    monkeypatch.setattr(
+        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+    )
+    monkeypatch.setattr(
+        manager,
+        "_group_offload",
+        lambda *modules: offload_calls.append(("group_offload", len(modules))),
+    )
+    monkeypatch.setitem(manager.models, ModelType.FIBO2_SDNQ_4BIT_PIPELINE, None)
+    monkeypatch.setitem(manager.models, ModelType.FIBO2_SDNQ_8BIT_PIPELINE, None)
+
+    pipe4 = manager.load_fibo2_sdnq(quant="4bit", low_vram=True)
+    assert pipe4.repo_id == "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_4bit"
+    assert manager.is_loaded(ModelType.FIBO2_SDNQ_4BIT_PIPELINE)
+    assert ("group_offload", 2) in offload_calls
+
+    pipe8 = manager.load_fibo2_sdnq(quant="8bit", low_vram=False)
+    assert pipe8.repo_id == "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_8bit"
+    assert manager.is_loaded(ModelType.FIBO2_SDNQ_8BIT_PIPELINE)
+    assert not manager.is_loaded(ModelType.FIBO2_SDNQ_4BIT_PIPELINE)
+    assert ("model_cpu_offload", pipe8.repo_id) in offload_calls
+
+    manager.unload_fibo2_models()
+    assert not manager.is_loaded(ModelType.FIBO2_SDNQ_8BIT_PIPELINE)
 
 
 def test_new_models_default_to_their_own_quants():

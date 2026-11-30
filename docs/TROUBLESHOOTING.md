@@ -145,7 +145,7 @@
   - Ensure hf_token is set (see Configuration/OSB Text Setup)
 
 - **Out of VRAM / CUDA errors:**
-  - Select a lower diffusion/text encoder quant (sd.cpp only)
+  - Select a lower quant (sd.cpp, or SDNQ for Fibo 2.0)
   - Disable "Upscale Crops to ~1MP"
   - Switch to Flux.2 Klein 4B (smallest diffusion model) or LaMa Manga (under 1 GB VRAM)
   - Use OpenCV (no VRAM required)
@@ -162,7 +162,7 @@
   - Use Flux.1 Kontext for less noticeable color shifts
 
 - **Poor inpainting quality:**
-  - Select a higher diffusion/text encoder quant (sd.cpp only)
+  - Select a higher quant (sd.cpp, or SDNQ for Fibo 2.0)
   - Keep "Upscale Crops to ~1MP" enabled
   - Increase inference steps (for Flux.1 Kontext)
 

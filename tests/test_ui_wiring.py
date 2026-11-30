@@ -94,11 +94,14 @@ def test_inpainting_method_change_keeps_radio_values_in_their_choices(tmp_path, 
     )
 
     # Start from settings another method left behind
-    updates = handler(method, "nunchaku", "INT8-ConvRot", "Q4_K_XL", 4, False, True)
+    updates = handler(
+        method, "nunchaku", "8bit", "INT8-ConvRot", "Q4_K_XL", 4, False, True
+    )
 
-    backend, _, _, diffusion, text_encoder, steps, *_ = updates
-    for radio in (backend, diffusion, text_encoder):
+    backend, _, sdnq_quant, _, diffusion, text_encoder, steps, *_ = updates
+    for radio in (backend, sdnq_quant, diffusion, text_encoder):
         assert radio["value"] in [value for _, value in radio["choices"]]
+    assert sdnq_quant["visible"] is (method == "fibo2_edit_turbo")
     assert steps["value"] <= steps["maximum"]
     has_backend = method not in ("lama_manga", "opencv", "none")
     assert backend["visible"] is has_backend
@@ -120,7 +123,7 @@ def test_luminance_correction_is_offered_for_every_model(
         if getattr(dep.fn, "__name__", "") == "_update_inpainting_controls"
     )
 
-    luminance = handler(method, "sdcpp", "", "", 4, group_regions, True)[6]
+    luminance = handler(method, "sdcpp", "4bit", "", "", 4, group_regions, True)[7]
 
     uses_model = method not in ("opencv", "none")
     assert luminance["visible"] is uses_model
@@ -148,7 +151,7 @@ def test_preserve_art_is_offered_for_every_model_but_lama(
         lambda: {"outside_text_flux_preserve_art": saved_choice},
     )
 
-    preserve = handler(method, "sdcpp", "", "", 4, False, text_segmentation)[9]
+    preserve = handler(method, "sdcpp", "4bit", "", "", 4, False, text_segmentation)[10]
     toggled = next(
         dep.fn
         for dep in app.fns.values()
@@ -169,7 +172,8 @@ def test_preserve_art_is_offered_for_every_model_but_lama(
 
 
 def test_a_forced_backend_does_not_replace_the_saved_choice(tmp_path):
-    """Fibo forces sd.cpp; the user's SDNQ and quant choices must survive it."""
+    """Fibo forces sd.cpp's INT8-ConvRot and non-Kontext forces nunchaku -> sdnq;
+    the user's saved backend and quant choices must survive switching methods."""
     app = layout.create_layout(
         models_dir=tmp_path, fonts_base_dir=tmp_path, target_device=torch.device("cpu")
     )
@@ -180,13 +184,41 @@ def test_a_forced_backend_does_not_replace_the_saved_choice(tmp_path):
     )
     assert not any(isinstance(block, gr.State) for block in dep.outputs)
 
-    fibo = dep.fn("fibo2_edit_turbo", "sdnq", "Q6_K", "Q6_K_XL", 4, False, True)
-    assert fibo[0]["value"] == "sdcpp"
-    assert fibo[3]["value"] == "INT8-ConvRot"
+    fibo = dep.fn(
+        "fibo2_edit_turbo", "nunchaku", "8bit", "Q6_K", "Q6_K_XL", 4, False, True
+    )
+    assert fibo[0]["value"] == "sdnq"
+    assert fibo[2]["visible"] is True
+    assert fibo[2]["value"] == "8bit"
+    assert fibo[4]["value"] == "INT8-ConvRot"
 
-    flux3 = dep.fn("flux3_klein", "sdnq", "Q6_K", "Q6_K_XL", 4, False, True)
-    assert flux3[0]["value"] == "sdnq"
-    assert flux3[3]["value"] == "Q6_K"
+    kontext = dep.fn(
+        "flux_kontext", "nunchaku", "8bit", "Q6_K", "Q6_K_XL", 4, False, True
+    )
+    assert kontext[0]["value"] == "nunchaku"
+    assert kontext[2]["visible"] is False
+    assert kontext[4]["value"] == "Q6_K"
+
+
+def test_backend_change_toggles_fibo_sdnq_quant_visibility(tmp_path):
+    app = layout.create_layout(
+        models_dir=tmp_path, fonts_base_dir=tmp_path, target_device=torch.device("cpu")
+    )
+    handler = next(
+        dep.fn
+        for dep in app.fns.values()
+        if getattr(dep.fn, "__name__", "") == "_update_flux_backend_controls"
+    )
+
+    sdnq = handler("sdnq", "fibo2_edit_turbo", "8bit", "Q4_K_XL")
+    assert sdnq[3]["visible"] is True
+    assert sdnq[3]["value"] == "8bit"
+
+    sdcpp = handler("sdcpp", "fibo2_edit_turbo", "8bit", "Q4_K_XL")
+    assert sdcpp[3]["visible"] is False
+
+    klein = handler("sdnq", "flux_klein_4b", "8bit", "Q4_K_XL")
+    assert klein[3]["visible"] is False
 
 
 def test_backend_and_quant_radios_store_only_user_choices(tmp_path):
@@ -198,9 +230,14 @@ def test_backend_and_quant_radios_store_only_user_choices(tmp_path):
         block_id
         for block_id, block in app.blocks.items()
         if getattr(block, "label", None)
-        in ("Backend", "Diffusion Model Quant", "Text Encoder Model Quant")
+        in (
+            "Backend",
+            "SDNQ Quant",
+            "Diffusion Model Quant",
+            "Text Encoder Model Quant",
+        )
     }
-    assert len(radio_ids) == 3
+    assert len(radio_ids) == 4
 
     events = [
         event

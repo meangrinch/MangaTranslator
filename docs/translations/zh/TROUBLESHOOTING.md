@@ -145,7 +145,7 @@
   - 确保已设置 `hf_token`（参见 配置/对话框外文本设置）
 
 - **显存不足 (Out of VRAM) / CUDA 错误：**
-  - 选择较低的扩散模型/文本编码器量化版本（仅限 sd.cpp）
+  - 选择较低的量化版本（sd.cpp，或 Fibo 2.0 的 SDNQ）
   - 禁用“将裁剪块放大到约 100万像素 (Upscale Crops to ~1MP)”
   - 切换至 Flux.2 Klein 4B（最小的扩散模型）或 LaMa Manga（显存低于 1 GB）
   - 使用 OpenCV（不需要显存）
@@ -162,7 +162,7 @@
   - 使用 Flux.1 Kontext 以获得不明显的色差效果
 
 - **重绘质量较差：**
-  - 选择较高的扩散模型/文本编码器量化版本（仅限 sd.cpp）
+  - 选择较高的量化版本（sd.cpp，或 Fibo 2.0 的 SDNQ）
   - 保持启用“将裁剪块放大到约 100万像素 (Upscale Crops to ~1MP)”
   - 增加推理步数（对于 Flux.1 Kontext）
 
