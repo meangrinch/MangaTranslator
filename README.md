@@ -138,6 +138,7 @@ MangaTranslator is open-source and free. If it saves you time or enhances your r
 - FLUX.3 Image Klein: [Black Forest Labs](https://huggingface.co/black-forest-labs/flux-3-image-klein)
 - Fibo 2.0 Edit Turbo: [Bria AI](https://huggingface.co/briaai/Fibo-2.0-edit-turbo)
 - Qwen-Image-2.1-Turbo: [Qwen](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo)
+- Qwen-Image-2.1 Texture-Fix VAE: [madebyollin](https://huggingface.co/madebyollin/texture-fix-vae-for-qwen-image-2.1)
 - 2x-AnimeSharpV4: [Kim2091](https://huggingface.co/Kim2091/2x-AnimeSharpV4)
 - Nunchaku: [Nunchaku AI](https://github.com/nunchaku-ai/nunchaku)
 - SDNQ Quants: [Disty0](https://huggingface.co/Disty0), [OzzyGT](https://huggingface.co/OzzyGT), [SamuelTallet](https://huggingface.co/SamuelTallet)

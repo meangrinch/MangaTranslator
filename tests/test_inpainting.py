@@ -169,14 +169,24 @@ def test_fibo_rejects_nunchaku_backend():
         _make("fibo2_edit_turbo", backend="nunchaku")
 
 
-def test_fibo_sdnq_defaults_and_cache_options():
-    fibo_default = _make("fibo2_edit_turbo", backend="sdnq")
-    assert fibo_default.sdnq_quant == "4bit"
-    assert fibo_default._cache_options(False, None, None) == {"sdnq_quant": "4bit"}
+@pytest.mark.parametrize(
+    "method",
+    ["flux_klein_4b", "flux3_klein", "fibo2_edit_turbo", "qwen_image_2_1_turbo"],
+)
+def test_multi_quant_sdnq_defaults_and_cache_options(method):
+    default_inpainter = _make(method, backend="sdnq")
+    assert default_inpainter.sdnq_quant == "4bit"
+    assert default_inpainter._cache_options(False, None, None) == {"sdnq_quant": "4bit"}
 
-    fibo_8bit = _make("fibo2_edit_turbo", backend="sdnq", sdnq_quant="8bit")
-    assert fibo_8bit.sdnq_quant == "8bit"
-    assert fibo_8bit._cache_options(False, None, None) == {"sdnq_quant": "8bit"}
+    inpainter_8bit = _make(method, backend="sdnq", sdnq_quant="8bit")
+    assert inpainter_8bit.sdnq_quant == "8bit"
+    assert inpainter_8bit._cache_options(False, None, None) == {"sdnq_quant": "8bit"}
+
+
+def test_single_quant_sdnq_model_ignores_stale_sdnq_quant():
+    klein_9b = _make("flux_klein_9b", backend="sdnq", sdnq_quant="8bit")
+    assert klein_9b.sdnq_quant == ""
+    assert klein_9b._cache_options(False, None, None) == {}
 
 
 def test_fibo_sdnq_inference_passes_expected_pipeline_kwargs():
@@ -261,6 +271,308 @@ def test_fibo_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatch):
 
     manager.unload_fibo2_models()
     assert not manager.is_loaded(ModelType.FIBO2_SDNQ_8BIT_PIPELINE)
+
+
+def test_flux_klein_4b_sdnq_loader_handles_4bit_and_modular_8bit(monkeypatch):
+    import types
+
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+    from utils.exceptions import ModelError
+
+    manager = get_model_manager()
+    offload_calls = []
+    modular_calls = []
+
+    class FakeFlux2KleinPipe:
+        def __init__(
+            self,
+            scheduler=None,
+            vae=None,
+            text_encoder=None,
+            tokenizer=None,
+            transformer=None,
+            is_distilled=False,
+            repo_id=None,
+        ):
+            self.scheduler = scheduler or object()
+            self.vae = vae or object()
+            self.text_encoder = text_encoder or object()
+            self.tokenizer = tokenizer or object()
+            self.transformer = transformer or object()
+            self.is_distilled = is_distilled
+            self.repo_id = repo_id
+
+        @classmethod
+        def from_pretrained(cls, repo_id, **kwargs):
+            return cls(repo_id=repo_id, is_distilled=True)
+
+        def enable_sequential_cpu_offload(self):
+            offload_calls.append(("sequential", self.repo_id))
+
+        def enable_model_cpu_offload(self):
+            offload_calls.append(("model", self.repo_id))
+
+    missing_component = False
+
+    class FakeModular:
+        def __init__(self, repo_id):
+            self.repo_id = repo_id
+            self.config = types.SimpleNamespace(is_distilled=True)
+            self.scheduler = None
+            self.vae = None
+            self.text_encoder = None
+            self.tokenizer = None
+            self.transformer = None
+
+        def load_components(self, names=None, **kwargs):
+            modular_calls.append((self.repo_id, list(names) if names else None, kwargs))
+            self.scheduler = object()
+            self.vae = object()
+            self.text_encoder = object()
+            self.tokenizer = object()
+            self.transformer = None if missing_component else object()
+
+    monkeypatch.setattr(diffusers, "Flux2KleinPipeline", FakeFlux2KleinPipe)
+    monkeypatch.setattr(
+        diffusers.ModularPipeline,
+        "from_pretrained",
+        staticmethod(lambda repo_id, **kwargs: FakeModular(repo_id)),
+    )
+    monkeypatch.setattr(
+        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+    )
+    monkeypatch.setitem(
+        manager.models, ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE, None
+    )
+    monkeypatch.setitem(
+        manager.models, ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE, None
+    )
+
+    pipe4 = manager.load_flux_klein_4b(quant="4bit", low_vram=True)
+    assert pipe4.repo_id == "Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic"
+    assert manager.is_loaded(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
+    assert ("sequential", pipe4.repo_id) in offload_calls
+
+    pipe8 = manager.load_flux_klein_4b(quant="8bit", low_vram=False)
+    assert isinstance(pipe8, FakeFlux2KleinPipe)
+    assert pipe8.is_distilled is True
+    assert manager.is_loaded(ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE)
+    assert not manager.is_loaded(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
+    assert ("model", None) in offload_calls
+    assert modular_calls == [
+        (
+            "SamuelTallet/FLUX.2-klein-4B-SDNQ-8bit-dynamic-hadamard256",
+            ["scheduler", "vae", "text_encoder", "tokenizer", "transformer"],
+            {
+                "dtype": manager.dtype,
+                "cache_dir": manager._hf_cache_dir(manager.diffusers_cache_dir),
+            },
+        )
+    ]
+
+    manager.unload_flux_klein_models()
+    assert not manager.is_loaded(ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE)
+
+    missing_component = True
+    with pytest.raises(ModelError, match="transformer"):
+        manager.load_flux_klein_4b(quant="8bit", low_vram=False)
+
+
+def test_flux3_klein_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatch):
+    import types
+
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    loaded_repos = []
+    offload_calls = []
+
+    class FakeComponentsManager:
+        def enable_auto_cpu_offload(self, device):
+            offload_calls.append(("auto_cpu_offload", str(device)))
+
+    class FakePipe:
+        def __init__(self, repo_id):
+            self.repo_id = repo_id
+            self.transformer = object()
+            self.text_encoder = types.SimpleNamespace(
+                model=types.SimpleNamespace(visual=object())
+            )
+            self.vae = _DeviceRecorder()
+
+        def load_components(self, **kwargs):
+            pass
+
+    class FakeBlocks:
+        def __init__(self, repo_id):
+            self.repo_id = repo_id
+            self.sub_blocks = {"prompt_upsampler": object()}
+
+        def init_pipeline(self, repo_id, components_manager=None):
+            return FakePipe(repo_id)
+
+    def fake_modular_from_pretrained(repo_id, **kwargs):
+        loaded_repos.append(repo_id)
+        return types.SimpleNamespace(blocks=FakeBlocks(repo_id))
+
+    monkeypatch.setattr(diffusers, "ComponentsManager", FakeComponentsManager)
+    monkeypatch.setattr(
+        diffusers.ModularPipeline,
+        "from_pretrained",
+        staticmethod(fake_modular_from_pretrained),
+    )
+    monkeypatch.setattr(
+        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+    )
+    monkeypatch.setattr(
+        manager,
+        "_group_offload",
+        lambda *modules: offload_calls.append(("group_offload", len(modules))),
+    )
+    monkeypatch.setitem(manager.models, ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE, None)
+    monkeypatch.setitem(manager.models, ModelType.FLUX3_KLEIN_SDNQ_8BIT_PIPELINE, None)
+
+    pipe4 = manager.load_flux3_klein_sdnq(quant="4bit", low_vram=True)
+    assert pipe4.repo_id == "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_4bit"
+    assert not hasattr(pipe4.text_encoder.model, "visual")
+    assert manager.is_loaded(ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE)
+    assert ("group_offload", 2) in offload_calls
+
+    pipe8 = manager.load_flux3_klein_sdnq(quant="8bit", low_vram=False)
+    assert pipe8.repo_id == "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_8bit"
+    assert manager.is_loaded(ModelType.FLUX3_KLEIN_SDNQ_8BIT_PIPELINE)
+    assert not manager.is_loaded(ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE)
+    assert ("auto_cpu_offload", str(manager.device)) in offload_calls
+
+    manager.unload_flux3_klein_models()
+    assert not manager.is_loaded(ModelType.FLUX3_KLEIN_SDNQ_8BIT_PIPELINE)
+
+
+def test_qwen_image_21_sdnq_loader_selects_repo_and_uses_texture_fix_vae_for_8bit(
+    monkeypatch,
+):
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    vae_calls = []
+    pipe_calls = []
+    offload_calls = []
+
+    class FakeVae(_DeviceRecorder):
+        def __init__(self, label):
+            super().__init__()
+            self.label = label
+            self.tiled = False
+
+        def enable_tiling(self, **kwargs):
+            self.tiled = True
+
+    class FakePipe:
+        def __init__(self, repo_id, vae=None):
+            self.repo_id = repo_id
+            self.transformer = object()
+            self.text_encoder = object()
+            self.vae = vae or FakeVae("bundled")
+
+        def enable_model_cpu_offload(self):
+            offload_calls.append(("model_cpu_offload", self.repo_id))
+
+    texture_fix_vae = FakeVae("texture-fix")
+
+    def fake_vae_from_pretrained(repo_id, **kwargs):
+        vae_calls.append((repo_id, kwargs))
+        return texture_fix_vae
+
+    def fake_pipe_from_pretrained(repo_id, **kwargs):
+        pipe_calls.append((repo_id, kwargs))
+        return FakePipe(repo_id, vae=kwargs.get("vae"))
+
+    monkeypatch.setattr(
+        diffusers.AutoencoderKLQwenImage21,
+        "from_pretrained",
+        staticmethod(fake_vae_from_pretrained),
+    )
+    monkeypatch.setattr(
+        diffusers.QwenImage21Pipeline,
+        "from_pretrained",
+        staticmethod(fake_pipe_from_pretrained),
+    )
+    monkeypatch.setattr(
+        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+    )
+    monkeypatch.setattr(
+        manager,
+        "_group_offload",
+        lambda *modules: offload_calls.append(("group_offload", len(modules))),
+    )
+    monkeypatch.setitem(
+        manager.models, ModelType.QWEN_IMAGE_21_SDNQ_4BIT_PIPELINE, None
+    )
+    monkeypatch.setitem(
+        manager.models, ModelType.QWEN_IMAGE_21_SDNQ_8BIT_PIPELINE, None
+    )
+
+    pipe4 = manager.load_qwen_image_21_sdnq(quant="4bit", low_vram=True)
+    assert (
+        pipe4.repo_id
+        == "SamuelTallet/Qwen-Image-2.1-Turbo-SDNQ-4bit-dynamic-hadamard256"
+    )
+    assert vae_calls == []
+    assert "vae" not in pipe_calls[0][1]
+    assert pipe4.vae.tiled is True
+    assert manager.is_loaded(ModelType.QWEN_IMAGE_21_SDNQ_4BIT_PIPELINE)
+
+    pipe8 = manager.load_qwen_image_21_sdnq(quant="8bit", low_vram=False)
+    assert pipe8.repo_id == "OzzyGT/Qwen_Image_2_1_Turbo_sdnq_dynamic_8bit"
+    assert pipe8.vae is texture_fix_vae
+    assert vae_calls == [
+        (
+            "madebyollin/texture-fix-vae-for-qwen-image-2.1",
+            {
+                "dtype": manager.dtype,
+                "cache_dir": manager._hf_cache_dir(manager.diffusers_cache_dir),
+            },
+        )
+    ]
+    assert pipe_calls[1][1]["vae"] is texture_fix_vae
+    assert manager.is_loaded(ModelType.QWEN_IMAGE_21_SDNQ_8BIT_PIPELINE)
+    assert not manager.is_loaded(ModelType.QWEN_IMAGE_21_SDNQ_4BIT_PIPELINE)
+    assert ("model_cpu_offload", pipe8.repo_id) in offload_calls
+
+    manager.unload_qwen_image_21_models()
+    assert not manager.is_loaded(ModelType.QWEN_IMAGE_21_SDNQ_8BIT_PIPELINE)
+
+
+@pytest.mark.parametrize(
+    ("method", "loader_name"),
+    [
+        ("flux_klein_4b", "load_flux_klein_4b"),
+        ("flux3_klein", "load_flux3_klein_sdnq"),
+        ("fibo2_edit_turbo", "load_fibo2_sdnq"),
+        ("qwen_image_2_1_turbo", "load_qwen_image_21_sdnq"),
+    ],
+)
+def test_multi_quant_inpainters_forward_sdnq_quant_to_manager(
+    monkeypatch, method, loader_name
+):
+    inpainter = _make(method, backend="sdnq", sdnq_quant="8bit", low_vram=False)
+    seen = {}
+
+    def fake_loader(**kwargs):
+        seen.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(inpainter.manager, loader_name, fake_loader)
+    inpainter.load_models()
+
+    assert seen["quant"] == "8bit"
+    assert seen["low_vram"] is False
 
 
 def test_new_models_default_to_their_own_quants():

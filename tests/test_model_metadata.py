@@ -398,19 +398,37 @@ def test_flux_method_backends_cover_only_diffusion_methods():
 
 def test_flux_sdnq_quants_metadata():
     assert FLUX_SDNQ_QUANTS == ("8bit", "4bit")
-    assert flux_sdnq_quants("fibo2_edit_turbo") == ("8bit", "4bit")
-    assert flux_sdnq_quant_default("fibo2_edit_turbo") == "4bit"
-    assert FLUX_SDNQ_QUANT_REPOS["fibo2_edit_turbo"]["repos"] == {
-        "8bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_8bit",
-        "4bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_4bit",
+    expected_repos = {
+        "flux_klein_4b": {
+            "8bit": "SamuelTallet/FLUX.2-klein-4B-SDNQ-8bit-dynamic-hadamard256",
+            "4bit": "Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic",
+        },
+        "flux3_klein": {
+            "8bit": "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_8bit",
+            "4bit": "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_4bit",
+        },
+        "fibo2_edit_turbo": {
+            "8bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_8bit",
+            "4bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_4bit",
+        },
+        "qwen_image_2_1_turbo": {
+            "8bit": "OzzyGT/Qwen_Image_2_1_Turbo_sdnq_dynamic_8bit",
+            "4bit": "SamuelTallet/Qwen-Image-2.1-Turbo-SDNQ-4bit-dynamic-hadamard256",
+        },
     }
-    assert flux_sdnq_quants("flux_klein_4b") == ()
-    assert flux_sdnq_quant_default("flux_klein_4b") == ""
-    assert flux_sdnq_valid_quant("fibo2_edit_turbo", "8bit") == "8bit"
-    assert flux_sdnq_valid_quant("fibo2_edit_turbo", "4bit") == "4bit"
-    assert flux_sdnq_valid_quant("fibo2_edit_turbo", "bogus") == "4bit"
-    assert flux_sdnq_valid_quant("flux_klein_4b", "8bit") == "8bit"
-    assert flux_sdnq_valid_quant("flux_klein_4b", "bogus") == "4bit"
+    for model_key, repos in expected_repos.items():
+        assert flux_sdnq_quants(model_key) == ("8bit", "4bit")
+        assert flux_sdnq_quant_default(model_key) == "4bit"
+        assert FLUX_SDNQ_QUANT_REPOS[model_key]["repos"] == repos
+        assert flux_sdnq_valid_quant(model_key, "8bit") == "8bit"
+        assert flux_sdnq_valid_quant(model_key, "4bit") == "4bit"
+        assert flux_sdnq_valid_quant(model_key, "bogus") == "4bit"
+
+    for single_quant_key in ("flux_klein_9b", "flux_kontext"):
+        assert flux_sdnq_quants(single_quant_key) == ()
+        assert flux_sdnq_quant_default(single_quant_key) == ""
+        assert flux_sdnq_valid_quant(single_quant_key, "8bit") == "8bit"
+        assert flux_sdnq_valid_quant(single_quant_key, "bogus") == "4bit"
 
 
 def test_flux_text_encoder_quant_falls_back_to_model_default():

@@ -72,9 +72,13 @@ def test_validate_config_rejects_nunchaku_with_klein():
     validate_config(config)
 
 
-def test_validate_config_fibo_backends_and_sdnq_quant():
+@pytest.mark.parametrize(
+    "method",
+    ["flux_klein_4b", "flux3_klein", "fibo2_edit_turbo", "qwen_image_2_1_turbo"],
+)
+def test_validate_config_multi_quant_sdnq_models(method):
     config = _config()
-    config.outside_text.inpainting_method = "fibo2_edit_turbo"
+    config.outside_text.inpainting_method = method
     config.outside_text.flux_backend = "nunchaku"
     with pytest.raises(ValidationError):
         validate_config(config)
@@ -92,7 +96,10 @@ def test_validate_config_fibo_backends_and_sdnq_quant():
 
     config.outside_text.flux_backend = "sdcpp"
     validate_config(config)
-    # Methods without a backend ignore it
+
+
+def test_validate_config_ignores_backend_for_non_diffusion_methods():
+    config = _config()
     config.outside_text.inpainting_method = "lama_manga"
     config.outside_text.flux_backend = "nunchaku"
     validate_config(config)

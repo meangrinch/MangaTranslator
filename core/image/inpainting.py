@@ -18,6 +18,7 @@ from utils.model_metadata import (
     flux_sdcpp_quant_default,
     flux_sdcpp_text_encoder_default,
     flux_sdnq_quant_default,
+    flux_sdnq_quants,
     flux_steps_range,
 )
 
@@ -1695,7 +1696,11 @@ class _EditModelInpainter(_CropInpainter):
         )
         self.low_vram = low_vram
         self.huggingface_token = huggingface_token
-        self.sdnq_quant = sdnq_quant or flux_sdnq_quant_default(self.model_key)
+        self.sdnq_quant = (
+            (sdnq_quant or flux_sdnq_quant_default(self.model_key))
+            if flux_sdnq_quants(self.model_key)
+            else ""
+        )
         self.sdcpp_cache_mode = sdcpp_cache_mode
         self.sdcpp_diffusion_quant = sdcpp_diffusion_quant or flux_sdcpp_quant_default(
             self.model_key, "diffusion_model"
@@ -1840,7 +1845,7 @@ class FluxKleinInpainter(_EditModelInpainter):
                 low_vram=self.low_vram, verbose=self.verbose
             )
         return self.manager.load_flux_klein_4b(
-            low_vram=self.low_vram, verbose=self.verbose
+            quant=self.sdnq_quant, low_vram=self.low_vram, verbose=self.verbose
         )
 
     def unload_models(self):
@@ -1905,7 +1910,7 @@ class Flux3KleinInpainter(_EditModelInpainter):
 
     def _load_sdnq_pipeline(self):
         return self.manager.load_flux3_klein_sdnq(
-            low_vram=self.low_vram, verbose=self.verbose
+            quant=self.sdnq_quant, low_vram=self.low_vram, verbose=self.verbose
         )
 
     def _unload_backend(self):
@@ -1975,7 +1980,7 @@ class QwenImage21Inpainter(_EditModelInpainter):
 
     def _load_sdnq_pipeline(self):
         return self.manager.load_qwen_image_21_sdnq(
-            low_vram=self.low_vram, verbose=self.verbose
+            quant=self.sdnq_quant, low_vram=self.low_vram, verbose=self.verbose
         )
 
     def _unload_backend(self):

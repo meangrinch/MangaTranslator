@@ -197,11 +197,32 @@ def _sdcpp_quant_union(*asset_keys: str) -> tuple[str, ...]:
 FLUX_SDCPP_DIFFUSION_QUANTS = _sdcpp_quant_union("diffusion_model")
 FLUX_SDCPP_TEXT_ENCODER_QUANTS = _sdcpp_quant_union("llm", "t5xxl")
 FLUX_SDNQ_QUANT_REPOS = {
+    "flux_klein_4b": {
+        "default": "4bit",
+        "repos": {
+            "8bit": "SamuelTallet/FLUX.2-klein-4B-SDNQ-8bit-dynamic-hadamard256",
+            "4bit": "Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic",
+        },
+    },
+    "flux3_klein": {
+        "default": "4bit",
+        "repos": {
+            "8bit": "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_8bit",
+            "4bit": "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_4bit",
+        },
+    },
     "fibo2_edit_turbo": {
         "default": "4bit",
         "repos": {
             "8bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_8bit",
             "4bit": "OzzyGT/fibo_2_0_edit_turbo_sdnq_dynamic_4bit",
+        },
+    },
+    "qwen_image_2_1_turbo": {
+        "default": "4bit",
+        "repos": {
+            "8bit": "OzzyGT/Qwen_Image_2_1_Turbo_sdnq_dynamic_8bit",
+            "4bit": "SamuelTallet/Qwen-Image-2.1-Turbo-SDNQ-4bit-dynamic-hadamard256",
         },
     },
 }

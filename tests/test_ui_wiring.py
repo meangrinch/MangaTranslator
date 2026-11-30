@@ -101,7 +101,10 @@ def test_inpainting_method_change_keeps_radio_values_in_their_choices(tmp_path, 
     backend, _, sdnq_quant, _, diffusion, text_encoder, steps, *_ = updates
     for radio in (backend, sdnq_quant, diffusion, text_encoder):
         assert radio["value"] in [value for _, value in radio["choices"]]
-    assert sdnq_quant["visible"] is (method == "fibo2_edit_turbo")
+    assert sdnq_quant["visible"] is (
+        method
+        in ("flux_klein_4b", "flux3_klein", "fibo2_edit_turbo", "qwen_image_2_1_turbo")
+    )
     assert steps["value"] <= steps["maximum"]
     has_backend = method not in ("lama_manga", "opencv", "none")
     assert backend["visible"] is has_backend
@@ -200,7 +203,7 @@ def test_a_forced_backend_does_not_replace_the_saved_choice(tmp_path):
     assert kontext[4]["value"] == "Q6_K"
 
 
-def test_backend_change_toggles_fibo_sdnq_quant_visibility(tmp_path):
+def test_backend_change_toggles_sdnq_quant_visibility(tmp_path):
     app = layout.create_layout(
         models_dir=tmp_path, fonts_base_dir=tmp_path, target_device=torch.device("cpu")
     )
@@ -210,15 +213,22 @@ def test_backend_change_toggles_fibo_sdnq_quant_visibility(tmp_path):
         if getattr(dep.fn, "__name__", "") == "_update_flux_backend_controls"
     )
 
-    sdnq = handler("sdnq", "fibo2_edit_turbo", "8bit", "Q4_K_XL")
-    assert sdnq[3]["visible"] is True
-    assert sdnq[3]["value"] == "8bit"
+    for method in (
+        "flux_klein_4b",
+        "flux3_klein",
+        "fibo2_edit_turbo",
+        "qwen_image_2_1_turbo",
+    ):
+        sdnq = handler("sdnq", method, "8bit", "Q4_K_XL")
+        assert sdnq[3]["visible"] is True
+        assert sdnq[3]["value"] == "8bit"
 
-    sdcpp = handler("sdcpp", "fibo2_edit_turbo", "8bit", "Q4_K_XL")
-    assert sdcpp[3]["visible"] is False
+        sdcpp = handler("sdcpp", method, "8bit", "Q4_K_XL")
+        assert sdcpp[3]["visible"] is False
 
-    klein = handler("sdnq", "flux_klein_4b", "8bit", "Q4_K_XL")
-    assert klein[3]["visible"] is False
+    for single_quant_method in ("flux_klein_9b", "flux_kontext"):
+        single = handler("sdnq", single_quant_method, "8bit", "Q4_K_XL")
+        assert single[3]["visible"] is False
 
 
 def test_backend_and_quant_radios_store_only_user_choices(tmp_path):

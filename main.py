@@ -820,7 +820,8 @@ def main():
         choices=FLUX_SDNQ_QUANTS,
         default=None,
         help=(
-            "Quantization level for multi-quant SDNQ models (Fibo 2.0: 8bit or 4bit; "
+            "Quantization level for multi-quant SDNQ models (FLUX.2 Klein 4B, "
+            "FLUX.3 Image Klein, Fibo 2.0, Qwen-Image 2.1 Turbo: 8bit or 4bit; "
             "default: 4bit)."
         ),
     )
