@@ -47,6 +47,11 @@ def main():
         "--port", type=int, default=7676, help="Port number for the web UI"
     )
     parser.add_argument(
+        "--share",
+        action="store_true",
+        help="Create a publicly shareable Gradio link (e.g., for Google Colab)",
+    )
+    parser.add_argument(
         "--cpu", action="store_true", help="Force CPU usage even if CUDA is available"
     )
     parser.add_argument(
@@ -128,6 +133,7 @@ def main():
     app.launch(
         inbrowser=args.open_browser,
         server_port=args.port,
+        share=args.share,
         show_error=True,
         favicon_path=favicon,
         **layout.get_launch_kwargs(),
