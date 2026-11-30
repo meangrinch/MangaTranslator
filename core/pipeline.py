@@ -1047,6 +1047,11 @@ def _call_translation_api(
     return texts, ocr_texts
 
 
+def _provider_error_prefixes(provider: str) -> tuple[str, ...]:
+    """Prefixes used for per-bubble provider error placeholders in one- and two-step modes."""
+    return (f"[{provider}:", f"[{provider}-Translate:", f"[{provider}-OCR:")
+
+
 def _translate_or_error_texts(
     get_result: Callable[[], tuple[list[str], list[str]]],
     sorted_bubble_data: list[dict[str, Any]],
@@ -1055,6 +1060,8 @@ def _translate_or_error_texts(
     ocr_texts_out: list[str] | None,
 ) -> tuple[list[str], list[str]]:
     """Run the translation; non-critical failures become per-bubble error text."""
+    last_error: str | None = None
+    last_exc: Exception | None = None
     try:
         texts, ocr_texts = get_result()
     except TranslationError as e:
@@ -1062,12 +1069,17 @@ def _translate_or_error_texts(
         if any(t in error_str for t in CRITICAL_TRANSLATION_ERRORS):
             raise
         log_message(f"Translation failed: {e}", always_print=True)
+        last_error = str(e).strip() or type(e).__name__
+        last_exc = e
         texts = [f"[Translation Error: {e}]"] * image_count
         ocr_texts = []
     except CancellationError:
         raise
     except Exception as e:
         log_message(f"Translation API error: {e}", always_print=True)
+        detail = str(e).strip()
+        last_error = f"{type(e).__name__}: {detail}" if detail else type(e).__name__
+        last_exc = e
         texts = [
             "[Translation Error: API call raised exception]" for _ in sorted_bubble_data
         ]
@@ -1076,18 +1088,44 @@ def _translate_or_error_texts(
     if ocr_texts and ocr_texts_out is not None:
         ocr_texts_out.extend(_pair_context_lines(ocr_texts, texts))
 
-    provider_tag = f"[{config.translation.provider}:"
+    provider_prefixes = _provider_error_prefixes(config.translation.provider)
     valid_translations = [
         t
         for t in texts
         if t
         and not t.startswith("[Translation Error")
         and not t.startswith("API Error")
-        and not t.startswith(provider_tag)
+        and not t.startswith(provider_prefixes)
         and t.strip() not in INVALID_TRANSLATION_VALUES
     ]
-    if image_count and not valid_translations:
-        raise TranslationError("All bubbles failed.")
+    ocr_provider_error = next(
+        (
+            t.strip()
+            for t in reversed(ocr_texts)
+            if t and t.startswith(provider_prefixes)
+        ),
+        None,
+    )
+    # Genuine [OCR FAILED] across every bubble (e.g. false-positive detections)
+    # should flow to rendering so the original uncleaned crops are restored.
+    all_ocr_failed = (
+        len(texts) == image_count
+        and ocr_provider_error is None
+        and all(t.strip().upper() == "[OCR FAILED]" for t in texts)
+    )
+    if image_count and not valid_translations and not all_ocr_failed:
+        if last_error is None:
+            last_error = ocr_provider_error or next(
+                (t.strip() for t in reversed(texts) if t and t.strip()), None
+            )
+        message = (
+            f"All bubbles failed. Last error: {last_error}"
+            if last_error
+            else "All bubbles failed."
+        )
+        if last_exc is not None:
+            raise TranslationError(message) from last_exc
+        raise TranslationError(message)
     return texts, ocr_texts
 
 
@@ -1438,7 +1476,9 @@ def _render_bubble(
         return None
 
 
-def _render_action(bubble: dict[str, Any], text: str, provider_tag: str) -> str:
+def _render_action(
+    bubble: dict[str, Any], text: str, provider_prefixes: tuple[str, ...]
+) -> str:
     """How to handle one translation: "ocr_failed", "invalid", "keep_original"
     (outside text the translation left unchanged) or "render"."""
     ocr_text = (bubble.get("ocr_text") or "").strip()
@@ -1452,7 +1492,12 @@ def _render_action(bubble: dict[str, Any], text: str, provider_tag: str) -> str:
     if (
         not text
         or text.startswith(
-            ("API Error", "[Translation Error]", "[Translation Error:", provider_tag)
+            (
+                "API Error",
+                "[Translation Error]",
+                "[Translation Error:",
+                *provider_prefixes,
+            )
         )
         or trimmed_text in INVALID_TRANSLATION_VALUES
     ):
@@ -1472,7 +1517,7 @@ def _paint_osb_fills(
     image: Image.Image,
     sorted_bubble_data: list[dict[str, Any]],
     translated_texts: list[str],
-    provider_tag: str,
+    provider_prefixes: tuple[str, ...],
     config: MangaTranslatorConfig,
     sizes: _RenderSizes,
 ) -> tuple[Image.Image, dict[int, list[_OsbAttempt]]]:
@@ -1487,7 +1532,7 @@ def _paint_osb_fills(
     ):
         if not bubble.get("is_outside_text", False):
             continue
-        action = _render_action(bubble, text, provider_tag)
+        action = _render_action(bubble, text, provider_prefixes)
         attempts = []
         if action == "render":
             attempts = _fitting_osb_attempts(
@@ -1541,9 +1586,9 @@ def _render_translations(
         empty_bubbles.extend(b["bbox"] for b in sorted_bubble_data)
         return paint_pending_osb_fills(image, sorted_bubble_data)
 
-    provider_tag = f"[{config.translation.provider}:"
+    provider_prefixes = _provider_error_prefixes(config.translation.provider)
     image, osb_attempts = _paint_osb_fills(
-        image, sorted_bubble_data, translated_texts, provider_tag, config, sizes
+        image, sorted_bubble_data, translated_texts, provider_prefixes, config, sizes
     )
     for i, (bubble, text) in enumerate(
         zip(sorted_bubble_data, translated_texts, strict=True)
@@ -1553,7 +1598,7 @@ def _render_translations(
         bbox = bubble["bbox"]
         is_outside_text = bubble.get("is_outside_text", False)
         entry_type = "outside text" if is_outside_text else "bubble"
-        action = _render_action(bubble, text, provider_tag)
+        action = _render_action(bubble, text, provider_prefixes)
 
         if action == "ocr_failed":
             if "original_crop_pil" in bubble:
