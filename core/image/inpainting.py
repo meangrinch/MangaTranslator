@@ -1910,20 +1910,39 @@ class FluxKleinInpainter(_EditModelInpainter):
                 prompt_embeds, pooled_prompt_embeds = self._get_prompt_embeddings(
                     prompt_device, verbose=verbose
                 )
-            out = self.pipeline(
+            call_kwargs = {
                 **_flux_prompt_kwargs(
                     prompt_embeds,
                     pooled_prompt_embeds,
                     include_pooled=False,
                 ),
-                image=image,
-                height=height,
-                width=width,
-                guidance_scale=self.GUIDANCE_SCALE,
-                num_inference_steps=self.num_inference_steps,
-                generator=gen,
-                callback_on_step_end=_interrupt_on_cancel,
-            )
+                "image": image,
+                "height": height,
+                "width": width,
+                "guidance_scale": self.GUIDANCE_SCALE,
+                "num_inference_steps": self.num_inference_steps,
+                "generator": gen,
+                "callback_on_step_end": _interrupt_on_cancel,
+            }
+            vae = getattr(self.pipeline, "vae", None)
+            vae_dtype = getattr(vae, "dtype", None)
+            if (
+                vae is not None
+                and vae_dtype == torch.float32
+                and isinstance(prompt_embeds, torch.Tensor)
+                and prompt_embeds.dtype != torch.float32
+            ):
+                # Flux2KleinPipeline.__call__ passes latents to vae.decode without casting to vae.dtype
+                latents = self.pipeline(**call_kwargs, output_type="latent").images
+                vae_device = getattr(
+                    getattr(vae, "_hf_hook", None), "execution_device", None
+                ) or getattr(vae, "device", latents.device)
+                latents = latents.to(device=vae_device, dtype=vae_dtype)
+                decoded = vae.decode(latents, return_dict=False)[0]
+                return self.pipeline.image_processor.postprocess(
+                    decoded, output_type="pil"
+                )[0]
+            out = self.pipeline(**call_kwargs)
             return out.images[0]
 
 

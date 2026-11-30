@@ -518,49 +518,57 @@ def test_flux3_klein_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatc
     offload_calls = []
     te_prompts = []
 
-    class FakeTePipe:
-        def __init__(self, repo_id):
-            self.repo_id = repo_id
-            self.text_encoder = _DeviceRecorder()
-            self.text_encoder.model = types.SimpleNamespace(visual=object())
+    init_calls = []
+
+    class FakeFlux3ModularPipe:
+        def __init__(
+            self,
+            blocks=None,
+            pretrained_model_name_or_path=None,
+            cache_dir=None,
+        ):
+            self.repo_id = pretrained_model_name_or_path
+            self.cache_dir = cache_dir
+            self.blocks = blocks
+            if blocks is not None and not hasattr(blocks, "sub_blocks"):
+                self.is_te = True
+                self.text_encoder = _DeviceRecorder()
+                self.text_encoder.model = types.SimpleNamespace(visual=object())
+            else:
+                self.is_te = False
+                self.transformer = _DeviceRecorder()
+                self.vae = _DeviceRecorder()
+            if pretrained_model_name_or_path is not None and blocks is not None:
+                init_calls.append(
+                    (
+                        "te" if self.is_te else "main",
+                        pretrained_model_name_or_path,
+                        cache_dir,
+                    )
+                )
 
         def load_components(self, **kwargs):
             pass
 
         def __call__(self, prompt=None, output=None):
+            assert self.is_te
             assert not hasattr(self.text_encoder.model, "visual")
             te_prompts.append((self.repo_id, prompt, output))
             return torch.ones(1, 4, 8)
-
-    class FakeMainPipe:
-        def __init__(self, repo_id):
-            self.repo_id = repo_id
-            self.transformer = _DeviceRecorder()
-            self.vae = _DeviceRecorder()
-
-        def load_components(self, **kwargs):
-            pass
-
-    class FakeTeBlock:
-        def init_pipeline(self, repo_id):
-            return FakeTePipe(repo_id)
 
     class FakeBlocks:
         def __init__(self, repo_id):
             self.repo_id = repo_id
             self.sub_blocks = {
                 "prompt_upsampler": object(),
-                "text_encoder": FakeTeBlock(),
+                "text_encoder": types.SimpleNamespace(name="text_encoder"),
             }
 
-        def init_pipeline(self, repo_id):
-            assert "prompt_upsampler" not in self.sub_blocks
-            assert "text_encoder" not in self.sub_blocks
-            return FakeMainPipe(repo_id)
-
     def fake_modular_from_pretrained(repo_id, **kwargs):
-        loaded_repos.append(repo_id)
-        return types.SimpleNamespace(blocks=FakeBlocks(repo_id))
+        loaded_repos.append((repo_id, kwargs.get("cache_dir")))
+        source = FakeFlux3ModularPipe()
+        source.blocks = FakeBlocks(repo_id)
+        return source
 
     monkeypatch.setattr(manager, "device", torch.device("cuda"))
     monkeypatch.setattr(manager, "dtype", torch.bfloat16)
@@ -580,8 +588,16 @@ def test_flux3_klein_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatc
     monkeypatch.setitem(manager.models, ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE, None)
     monkeypatch.setitem(manager.models, ModelType.FLUX3_KLEIN_SDNQ_8BIT_PIPELINE, None)
 
+    expected_cache_dir = manager._hf_cache_dir(manager.diffusers_cache_dir)
     pipe4 = manager.load_flux3_klein_sdnq(quant="4bit", low_vram=True)
     assert pipe4.repo_id == "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_4bit"
+    assert pipe4.cache_dir == expected_cache_dir
+    assert "prompt_upsampler" not in pipe4.blocks.sub_blocks
+    assert "text_encoder" not in pipe4.blocks.sub_blocks
+    assert init_calls == [
+        ("te", "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_4bit", expected_cache_dir),
+        ("main", "OzzyGT/Flux_3_Image_Klein_sdnq_dynamic_4bit", expected_cache_dir),
+    ]
     assert pipe4.transformer.moves == []
     assert pipe4.vae.moves == ["cuda"]
     assert manager.is_loaded(ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE)
@@ -925,7 +941,7 @@ def test_lama_checkpoint_loads_through_spandrel(tmp_path, monkeypatch):
 
     # mayocream/lama-manga stores the generator's own keys ("model.1.ffc...")
     state_dict = {
-        key.removeprefix("model."): tensor.contiguous()
+        key.removeprefix("model."): tensor.half().contiguous()
         for key, tensor in LaMa(in_nc=4, out_nc=3).state_dict().items()
     }
     checkpoint = tmp_path / "lama-manga.safetensors"
@@ -937,6 +953,7 @@ def test_lama_checkpoint_loads_through_spandrel(tmp_path, monkeypatch):
     model = manager.load_lama_manga()
 
     assert model.architecture.id == "LaMa"
+    assert model.dtype == torch.float32
     manager.unload_lama_manga()
 
 
@@ -1401,7 +1418,7 @@ def test_fp16_flux_klein_uses_fp32_qwen3_te_and_vae_and_casts_cached_embeds(
     )
 
     # Non-modular 4-bit path
-    pipe4 = manager.load_flux_klein_4b(quant="4bit", low_vram=False)
+    manager.load_flux_klein_4b(quant="4bit", low_vram=False)
     assert from_pretrained_kwargs[0][1]["dtype"] == {
         "text_encoder": torch.float32,
         "vae": torch.float32,
@@ -1410,12 +1427,10 @@ def test_fp16_flux_klein_uses_fp32_qwen3_te_and_vae_and_casts_cached_embeds(
     assert sdnq_calls == [(1, torch.float32), (1, torch.float16)]
     embeds4 = manager.get_sdnq_prompt_embeds(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
     assert embeds4.dtype == torch.float16
-    pipe4.vae.decode(torch.ones(1, 32, 4, 4, dtype=torch.float16))
-    assert pipe4.vae.decode_dtypes == [torch.float32]
 
     # Modular 8-bit path
     sdnq_calls.clear()
-    pipe8 = manager.load_flux_klein_4b(quant="8bit", low_vram=False)
+    manager.load_flux_klein_4b(quant="8bit", low_vram=False)
     assert modular_calls[0][0] == ["text_encoder", "tokenizer"]
     assert modular_calls[0][1]["dtype"] == torch.float32
     assert modular_calls[1][0] == ["scheduler", "vae", "transformer"]
@@ -1426,10 +1441,60 @@ def test_fp16_flux_klein_uses_fp32_qwen3_te_and_vae_and_casts_cached_embeds(
     assert sdnq_calls == [(1, torch.float32), (1, torch.float16)]
     embeds8 = manager.get_sdnq_prompt_embeds(ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE)
     assert embeds8.dtype == torch.float16
-    pipe8.vae.decode(torch.ones(1, 32, 4, 4, dtype=torch.float16))
-    assert pipe8.vae.decode_dtypes == [torch.float32]
 
     manager.unload_flux_klein_models()
+
+
+def test_flux_klein_inpainter_casts_latents_for_fp32_vae_decode(monkeypatch):
+    import types
+
+    from core.ml.model_manager import ModelType
+
+    klein = _make("flux_klein_4b", backend="sdnq", sdnq_quant="4bit", low_vram=False)
+    seen = {}
+
+    class FakeFp32Vae:
+        dtype = torch.float32
+        device = torch.device("cpu")
+
+        def decode(self, z, return_dict=False):
+            seen["decode_dtype"] = z.dtype
+            seen["decode_return_dict"] = return_dict
+            return (torch.zeros(1, 3, 16, 16, dtype=z.dtype),)
+
+    class FakeImageProcessor:
+        def postprocess(self, tensor, output_type="pil"):
+            seen["postprocess_dtype"] = tensor.dtype
+            seen["postprocess_output_type"] = output_type
+            return [Image.new("RGB", (16, 16), color="red")]
+
+    class FakeKleinPipeline:
+        vae = FakeFp32Vae()
+        image_processor = FakeImageProcessor()
+
+        def __call__(self, **kwargs):
+            seen["pipe_output_type"] = kwargs.get("output_type")
+            return types.SimpleNamespace(
+                images=torch.ones(1, 32, 4, 4, dtype=torch.float16)
+            )
+
+    klein.pipeline = FakeKleinPipeline()
+    monkeypatch.setitem(
+        klein.manager._sdnq_prompt_embeds,
+        ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE,
+        torch.ones(1, 3, 4, dtype=torch.float16),
+    )
+
+    result = klein._run_sdnq_inference(
+        Image.new("RGB", (16, 16)), 16, 16, seed=1, verbose=False
+    )
+
+    assert isinstance(result, Image.Image)
+    assert seen["pipe_output_type"] == "latent"
+    assert seen["decode_dtype"] == torch.float32
+    assert seen["decode_return_dict"] is False
+    assert seen["postprocess_dtype"] == torch.float32
+    assert seen["postprocess_output_type"] == "pil"
 
 
 def test_fp16_flux3_klein_forces_full_pipeline_to_fp32(monkeypatch):
@@ -1443,45 +1508,46 @@ def test_fp16_flux3_klein_forces_full_pipeline_to_fp32(monkeypatch):
     load_dtypes = []
     sdnq_calls = []
 
-    class FakeTePipe:
-        def __init__(self):
-            self.text_encoder = _DeviceRecorder()
-            self.text_encoder.model = types.SimpleNamespace(visual=object())
+    class FakeFlux3ModularPipe:
+        def __init__(
+            self,
+            blocks=None,
+            pretrained_model_name_or_path=None,
+            cache_dir=None,
+        ):
+            self.blocks = blocks
+            self.is_te = blocks is not None and not hasattr(blocks, "sub_blocks")
+            if self.is_te:
+                self.text_encoder = _DeviceRecorder()
+                self.text_encoder.model = types.SimpleNamespace(visual=object())
+            else:
+                self.transformer = _DeviceRecorder()
+                self.vae = _FakeVae()
 
         def load_components(self, **kwargs):
-            load_dtypes.append(("te", kwargs["dtype"]))
+            load_dtypes.append(("te" if self.is_te else "main", kwargs["dtype"]))
 
         def __call__(self, prompt=None, output=None):
             return torch.ones(1, 4, 8, dtype=torch.float32)
-
-    class FakeMainPipe:
-        def __init__(self):
-            self.transformer = _DeviceRecorder()
-            self.vae = _FakeVae()
-
-        def load_components(self, **kwargs):
-            load_dtypes.append(("main", kwargs["dtype"]))
 
     class FakeBlocks:
         def __init__(self):
             self.sub_blocks = {
                 "prompt_upsampler": object(),
-                "text_encoder": types.SimpleNamespace(
-                    init_pipeline=lambda repo_id: FakeTePipe()
-                ),
+                "text_encoder": types.SimpleNamespace(name="text_encoder"),
             }
 
-        def init_pipeline(self, repo_id):
-            return FakeMainPipe()
+    def fake_from_pretrained(repo_id, **kwargs):
+        source = FakeFlux3ModularPipe()
+        source.blocks = FakeBlocks()
+        return source
 
     monkeypatch.setattr(manager, "device", torch.device("cuda"))
     monkeypatch.setattr(manager, "dtype", torch.float16)
     monkeypatch.setattr(
         diffusers.ModularPipeline,
         "from_pretrained",
-        staticmethod(
-            lambda repo_id, **kwargs: types.SimpleNamespace(blocks=FakeBlocks())
-        ),
+        staticmethod(fake_from_pretrained),
     )
     monkeypatch.setattr(
         manager,
@@ -1683,3 +1749,35 @@ def test_baberu_ocr_falls_back_to_fp32_on_fp16_cuda(tmp_path, monkeypatch):
         manager.unload_model(ModelType.BABERU_OCR, force_gc=False)
 
     assert seen_dtypes == [torch.float32, torch.bfloat16]
+
+
+def test_unload_all_clears_cached_prompt_embeds_and_state(monkeypatch):
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    monkeypatch.setattr(manager, "shutdown_sdcpp_servers", lambda verbose=False: None)
+    monkeypatch.setitem(
+        manager.models, ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE, object()
+    )
+    monkeypatch.setitem(
+        manager._sdnq_load_state,
+        ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE,
+        (False, "erase"),
+    )
+    monkeypatch.setitem(
+        manager._sdnq_prompt_embeds,
+        ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE,
+        torch.ones(1, 2, 4),
+    )
+    monkeypatch.setattr(manager, "_text_sam_parked", True)
+
+    manager.unload_all()
+
+    assert not manager.is_loaded(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
+    assert manager._sdnq_load_state == {}
+    assert manager._sdnq_prompt_embeds == {}
+    assert (
+        manager.get_sdnq_prompt_embeds(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
+        is None
+    )
+    assert manager._text_sam_parked is False

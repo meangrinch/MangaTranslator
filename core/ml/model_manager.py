@@ -2006,8 +2006,6 @@ class ModelManager:
                         transformer=modular.transformer,
                         is_distilled=getattr(modular.config, "is_distilled", True),
                     )
-                    if fp16:
-                        _wrap_fp32_vae(pipeline.vae)
                     self._apply_sdnq_options(
                         (pipeline.transformer,), dtype=self.dtype, verbose=verbose
                     )
@@ -2026,8 +2024,6 @@ class ModelManager:
                         dtype=pipeline_dtype,
                         cache_dir=cache_dir,
                     )
-                    if fp16:
-                        _wrap_fp32_vae(pipeline.vae)
                     self._apply_sdnq_options(
                         (pipeline.text_encoder,), dtype=te_dtype, verbose=verbose
                     )
@@ -2234,15 +2230,20 @@ class ModelManager:
                 repo_id = self.model_hf_repos[model_type]["repo_id"]
                 cache_dir = self._hf_cache_dir(self.diffusers_cache_dir)
                 log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
-                blocks = ModularPipeline.from_pretrained(
-                    repo_id, cache_dir=cache_dir
-                ).blocks
+                source = ModularPipeline.from_pretrained(repo_id, cache_dir=cache_dir)
+                blocks = source.blocks
                 # The app sends its own prompt, so BFL's 9B prompt upsampler is never loaded
                 blocks.sub_blocks.pop("prompt_upsampler")
                 te_block = blocks.sub_blocks.pop("text_encoder")
                 _add_cancel_check_to_denoise_loops(blocks)
 
-                te_pipeline = te_block.init_pipeline(repo_id)
+                # blocks.init_pipeline() accepts no cache_dir; instantiate directly so index fetches stay in cache_dir
+                pipeline_cls = type(source)
+                te_pipeline = pipeline_cls(
+                    blocks=te_block,
+                    pretrained_model_name_or_path=repo_id,
+                    cache_dir=cache_dir,
+                )
                 te_pipeline.load_components(dtype=flux3_dtype, cache_dir=cache_dir)
                 # Flux.3 encodes text only (the reference goes through the VAE), so
                 # Qwen3-VL's vision tower would just hold memory and, under group
@@ -2260,7 +2261,11 @@ class ModelManager:
                 del te_pipeline
                 empty_cache(self.device)
 
-                pipeline = blocks.init_pipeline(repo_id)
+                pipeline = pipeline_cls(
+                    blocks=blocks,
+                    pretrained_model_name_or_path=repo_id,
+                    cache_dir=cache_dir,
+                )
                 pipeline.load_components(dtype=flux3_dtype, cache_dir=cache_dir)
                 self._apply_sdnq_options(
                     (pipeline.transformer,), dtype=flux3_dtype, verbose=verbose
@@ -2520,7 +2525,11 @@ class ModelManager:
                 for key, tensor in load_file(str(path)).items()
             }
             model = (
-                ModelLoader().load_from_state_dict(state_dict).to(self.device).eval()
+                ModelLoader()
+                .load_from_state_dict(state_dict)
+                .to(self.device)
+                .float()
+                .eval()
             )
             self.models[ModelType.LAMA_MANGA] = model
             log_message("LaMa manga inpainting model loaded.", verbose=verbose)
@@ -2573,6 +2582,8 @@ class ModelManager:
             self.models[model_type] = None
             self._sdnq_load_state.pop(model_type, None)
             self._sdnq_prompt_embeds.pop(model_type, None)
+            if model_type == ModelType.TEXT_SAM:
+                self._text_sam_parked = False
 
             if force_gc:
                 empty_cache(self.device)
@@ -2722,6 +2733,7 @@ class ModelManager:
                     self.models[model_type] = None
             self._sdnq_load_state.clear()
             self._sdnq_prompt_embeds.clear()
+            self._text_sam_parked = False
 
             empty_cache(self.device)
             log_message("All models unloaded.", verbose=verbose)
