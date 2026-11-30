@@ -20,7 +20,13 @@ from transformers import (
 )
 from ultralytics import YOLO
 
-from core.device import empty_cache, get_best_device, get_best_dtype, get_device_info
+from core.device import (
+    empty_cache,
+    get_best_device,
+    get_best_dtype,
+    get_device_info,
+    is_pre_ampere_cuda,
+)
 from core.ml.rtdetr_adapter import RTDetrYOLOAdapter
 from core.ml.sdcpp_server import SDCppServerManager
 from utils.cancellation import raise_if_cancelled
@@ -71,6 +77,44 @@ def _add_cancel_check_to_denoise_loops(blocks) -> None:
 
     for loop in denoise_loops(blocks):
         loop.sub_blocks["cancel_check"] = CancelCheck()
+
+
+def _wrap_fp32_vae(vae, *, encode_output_dtype: torch.dtype | None = None) -> None:
+    """Cast FP16 inputs to float32 at the FLUX VAE boundary to prevent FP16 overflow/banding.
+
+    When `encode_output_dtype` is set (FluxKontextPipeline concatenates encoded image
+    latents straight into the FP16 transformer), the posterior is cast back afterwards.
+    """
+    orig_encode = vae.encode
+    orig_decode = vae.decode
+
+    def _fp32_encode(x, *args, **kwargs):
+        out = orig_encode(x.to(dtype=torch.float32), *args, **kwargs)
+        if encode_output_dtype is not None:
+            dist = out.latent_dist if hasattr(out, "latent_dist") else out[0]
+            dist.parameters = dist.parameters.to(encode_output_dtype)
+            dist.mean = dist.mean.to(encode_output_dtype)
+            dist.logvar = dist.logvar.to(encode_output_dtype)
+            dist.std = dist.std.to(encode_output_dtype)
+            dist.var = dist.var.to(encode_output_dtype)
+        return out
+
+    def _fp32_decode(z, *args, **kwargs):
+        return orig_decode(z.to(dtype=torch.float32), *args, **kwargs)
+
+    vae.encode = _fp32_encode
+    vae.decode = _fp32_decode
+
+
+def _wrap_encode_prompt_dtype(pipeline, target_dtype: torch.dtype) -> None:
+    """Cast prompt_embeds from an FP32 Qwen3 text encoder to the DiT's compute dtype."""
+    orig_encode_prompt = pipeline.encode_prompt
+
+    def _encode_prompt(*args, **kwargs):
+        prompt_embeds, *rest = orig_encode_prompt(*args, **kwargs)
+        return (prompt_embeds.to(dtype=target_dtype), *rest)
+
+    pipeline.encode_prompt = _encode_prompt
 
 
 class ModelType(Enum):
@@ -1296,7 +1340,11 @@ class ModelManager:
                 transformers_logging.set_verbosity_error()
             try:
                 config = cfg_mod.BaberuOCRConfig.from_pretrained(model_path_str)
-                dtype = torch.bfloat16 if self.device.type == "cuda" else torch.float32
+                dtype = (
+                    torch.bfloat16
+                    if self.device.type == "cuda" and self.dtype == torch.bfloat16
+                    else torch.float32
+                )
                 # Checkpoint position_embeddings have shape [1, 1370, 768] (518x518 / patch 14);
                 # supply Dinov2Config locally so BaberuOCRModel.__init__ makes no Hub call
                 vision_cfg = Dinov2Config(image_size=518, patch_size=14)
@@ -1629,14 +1677,21 @@ class ModelManager:
                 effective_token = (
                     self.flux_hf_token if self.flux_hf_token else self.hf_token
                 )
+                pipeline_dtype = (
+                    {"vae": torch.float32, "default": self.dtype}
+                    if self.dtype == torch.float16
+                    else self.dtype
+                )
                 pipeline = FluxKontextPipeline.from_pretrained(
                     pipeline_repo,
                     transformer=transformer,
                     text_encoder_2=text_encoder,
-                    dtype=self.dtype,
+                    dtype=pipeline_dtype,
                     cache_dir=self._hf_cache_dir(self.diffusers_cache_dir),
                     token=effective_token,
                 ).to(self.device)
+                if self.dtype == torch.float16:
+                    _wrap_fp32_vae(pipeline.vae, encode_output_dtype=self.dtype)
 
                 apply_cache_on_pipe(
                     pipeline, residual_diff_threshold=self.flux_residual_diff_threshold
@@ -1740,21 +1795,27 @@ class ModelManager:
             )
 
             try:
-                logging.getLogger("sdnq").setLevel(
-                    logging.WARNING if verbose else logging.ERROR
-                )
                 from diffusers import FluxKontextPipeline
-                from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
+
+                self._import_sdnq(verbose=verbose)
 
                 hf_info = self.model_hf_repos[model_type]
                 repo_id = hf_info["repo_id"]
+                fp16 = self.dtype == torch.float16
+                pipeline_dtype = (
+                    {"vae": torch.float32, "default": self.dtype}
+                    if fp16
+                    else self.dtype
+                )
 
                 log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
                 pipeline = FluxKontextPipeline.from_pretrained(
                     repo_id,
-                    dtype=self.dtype,
+                    dtype=pipeline_dtype,
                     cache_dir=self._hf_cache_dir(self.diffusers_cache_dir),
                 )
+                if fp16:
+                    _wrap_fp32_vae(pipeline.vae, encode_output_dtype=self.dtype)
 
                 self._apply_sdnq_options(
                     (pipeline.transformer, pipeline.text_encoder_2), verbose=verbose
@@ -1857,15 +1918,15 @@ class ModelManager:
             log_message(f"Loading {label} model...", verbose=verbose)
 
             try:
-                logging.getLogger("sdnq").setLevel(
-                    logging.WARNING if verbose else logging.ERROR
-                )
                 from diffusers import Flux2KleinPipeline
-                from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
+
+                self._import_sdnq(verbose=verbose)
 
                 hf_info = self.model_hf_repos[model_type]
                 repo_id = hf_info["repo_id"]
                 cache_dir = self._hf_cache_dir(self.diffusers_cache_dir)
+                fp16 = self.dtype == torch.float16
+                te_dtype = torch.float32 if fp16 else self.dtype
 
                 log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
                 if hf_info.get("modular"):
@@ -1873,12 +1934,17 @@ class ModelManager:
 
                     te_required = ("text_encoder", "tokenizer")
                     dit_required = ("scheduler", "vae", "transformer")
+                    dit_dtype = (
+                        {"vae": torch.float32, "default": self.dtype}
+                        if fp16
+                        else self.dtype
+                    )
                     modular = ModularPipeline.from_pretrained(
                         repo_id, cache_dir=cache_dir
                     )
                     modular.load_components(
                         names=list(te_required),
-                        dtype=self.dtype,
+                        dtype=te_dtype,
                         cache_dir=cache_dir,
                     )
                     missing = [
@@ -1891,7 +1957,9 @@ class ModelManager:
                             f"Failed to load {label} components from {repo_id}: "
                             f"{', '.join(missing)}"
                         )
-                    self._apply_sdnq_options((modular.text_encoder,), verbose=verbose)
+                    self._apply_sdnq_options(
+                        (modular.text_encoder,), dtype=te_dtype, verbose=verbose
+                    )
                     self._prepare_modules_for_device(
                         (modular.text_encoder,), low_vram=low_vram
                     )
@@ -1907,6 +1975,8 @@ class ModelManager:
                         prompt_embeds, *_ = te_pipeline.encode_prompt(
                             prompt=prompt, device=self.device
                         )
+                    if fp16:
+                        prompt_embeds = prompt_embeds.to(dtype=self.dtype)
                     cached_embeds = self._detach_to_cpu(prompt_embeds)
                     del te_pipeline
                     modular.text_encoder = None
@@ -1915,7 +1985,7 @@ class ModelManager:
 
                     modular.load_components(
                         names=list(dit_required),
-                        dtype=self.dtype,
+                        dtype=dit_dtype,
                         cache_dir=cache_dir,
                     )
                     missing = [
@@ -1936,15 +2006,33 @@ class ModelManager:
                         transformer=modular.transformer,
                         is_distilled=getattr(modular.config, "is_distilled", True),
                     )
-                    self._apply_sdnq_options((pipeline.transformer,), verbose=verbose)
+                    if fp16:
+                        _wrap_fp32_vae(pipeline.vae)
+                    self._apply_sdnq_options(
+                        (pipeline.transformer,), dtype=self.dtype, verbose=verbose
+                    )
                 else:
+                    pipeline_dtype = (
+                        {
+                            "text_encoder": torch.float32,
+                            "vae": torch.float32,
+                            "default": self.dtype,
+                        }
+                        if fp16
+                        else self.dtype
+                    )
                     pipeline = Flux2KleinPipeline.from_pretrained(
                         repo_id,
-                        dtype=self.dtype,
+                        dtype=pipeline_dtype,
                         cache_dir=cache_dir,
                     )
+                    if fp16:
+                        _wrap_fp32_vae(pipeline.vae)
                     self._apply_sdnq_options(
-                        (pipeline.transformer, pipeline.text_encoder), verbose=verbose
+                        (pipeline.text_encoder,), dtype=te_dtype, verbose=verbose
+                    )
+                    self._apply_sdnq_options(
+                        (pipeline.transformer,), dtype=self.dtype, verbose=verbose
                     )
                     self._prepare_modules_for_device(
                         (pipeline.text_encoder,), low_vram=low_vram
@@ -1953,6 +2041,8 @@ class ModelManager:
                         prompt_embeds, *_ = pipeline.encode_prompt(
                             prompt=prompt, device=self.device
                         )
+                    if fp16:
+                        prompt_embeds = prompt_embeds.to(dtype=self.dtype)
                     cached_embeds = self._detach_to_cpu(prompt_embeds)
                     pipeline.text_encoder = None
                     pipeline.tokenizer = None
@@ -2039,20 +2129,37 @@ class ModelManager:
             quant_label=selected_quant,
         )
 
-    def _apply_sdnq_options(self, models, verbose: bool = False) -> None:
-        """Enable SDNQ's INT8 MatMul on GPUs with Triton; sdnq updates the models in place."""
+    def _import_sdnq(self, verbose: bool = False) -> None:
+        """Disable SDNQ Triton kernels on pre-Ampere CUDA (cc < 8.0) before importing sdnq."""
+        logging.getLogger("sdnq").setLevel(
+            logging.WARNING if verbose else logging.ERROR
+        )
+        if is_pre_ampere_cuda(self.device):
+            os.environ.setdefault("SDNQ_USE_TRITON_MM", "0")
+            os.environ.setdefault("SDNQ_USE_TORCH_COMPILE", "0")
+        from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
+
+    def _apply_sdnq_options(
+        self, models, *, dtype: torch.dtype | None = None, verbose: bool = False
+    ) -> None:
+        """Apply SDNQ runtime dtype and enable INT8 MatMul on Ampere+ GPUs with Triton."""
         from sdnq.common import use_torch_compile as triton_is_available
         from sdnq.loader import apply_sdnq_options_to_model
 
-        has_gpu = torch.cuda.is_available() or (
-            hasattr(torch, "xpu") and torch.xpu.is_available()
+        target_dtype = self.dtype if dtype is None else dtype
+        has_gpu = (self.device.type == "cuda" and torch.cuda.is_available()) or (
+            self.device.type == "xpu"
+            and hasattr(torch, "xpu")
+            and torch.xpu.is_available()
         )
-        use_quantized_matmul = triton_is_available and has_gpu
+        use_quantized_matmul = (
+            triton_is_available and has_gpu and not is_pre_ampere_cuda(self.device)
+        )
         if use_quantized_matmul:
             log_message("Applying SDNQ INT8 MatMul optimization...", verbose=verbose)
         for model in models:
             apply_sdnq_options_to_model(
-                model, dtype=self.dtype, use_quantized_matmul=use_quantized_matmul
+                model, dtype=target_dtype, use_quantized_matmul=use_quantized_matmul
             )
 
     def _group_offload(self, *modules) -> None:
@@ -2111,11 +2218,18 @@ class ModelManager:
                 verbose=verbose,
             )
             try:
-                logging.getLogger("sdnq").setLevel(
-                    logging.WARNING if verbose else logging.ERROR
-                )
                 from diffusers import ModularPipeline
-                from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
+
+                self._import_sdnq(verbose=verbose)
+
+                flux3_dtype = (
+                    torch.float32 if self.dtype == torch.float16 else self.dtype
+                )
+                if self.dtype == torch.float16:
+                    log_message(
+                        "Forcing float32 for Flux.3 Image Klein on FP16 device to avoid activation overflow...",
+                        verbose=verbose,
+                    )
 
                 repo_id = self.model_hf_repos[model_type]["repo_id"]
                 cache_dir = self._hf_cache_dir(self.diffusers_cache_dir)
@@ -2129,12 +2243,14 @@ class ModelManager:
                 _add_cancel_check_to_denoise_loops(blocks)
 
                 te_pipeline = te_block.init_pipeline(repo_id)
-                te_pipeline.load_components(dtype=self.dtype, cache_dir=cache_dir)
+                te_pipeline.load_components(dtype=flux3_dtype, cache_dir=cache_dir)
                 # Flux.3 encodes text only (the reference goes through the VAE), so
                 # Qwen3-VL's vision tower would just hold memory and, under group
                 # offload, trigger diffusers' "layers were not executed" warning
                 del te_pipeline.text_encoder.model.visual
-                self._apply_sdnq_options((te_pipeline.text_encoder,), verbose=verbose)
+                self._apply_sdnq_options(
+                    (te_pipeline.text_encoder,), dtype=flux3_dtype, verbose=verbose
+                )
                 self._prepare_modules_for_device(
                     (te_pipeline.text_encoder,), low_vram=low_vram
                 )
@@ -2145,8 +2261,10 @@ class ModelManager:
                 empty_cache(self.device)
 
                 pipeline = blocks.init_pipeline(repo_id)
-                pipeline.load_components(dtype=self.dtype, cache_dir=cache_dir)
-                self._apply_sdnq_options((pipeline.transformer,), verbose=verbose)
+                pipeline.load_components(dtype=flux3_dtype, cache_dir=cache_dir)
+                self._apply_sdnq_options(
+                    (pipeline.transformer,), dtype=flux3_dtype, verbose=verbose
+                )
                 self._place_sdnq_dit_and_vae(
                     pipeline, low_vram=low_vram, verbose=verbose
                 )
@@ -2207,21 +2325,36 @@ class ModelManager:
                 verbose=verbose,
             )
             try:
-                logging.getLogger("sdnq").setLevel(
-                    logging.WARNING if verbose else logging.ERROR
-                )
                 from diffusers import BriaFibo2Pipeline
-                from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
+
+                self._import_sdnq(verbose=verbose)
 
                 repo_id = self.model_hf_repos[model_type]["repo_id"]
+                fp16 = self.dtype == torch.float16
+                te_dtype = torch.float32 if fp16 else self.dtype
+                pipeline_dtype = (
+                    {
+                        "text_encoder": torch.float32,
+                        "vae": torch.float32,
+                        "default": self.dtype,
+                    }
+                    if fp16
+                    else self.dtype
+                )
                 log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
                 pipeline = BriaFibo2Pipeline.from_pretrained(
                     repo_id,
-                    dtype=self.dtype,
+                    dtype=pipeline_dtype,
                     cache_dir=self._hf_cache_dir(self.diffusers_cache_dir),
                 )
+                if fp16:
+                    _wrap_fp32_vae(pipeline.vae)
+                    _wrap_encode_prompt_dtype(pipeline, self.dtype)
                 self._apply_sdnq_options(
-                    (pipeline.transformer, pipeline.text_encoder), verbose=verbose
+                    (pipeline.text_encoder,), dtype=te_dtype, verbose=verbose
+                )
+                self._apply_sdnq_options(
+                    (pipeline.transformer,), dtype=self.dtype, verbose=verbose
                 )
 
                 if self.device.type != "cpu":
@@ -2289,15 +2422,20 @@ class ModelManager:
                 verbose=verbose,
             )
             try:
-                logging.getLogger("sdnq").setLevel(
-                    logging.WARNING if verbose else logging.ERROR
-                )
                 from diffusers import QwenImage21Pipeline
-                from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
+
+                self._import_sdnq(verbose=verbose)
 
                 hf_info = self.model_hf_repos[model_type]
                 repo_id = hf_info["repo_id"]
                 cache_dir = self._hf_cache_dir(self.diffusers_cache_dir)
+                fp16 = self.dtype == torch.float16
+                te_dtype = torch.float32 if fp16 else self.dtype
+                pipeline_dtype = (
+                    {"text_encoder": torch.float32, "default": self.dtype}
+                    if fp16
+                    else self.dtype
+                )
                 load_kwargs = {}
                 vae_repo_id = hf_info.get("vae_repo_id")
                 if vae_repo_id:
@@ -2315,12 +2453,17 @@ class ModelManager:
                 log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
                 pipeline = QwenImage21Pipeline.from_pretrained(
                     repo_id,
-                    dtype=self.dtype,
+                    dtype=pipeline_dtype,
                     cache_dir=cache_dir,
                     **load_kwargs,
                 )
+                if fp16:
+                    _wrap_encode_prompt_dtype(pipeline, self.dtype)
                 self._apply_sdnq_options(
-                    (pipeline.transformer, pipeline.text_encoder), verbose=verbose
+                    (pipeline.text_encoder,), dtype=te_dtype, verbose=verbose
+                )
+                self._apply_sdnq_options(
+                    (pipeline.transformer,), dtype=self.dtype, verbose=verbose
                 )
 
                 if self.device.type != "cpu":

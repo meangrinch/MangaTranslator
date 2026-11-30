@@ -243,13 +243,14 @@ def test_fibo_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatch):
         return FakePipe(repo_id)
 
     monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.bfloat16)
     monkeypatch.setattr(
         diffusers.BriaFibo2Pipeline,
         "from_pretrained",
         staticmethod(fake_from_pretrained),
     )
     monkeypatch.setattr(
-        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+        manager, "_apply_sdnq_options", lambda models, dtype=None, verbose=False: None
     )
     monkeypatch.setattr(
         manager,
@@ -303,13 +304,14 @@ def test_flux_kontext_sdnq_encodes_prompt_frees_te_and_places_dit_vae(monkeypatc
             return torch.ones(1, 2, 4), torch.full((1, 4), 2.0), torch.zeros(2, 3)
 
     monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.bfloat16)
     monkeypatch.setattr(
         diffusers.FluxKontextPipeline,
         "from_pretrained",
         staticmethod(lambda repo_id, **kwargs: FakeKontextPipe(repo_id)),
     )
     monkeypatch.setattr(
-        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+        manager, "_apply_sdnq_options", lambda models, dtype=None, verbose=False: None
     )
     monkeypatch.setattr(
         manager,
@@ -421,6 +423,7 @@ def test_flux_klein_4b_sdnq_loader_handles_4bit_and_modular_8bit(monkeypatch):
                 self.transformer = None if missing_component else _DeviceRecorder()
 
     monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.bfloat16)
     monkeypatch.setattr(diffusers, "Flux2KleinPipeline", FakeFlux2KleinPipe)
     monkeypatch.setattr(
         diffusers.ModularPipeline,
@@ -428,7 +431,7 @@ def test_flux_klein_4b_sdnq_loader_handles_4bit_and_modular_8bit(monkeypatch):
         staticmethod(lambda repo_id, **kwargs: FakeModular(repo_id)),
     )
     monkeypatch.setattr(
-        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+        manager, "_apply_sdnq_options", lambda models, dtype=None, verbose=False: None
     )
     monkeypatch.setattr(
         manager,
@@ -560,13 +563,14 @@ def test_flux3_klein_sdnq_loader_selects_repo_and_unloads_other_quant(monkeypatc
         return types.SimpleNamespace(blocks=FakeBlocks(repo_id))
 
     monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.bfloat16)
     monkeypatch.setattr(
         diffusers.ModularPipeline,
         "from_pretrained",
         staticmethod(fake_modular_from_pretrained),
     )
     monkeypatch.setattr(
-        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+        manager, "_apply_sdnq_options", lambda models, dtype=None, verbose=False: None
     )
     monkeypatch.setattr(
         manager,
@@ -652,6 +656,7 @@ def test_qwen_image_21_sdnq_loader_selects_repo_and_uses_texture_fix_vae_for_8bi
         return FakePipe(repo_id, vae=kwargs.get("vae"))
 
     monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.bfloat16)
     monkeypatch.setattr(
         diffusers.AutoencoderKLQwenImage21,
         "from_pretrained",
@@ -663,7 +668,7 @@ def test_qwen_image_21_sdnq_loader_selects_repo_and_uses_texture_fix_vae_for_8bi
         staticmethod(fake_pipe_from_pretrained),
     )
     monkeypatch.setattr(
-        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+        manager, "_apply_sdnq_options", lambda models, dtype=None, verbose=False: None
     )
     monkeypatch.setattr(
         manager,
@@ -730,13 +735,14 @@ def test_sdnq_loader_on_cpu_skips_gpu_placement_and_still_frees_te(monkeypatch):
             return torch.ones(1, 2, 4), torch.ones(1, 4), torch.zeros(2, 3)
 
     monkeypatch.setattr(manager, "device", torch.device("cpu"))
+    monkeypatch.setattr(manager, "dtype", torch.float32)
     monkeypatch.setattr(
         diffusers.FluxKontextPipeline,
         "from_pretrained",
         staticmethod(lambda repo_id, **kwargs: FakeKontextPipe(repo_id)),
     )
     monkeypatch.setattr(
-        manager, "_apply_sdnq_options", lambda models, verbose=False: None
+        manager, "_apply_sdnq_options", lambda models, dtype=None, verbose=False: None
     )
     monkeypatch.setattr(
         manager,
@@ -1050,3 +1056,630 @@ def test_flux_low_vram_defaults_to_false_across_config_ui_and_cli(monkeypatch):
         ).osb_flux_low_vram
         is True
     )
+
+
+class _FakeVae(_DeviceRecorder):
+    """Minimal VAE recorder that verifies input dtypes on encode/decode."""
+
+    def __init__(self):
+        super().__init__()
+        self.encode_dtypes = []
+        self.decode_dtypes = []
+
+    def encode(self, x, *args, **kwargs):
+        from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
+        from diffusers.models.modeling_outputs import AutoencoderKLOutput
+
+        self.encode_dtypes.append(x.dtype)
+        params = torch.zeros(
+            x.shape[0],
+            4,
+            max(1, x.shape[2] // 2),
+            max(1, x.shape[3] // 2),
+            dtype=x.dtype,
+        )
+        return AutoencoderKLOutput(latent_dist=DiagonalGaussianDistribution(params))
+
+    def decode(self, z, *args, **kwargs):
+        self.decode_dtypes.append(z.dtype)
+        return (torch.zeros_like(z),)
+
+
+def test_pre_ampere_cuda_and_best_dtype(monkeypatch):
+    from core.device import get_best_dtype, is_pre_ampere_cuda
+
+    cuda = torch.device("cuda")
+    cpu = torch.device("cpu")
+
+    # Turing / T4 (cc 7.5): emulated bf16 must NOT be selected
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev=None: (7, 5))
+    monkeypatch.setattr(
+        torch.cuda,
+        "is_bf16_supported",
+        lambda including_emulation=True: including_emulation,
+    )
+    assert is_pre_ampere_cuda(cuda) is True
+    assert get_best_dtype(cuda) == torch.float16
+
+    # Ampere (cc 8.0): native bf16 supported
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev=None: (8, 0))
+    monkeypatch.setattr(
+        torch.cuda, "is_bf16_supported", lambda including_emulation=True: True
+    )
+    assert is_pre_ampere_cuda(cuda) is False
+    assert get_best_dtype(cuda) == torch.bfloat16
+
+    # ROCm (hip set): never treated as pre-Ampere NVIDIA CUDA
+    monkeypatch.setattr(torch.version, "hip", "6.2.0")
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev=None: (7, 5))
+    assert is_pre_ampere_cuda(cuda) is False
+    assert get_best_dtype(cuda) == torch.bfloat16
+
+    # CPU: never pre-Ampere CUDA, always float32
+    assert is_pre_ampere_cuda(cpu) is False
+    assert get_best_dtype(cpu) == torch.float32
+
+
+def test_sdnq_disables_triton_and_quantized_matmul_on_pre_ampere_cuda(monkeypatch):
+    import os
+
+    import sdnq.common
+    import sdnq.loader
+
+    from core.ml.model_manager import get_model_manager
+
+    manager = get_model_manager()
+    calls = []
+
+    def fake_apply(model, dtype=None, dequantize_fp32=None, use_quantized_matmul=None):
+        calls.append((model, dtype, use_quantized_matmul))
+        return model
+
+    monkeypatch.setattr(sdnq.common, "use_torch_compile", True)
+    monkeypatch.setattr(sdnq.loader, "apply_sdnq_options_to_model", fake_apply)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.delenv("SDNQ_USE_TRITON_MM", raising=False)
+    monkeypatch.delenv("SDNQ_USE_TORCH_COMPILE", raising=False)
+
+    # Pre-Ampere (T4, cc 7.5): disables Triton env vars and quantized matmul
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.float16)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev=None: (7, 5))
+    manager._import_sdnq()
+    assert os.environ["SDNQ_USE_TRITON_MM"] == "0"
+    assert os.environ["SDNQ_USE_TORCH_COMPILE"] == "0"
+
+    m_te, m_dit = object(), object()
+    manager._apply_sdnq_options((m_te,), dtype=torch.float32)
+    manager._apply_sdnq_options((m_dit,), dtype=torch.float16)
+    assert calls == [(m_te, torch.float32, False), (m_dit, torch.float16, False)]
+
+    # Ampere (cc 8.6): keeps quantized matmul enabled
+    calls.clear()
+    monkeypatch.setattr(manager, "dtype", torch.bfloat16)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev=None: (8, 6))
+    manager._apply_sdnq_options((m_dit,))
+    assert calls == [(m_dit, torch.bfloat16, True)]
+
+    # CPU device on a CUDA host: quantized matmul stays off
+    calls.clear()
+    monkeypatch.setattr(manager, "device", torch.device("cpu"))
+    monkeypatch.setattr(manager, "dtype", torch.float32)
+    manager._apply_sdnq_options((m_dit,))
+    assert calls == [(m_dit, torch.float32, False)]
+
+
+def test_fp16_flux_kontext_sdnq_uses_fp32_vae_with_fp16_boundary(monkeypatch):
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    seen_kwargs = {}
+    sdnq_calls = []
+
+    class FakeKontextPipe:
+        def __init__(self):
+            self.transformer = _DeviceRecorder()
+            self.vae = _FakeVae()
+            self.text_encoder = _DeviceRecorder()
+            self.text_encoder_2 = _DeviceRecorder()
+            self.tokenizer = object()
+            self.tokenizer_2 = object()
+
+        def encode_prompt(self, prompt, prompt_2=None, device=None):
+            return (
+                torch.ones(1, 2, 4, dtype=torch.float16),
+                torch.ones(1, 4, dtype=torch.float16),
+                torch.zeros(2, 3),
+            )
+
+    def fake_from_pretrained(repo_id, **kwargs):
+        seen_kwargs.update(kwargs)
+        return FakeKontextPipe()
+
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.float16)
+    monkeypatch.setattr(
+        diffusers.FluxKontextPipeline,
+        "from_pretrained",
+        staticmethod(fake_from_pretrained),
+    )
+    monkeypatch.setattr(
+        manager,
+        "_apply_sdnq_options",
+        lambda models, dtype=None, verbose=False: sdnq_calls.append(
+            (len(models), dtype)
+        ),
+    )
+    monkeypatch.setitem(manager.models, ModelType.FLUX_KONTEXT_SDNQ_PIPELINE, None)
+
+    pipe = manager.load_flux_kontext_sdnq(low_vram=False, prompt="Remove text.")
+    assert seen_kwargs["dtype"] == {"vae": torch.float32, "default": torch.float16}
+
+    enc_out = pipe.vae.encode(torch.ones(1, 3, 8, 8, dtype=torch.float16))
+    assert pipe.vae.encode_dtypes == [torch.float32]
+    assert enc_out.latent_dist.mode().dtype == torch.float16
+    assert enc_out.latent_dist.sample().dtype == torch.float16
+
+    dec_out = pipe.vae.decode(torch.ones(1, 16, 4, 4, dtype=torch.float16))
+    assert pipe.vae.decode_dtypes == [torch.float32]
+    assert dec_out[0].dtype == torch.float32
+
+    manager.unload_flux_kontext_sdnq_models()
+
+
+def test_fp16_flux_kontext_nunchaku_uses_fp32_vae_with_fp16_boundary(monkeypatch):
+    import sys
+    import types
+
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    seen_kwargs = {}
+
+    class FakeNunchakuPipe:
+        def __init__(self):
+            self.vae = _FakeVae()
+
+        def to(self, device):
+            return self
+
+    def fake_from_pretrained(repo_id, **kwargs):
+        seen_kwargs.update(kwargs)
+        return FakeNunchakuPipe()
+
+    fake_nunchaku = types.ModuleType("nunchaku")
+    fake_caching = types.ModuleType("nunchaku.caching")
+    fake_adapters = types.ModuleType("nunchaku.caching.diffusers_adapters")
+    fake_adapters.apply_cache_on_pipe = lambda pipe, residual_diff_threshold=0.0: None
+    fake_models = types.ModuleType("nunchaku.models")
+    fake_te_mod = types.ModuleType("nunchaku.models.text_encoders")
+    fake_t5_mod = types.ModuleType("nunchaku.models.text_encoders.t5_encoder")
+    fake_t5_mod.NunchakuT5EncoderModel = types.SimpleNamespace(
+        from_pretrained=lambda *a, **k: object()
+    )
+    fake_tr_mod = types.ModuleType("nunchaku.models.transformers")
+    fake_tr_flux = types.ModuleType("nunchaku.models.transformers.transformer_flux")
+    fake_tr_flux.NunchakuFluxTransformer2dModel = types.SimpleNamespace(
+        from_pretrained=lambda *a, **k: object()
+    )
+    fake_utils = types.ModuleType("nunchaku.utils")
+    fake_utils.get_precision = lambda: "int4"
+
+    for name, mod in {
+        "nunchaku": fake_nunchaku,
+        "nunchaku.caching": fake_caching,
+        "nunchaku.caching.diffusers_adapters": fake_adapters,
+        "nunchaku.models": fake_models,
+        "nunchaku.models.text_encoders": fake_te_mod,
+        "nunchaku.models.text_encoders.t5_encoder": fake_t5_mod,
+        "nunchaku.models.transformers": fake_tr_mod,
+        "nunchaku.models.transformers.transformer_flux": fake_tr_flux,
+        "nunchaku.utils": fake_utils,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.float16)
+    monkeypatch.setattr(manager, "_ensure_hf_file", lambda *a, **k: a[2])
+    monkeypatch.setattr(
+        diffusers.FluxKontextPipeline,
+        "from_pretrained",
+        staticmethod(fake_from_pretrained),
+    )
+    monkeypatch.setitem(manager.models, ModelType.FLUX_PIPELINE, None)
+    monkeypatch.setitem(manager.models, ModelType.FLUX_TRANSFORMER, None)
+    monkeypatch.setitem(manager.models, ModelType.FLUX_TEXT_ENCODER, None)
+
+    _, _, pipe = manager.load_flux_models()
+    assert seen_kwargs["dtype"] == {"vae": torch.float32, "default": torch.float16}
+
+    enc_out = pipe.vae.encode(torch.ones(1, 3, 8, 8, dtype=torch.float16))
+    assert pipe.vae.encode_dtypes == [torch.float32]
+    assert enc_out.latent_dist.mode().dtype == torch.float16
+    pipe.vae.decode(torch.ones(1, 16, 4, 4, dtype=torch.float16))
+    assert pipe.vae.decode_dtypes == [torch.float32]
+
+    manager.unload_flux_kontext_models()
+
+
+def test_fp16_flux_klein_uses_fp32_qwen3_te_and_vae_and_casts_cached_embeds(
+    monkeypatch,
+):
+    import types
+
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    from_pretrained_kwargs = []
+    modular_calls = []
+    sdnq_calls = []
+
+    class FakeFlux2KleinPipe:
+        def __init__(
+            self,
+            scheduler=None,
+            vae=None,
+            text_encoder=None,
+            tokenizer=None,
+            transformer=None,
+            is_distilled=False,
+        ):
+            self.scheduler = scheduler
+            self.vae = vae
+            self.text_encoder = text_encoder
+            self.tokenizer = tokenizer
+            self.transformer = transformer
+            self.is_distilled = is_distilled
+
+        @classmethod
+        def from_pretrained(cls, repo_id, **kwargs):
+            from_pretrained_kwargs.append((repo_id, kwargs))
+            return cls(
+                scheduler=object(),
+                vae=_FakeVae(),
+                text_encoder=_DeviceRecorder(),
+                tokenizer=object(),
+                transformer=_DeviceRecorder(),
+                is_distilled=True,
+            )
+
+        def encode_prompt(self, prompt, device=None):
+            return torch.ones(1, 3, 4, dtype=torch.float32), torch.zeros(3, 4)
+
+    class FakeModular:
+        def __init__(self, repo_id):
+            self.repo_id = repo_id
+            self.config = types.SimpleNamespace(is_distilled=True)
+            self.scheduler = None
+            self.vae = None
+            self.text_encoder = None
+            self.tokenizer = None
+            self.transformer = None
+
+        def load_components(self, names=None, **kwargs):
+            modular_calls.append((list(names), kwargs))
+            if "text_encoder" in names:
+                self.text_encoder = _DeviceRecorder()
+            if "tokenizer" in names:
+                self.tokenizer = object()
+            if "scheduler" in names:
+                self.scheduler = object()
+            if "vae" in names:
+                self.vae = _FakeVae()
+            if "transformer" in names:
+                self.transformer = _DeviceRecorder()
+
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.float16)
+    monkeypatch.setattr(diffusers, "Flux2KleinPipeline", FakeFlux2KleinPipe)
+    monkeypatch.setattr(
+        diffusers.ModularPipeline,
+        "from_pretrained",
+        staticmethod(lambda repo_id, **kwargs: FakeModular(repo_id)),
+    )
+    monkeypatch.setattr(
+        manager,
+        "_apply_sdnq_options",
+        lambda models, dtype=None, verbose=False: sdnq_calls.append(
+            (len(models), dtype)
+        ),
+    )
+    monkeypatch.setitem(
+        manager.models, ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE, None
+    )
+    monkeypatch.setitem(
+        manager.models, ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE, None
+    )
+
+    # Non-modular 4-bit path
+    pipe4 = manager.load_flux_klein_4b(quant="4bit", low_vram=False)
+    assert from_pretrained_kwargs[0][1]["dtype"] == {
+        "text_encoder": torch.float32,
+        "vae": torch.float32,
+        "default": torch.float16,
+    }
+    assert sdnq_calls == [(1, torch.float32), (1, torch.float16)]
+    embeds4 = manager.get_sdnq_prompt_embeds(ModelType.FLUX_KLEIN_4B_SDNQ_4BIT_PIPELINE)
+    assert embeds4.dtype == torch.float16
+    pipe4.vae.decode(torch.ones(1, 32, 4, 4, dtype=torch.float16))
+    assert pipe4.vae.decode_dtypes == [torch.float32]
+
+    # Modular 8-bit path
+    sdnq_calls.clear()
+    pipe8 = manager.load_flux_klein_4b(quant="8bit", low_vram=False)
+    assert modular_calls[0][0] == ["text_encoder", "tokenizer"]
+    assert modular_calls[0][1]["dtype"] == torch.float32
+    assert modular_calls[1][0] == ["scheduler", "vae", "transformer"]
+    assert modular_calls[1][1]["dtype"] == {
+        "vae": torch.float32,
+        "default": torch.float16,
+    }
+    assert sdnq_calls == [(1, torch.float32), (1, torch.float16)]
+    embeds8 = manager.get_sdnq_prompt_embeds(ModelType.FLUX_KLEIN_4B_SDNQ_8BIT_PIPELINE)
+    assert embeds8.dtype == torch.float16
+    pipe8.vae.decode(torch.ones(1, 32, 4, 4, dtype=torch.float16))
+    assert pipe8.vae.decode_dtypes == [torch.float32]
+
+    manager.unload_flux_klein_models()
+
+
+def test_fp16_flux3_klein_forces_full_pipeline_to_fp32(monkeypatch):
+    import types
+
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    load_dtypes = []
+    sdnq_calls = []
+
+    class FakeTePipe:
+        def __init__(self):
+            self.text_encoder = _DeviceRecorder()
+            self.text_encoder.model = types.SimpleNamespace(visual=object())
+
+        def load_components(self, **kwargs):
+            load_dtypes.append(("te", kwargs["dtype"]))
+
+        def __call__(self, prompt=None, output=None):
+            return torch.ones(1, 4, 8, dtype=torch.float32)
+
+    class FakeMainPipe:
+        def __init__(self):
+            self.transformer = _DeviceRecorder()
+            self.vae = _FakeVae()
+
+        def load_components(self, **kwargs):
+            load_dtypes.append(("main", kwargs["dtype"]))
+
+    class FakeBlocks:
+        def __init__(self):
+            self.sub_blocks = {
+                "prompt_upsampler": object(),
+                "text_encoder": types.SimpleNamespace(
+                    init_pipeline=lambda repo_id: FakeTePipe()
+                ),
+            }
+
+        def init_pipeline(self, repo_id):
+            return FakeMainPipe()
+
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.float16)
+    monkeypatch.setattr(
+        diffusers.ModularPipeline,
+        "from_pretrained",
+        staticmethod(
+            lambda repo_id, **kwargs: types.SimpleNamespace(blocks=FakeBlocks())
+        ),
+    )
+    monkeypatch.setattr(
+        manager,
+        "_apply_sdnq_options",
+        lambda models, dtype=None, verbose=False: sdnq_calls.append(
+            (len(models), dtype)
+        ),
+    )
+    monkeypatch.setitem(manager.models, ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE, None)
+
+    manager.load_flux3_klein_sdnq(quant="4bit", low_vram=False)
+    assert load_dtypes == [("te", torch.float32), ("main", torch.float32)]
+    assert sdnq_calls == [(1, torch.float32), (1, torch.float32)]
+    embeds = manager.get_sdnq_prompt_embeds(ModelType.FLUX3_KLEIN_SDNQ_4BIT_PIPELINE)
+    assert embeds.dtype == torch.float32
+
+    manager.unload_flux3_klein_models()
+
+
+def test_fp16_fibo2_uses_fp32_qwen3_te_and_vae_and_casts_prompt_embeds(monkeypatch):
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    seen_kwargs = {}
+    sdnq_calls = []
+
+    class FakeFiboPipe:
+        def __init__(self):
+            self.transformer = _DeviceRecorder()
+            self.text_encoder = _DeviceRecorder()
+            self.vae = _FakeVae()
+
+        def enable_model_cpu_offload(self):
+            pass
+
+        def encode_prompt(self, *args, **kwargs):
+            return (
+                torch.ones(1, 6, 4, 8, dtype=torch.float32),
+                torch.ones(1, 4, dtype=torch.bool),
+            )
+
+    def fake_from_pretrained(repo_id, **kwargs):
+        seen_kwargs.update(kwargs)
+        return FakeFiboPipe()
+
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.float16)
+    monkeypatch.setattr(
+        diffusers.BriaFibo2Pipeline,
+        "from_pretrained",
+        staticmethod(fake_from_pretrained),
+    )
+    monkeypatch.setattr(
+        manager,
+        "_apply_sdnq_options",
+        lambda models, dtype=None, verbose=False: sdnq_calls.append(
+            (len(models), dtype)
+        ),
+    )
+    monkeypatch.setitem(manager.models, ModelType.FIBO2_SDNQ_4BIT_PIPELINE, None)
+
+    pipe = manager.load_fibo2_sdnq(quant="4bit", low_vram=False)
+    assert seen_kwargs["dtype"] == {
+        "text_encoder": torch.float32,
+        "vae": torch.float32,
+        "default": torch.float16,
+    }
+    assert sdnq_calls == [(1, torch.float32), (1, torch.float16)]
+
+    embeds, mask = pipe.encode_prompt("erase text")
+    assert embeds.dtype == torch.float16
+    assert mask.dtype == torch.bool
+
+    pipe.vae.decode(torch.ones(1, 32, 4, 4, dtype=torch.float16))
+    assert pipe.vae.decode_dtypes == [torch.float32]
+
+    manager.unload_fibo2_models()
+
+
+def test_fp16_qwen_image_21_uses_fp32_qwen3_te_and_casts_prompt_embeds(monkeypatch):
+    import diffusers
+
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    seen_kwargs = {}
+    sdnq_calls = []
+
+    class FakeQwenPipe:
+        def __init__(self):
+            self.transformer = _DeviceRecorder()
+            self.text_encoder = _DeviceRecorder()
+            self.vae = _FakeVae()
+
+        def enable_model_cpu_offload(self):
+            pass
+
+        def encode_prompt(self, *args, **kwargs):
+            return (
+                torch.ones(1, 4, 8, dtype=torch.float32),
+                torch.ones(1, 4, dtype=torch.long),
+                torch.zeros(1, 4, dtype=torch.bool),
+            )
+
+    def fake_from_pretrained(repo_id, **kwargs):
+        seen_kwargs.update(kwargs)
+        return FakeQwenPipe()
+
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
+    monkeypatch.setattr(manager, "dtype", torch.float16)
+    monkeypatch.setattr(
+        diffusers.QwenImage21Pipeline,
+        "from_pretrained",
+        staticmethod(fake_from_pretrained),
+    )
+    monkeypatch.setattr(
+        manager,
+        "_apply_sdnq_options",
+        lambda models, dtype=None, verbose=False: sdnq_calls.append(
+            (len(models), dtype)
+        ),
+    )
+    monkeypatch.setitem(
+        manager.models, ModelType.QWEN_IMAGE_21_SDNQ_4BIT_PIPELINE, None
+    )
+
+    pipe = manager.load_qwen_image_21_sdnq(quant="4bit", low_vram=False)
+    assert seen_kwargs["dtype"] == {
+        "text_encoder": torch.float32,
+        "default": torch.float16,
+    }
+    assert sdnq_calls == [(1, torch.float32), (1, torch.float16)]
+
+    embeds, mask, img_mask = pipe.encode_prompt("erase text")
+    assert embeds.dtype == torch.float16
+    assert mask.dtype == torch.long
+    assert img_mask.dtype == torch.bool
+
+    manager.unload_qwen_image_21_models()
+
+
+def test_baberu_ocr_falls_back_to_fp32_on_fp16_cuda(tmp_path, monkeypatch):
+    from core.ml.model_manager import ModelType, get_model_manager
+
+    manager = get_model_manager()
+    seen_dtypes = []
+
+    # Minimal stub modules that ModelManager.get_baberu_ocr imports from disk
+    (tmp_path / "configuration_baberu.py").write_text(
+        "class BaberuOCRConfig:\n"
+        "    @classmethod\n"
+        "    def from_pretrained(cls, path):\n"
+        "        return cls()\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "modeling_baberu.py").write_text(
+        "class AutoConfig:\n"
+        "    @classmethod\n"
+        "    def from_pretrained(cls, *a, **k):\n"
+        "        return None\n"
+        "SEEN = []\n"
+        "class BaberuOCRModel:\n"
+        "    @classmethod\n"
+        "    def from_pretrained(cls, path, config=None, dtype=None):\n"
+        "        SEEN.append(dtype)\n"
+        "        return cls()\n"
+        "    def to(self, device=None, dtype=None):\n"
+        "        return self\n"
+        "    def eval(self):\n"
+        "        return self\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "tokenization_baberu.py").write_text(
+        "class BaberuTokenizer:\n"
+        "    vocab_size = 2\n"
+        "    @classmethod\n"
+        "    def from_pretrained(cls, path):\n"
+        "        return cls()\n"
+        "    def decode(self, ids, skip_special_tokens=False):\n"
+        "        return 'a'\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(manager, "load_baberu_ocr", lambda verbose=False: tmp_path)
+    monkeypatch.setattr(manager, "device", torch.device("cuda"))
+
+    import sys
+
+    for mgr_dtype, expected in [
+        (torch.float16, torch.float32),
+        (torch.bfloat16, torch.bfloat16),
+    ]:
+        monkeypatch.setattr(manager, "dtype", mgr_dtype)
+        monkeypatch.setitem(manager.models, ModelType.BABERU_OCR, None)
+        manager.get_baberu_ocr()
+        seen_dtypes.append(sys.modules["modeling_baberu"].SEEN[-1])
+        manager.unload_model(ModelType.BABERU_OCR, force_gc=False)
+
+    assert seen_dtypes == [torch.float32, torch.bfloat16]

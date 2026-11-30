@@ -30,6 +30,17 @@ def get_best_device() -> torch.device:
     return torch.device("cpu")
 
 
+def is_pre_ampere_cuda(device: torch.device | None = None) -> bool:
+    """Return True on NVIDIA CUDA GPUs with compute capability < 8.0 (e.g. Turing / T4)."""
+    if device is None:
+        device = get_best_device()
+
+    if device.type != "cuda" or not torch.cuda.is_available() or torch.version.hip:
+        return False
+
+    return torch.cuda.get_device_capability(device)[0] < 8
+
+
 def get_best_dtype(device: torch.device | None = None) -> torch.dtype:
     """Return the optimal dtype for the given device.
 
@@ -38,7 +49,7 @@ def get_best_dtype(device: torch.device | None = None) -> torch.dtype:
 
     Returns:
         torch.dtype: The optimal dtype for the device.
-            - CUDA: bfloat16 if supported, else float16
+            - CUDA: bfloat16 if natively supported (cc >= 8.0 or ROCm), else float16
             - XPU: bfloat16 if supported, else float16
             - MPS: float16
             - CPU: float32
@@ -54,7 +65,9 @@ def get_best_dtype(device: torch.device | None = None) -> torch.dtype:
     device_type = device.type
 
     if device_type == "cuda":
-        if torch.cuda.is_bf16_supported():
+        if is_pre_ampere_cuda(device):
+            return torch.float16
+        if torch.cuda.is_bf16_supported(including_emulation=False):
             return torch.bfloat16
         return torch.float16
 
