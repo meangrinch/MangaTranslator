@@ -693,6 +693,163 @@ def test_detect_outside_text_respects_empty_existing_bubbles(monkeypatch):
     assert [tuple(b.tolist()) for b, _ in results] == [(20.0, 20.0, 100.0, 100.0)]
 
 
+def test_detect_outside_text_merges_split_sfx_with_spanning_detection(monkeypatch):
+    # Mirrors female_knight_raw_2.jpg: RF-DETR splits one SFX into two halves above
+    # threshold while also predicting the full SFX at lower confidence (>= 0.25).
+    model = _FakeLayoutCropModel(
+        [
+            ((334, 534, 843, 1198), 0.99, CLASS_FRAME),
+            ((782, 540, 826, 600), 0.71, CLASS_SFX_TEXT),
+            ((751, 576, 783, 630), 0.60, CLASS_SFX_TEXT),
+            ((778, 607, 812, 660), 0.51, CLASS_SFX_TEXT),
+            ((749, 575, 814, 661), 0.27, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (844, 1200), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.50,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(334, 534, 843, 1198)],
+    )
+
+    by_box = {tuple(b.tolist()): conf for b, conf in results}
+    assert len(by_box) == 2
+    assert (782.0, 540.0, 826.0, 600.0) in by_box
+    assert by_box[(751.0, 576.0, 812.0, 660.0)] == pytest.approx(0.60)
+
+
+def test_detect_outside_text_merges_three_way_split_sfx_transitively(monkeypatch):
+    model = _FakeLayoutCropModel(
+        [
+            ((100, 600, 400, 800), 0.99, CLASS_FRAME),
+            ((156, 650, 195, 702), 0.63, CLASS_SFX_TEXT),
+            ((198, 673, 219, 705), 0.45, CLASS_SFX_TEXT),
+            ((226, 700, 273, 730), 0.52, CLASS_SFX_TEXT),
+            ((154, 648, 275, 732), 0.34, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (500, 900), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(100, 600, 400, 800)],
+    )
+
+    assert len(results) == 1
+    assert tuple(results[0][0].tolist()) == (156.0, 650.0, 273.0, 730.0)
+    assert results[0][1] == pytest.approx(0.63)
+
+
+def test_detect_outside_text_does_not_merge_distant_sfx_under_wide_spanning_box(
+    monkeypatch,
+):
+    # Two separate SFX far apart in the same panel wrapped by a noisy low-conf box.
+    model = _FakeLayoutCropModel(
+        [
+            ((0, 0, 500, 600), 0.99, CLASS_FRAME),
+            ((308, 28, 416, 165), 0.63, CLASS_SFX_TEXT),
+            ((182, 350, 315, 501), 0.67, CLASS_SFX_TEXT),
+            ((180, 25, 420, 505), 0.40, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (500, 600), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 500, 600)],
+    )
+
+    assert len(results) == 2
+
+
+def test_detect_outside_text_merges_overlapping_sfx_sharing_glyph_group(monkeypatch):
+    # No spanning RF-DETR box, but the two overlapping SFX boxes share one GlyphGroup;
+    # a third non-overlapping SFX nearby must stay separate even if letters are close.
+    model = _FakeLayoutCropModel(
+        [
+            ((0, 0, 400, 400), 0.99, CLASS_FRAME),
+            ((100, 100, 150, 150), 0.70, CLASS_SFX_TEXT),
+            ((145, 130, 195, 180), 0.60, CLASS_SFX_TEXT),
+            ((210, 130, 260, 180), 0.65, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (400, 400), "white")
+
+    glyph_prob = np.zeros((400, 400), dtype=np.float32)
+    # Tight chain of letters across box 1 and box 2 (gap <= 0.4 * letter_size)
+    glyph_prob[115:145, 115:145] = 1.0  # inside box 1
+    glyph_prob[135:165, 150:180] = 1.0  # inside box 2, 5 px right of letter 1
+    # Letter inside box 3, 15 px from box 2 (boxes do NOT overlap)
+    glyph_prob[140:170, 215:245] = 1.0
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 400, 400)],
+        get_glyph_prob=lambda: glyph_prob,
+    )
+
+    boxes = {tuple(b.tolist()) for b, _ in results}
+    assert boxes == {
+        (100.0, 100.0, 195.0, 180.0),
+        (210.0, 130.0, 260.0, 180.0),
+    }
+
+
+def test_detect_outside_text_does_not_merge_across_panels_or_narration_blocks(
+    monkeypatch,
+):
+    model = _FakeLayoutCropModel(
+        [
+            # Two overlapping SFX in different panels (e.g., SFX crossing panel border)
+            ((100, 10, 180, 120), 0.75, CLASS_SFX_TEXT),
+            ((120, 100, 240, 280), 0.85, CLASS_SFX_TEXT),
+            ((95, 8, 245, 285), 0.35, CLASS_SFX_TEXT),
+            # Narration block + SFX in the same panel under a spanning SFX box
+            ((310, 20, 380, 80), 0.80, CLASS_NARRATION_BLOCK),
+            ((370, 50, 430, 110), 0.70, CLASS_SFX_TEXT),
+            ((305, 15, 435, 115), 0.35, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (500, 400), "white")
+    glyph_prob = np.zeros((400, 500), dtype=np.float32)
+    glyph_prob[70:105, 130:165] = 1.0
+    glyph_prob[110:145, 135:170] = 1.0
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 290, 110), (0, 115, 290, 390), (300, 0, 490, 390)],
+        get_glyph_prob=lambda: glyph_prob,
+    )
+
+    boxes = {tuple(b.tolist()) for b, _ in results}
+    assert boxes == {
+        (100.0, 10.0, 180.0, 120.0),
+        (120.0, 100.0, 240.0, 280.0),
+        (310.0, 20.0, 380.0, 80.0),
+        (370.0, 50.0, 430.0, 110.0),
+    }
+
+
 def test_rfdetr_detector_drops_out_of_range_background_class_id():
     mask0 = np.ones((40, 40), dtype=bool)
     mask1 = np.zeros((40, 40), dtype=bool)

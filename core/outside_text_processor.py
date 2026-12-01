@@ -857,6 +857,9 @@ def prepare_outside_text_work(
     log_message("Detecting text outside speech bubbles...", verbose=verbose)
 
     try:
+        if glyph_map is None:
+            glyph_map = PageGlyphMap.for_page(pil_image, config, verbose)
+
         outside_detector = OutsideTextDetector(
             device=config.device, hf_token=config.outside_text.huggingface_token
         )
@@ -869,12 +872,12 @@ def prepare_outside_text_work(
             text_free_boxes=text_free_boxes,
             min_area_ignore_ratio=config.outside_text.min_area_ignore_ratio,
             text_free_only=config.outside_text.osb_text_free_only,
+            panels=panels,
+            get_glyph_prob=glyph_map.get,
         )
         osb_confidence = config.outside_text.osb_confidence
         outside_text_results = detect(confidence=osb_confidence)
 
-        if glyph_map is None:
-            glyph_map = PageGlyphMap.for_page(pil_image, config, verbose)
         if _recovers_missed_text(config):
             glyph_prob = glyph_map.get()
             if glyph_prob is not None:

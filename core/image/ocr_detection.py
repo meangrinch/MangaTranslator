@@ -1,6 +1,7 @@
 import os
 import re
 import unicodedata
+from collections.abc import Callable
 
 import cv2
 import numpy as np
@@ -9,11 +10,20 @@ from PIL import Image
 
 from core.caching import get_cache
 from core.device import get_best_device
+from core.image.glyph_mask import (
+    THRESHOLD as GLYPH_THRESHOLD,
+)
+from core.image.glyph_mask import (
+    VERIFIED_LETTER_OVERLAP,
+    group_glyphs,
+)
 from core.ml.model_manager import get_model_manager
 from core.ml.rfdetr_layout import (
+    CLASS_FRAME,
     CLASS_NARRATION_BLOCK,
     CLASS_SFX_TEXT,
     CLASS_SPEECH_BUBBLE,
+    DEFAULT_LAYOUT_CACHE_FLOOR,
     detect_comic_layout,
 )
 from utils.exceptions import ImageProcessingError
@@ -27,6 +37,12 @@ TEXT_FREE_BUBBLE_IOA_THRESHOLD = (
 )
 OSB_CLASS_IDS = (CLASS_NARRATION_BLOCK, CLASS_SFX_TEXT)
 CAPTION_ONLY_CLASS_IDS = (CLASS_NARRATION_BLOCK,)
+# Split-SFX merging: RF-DETR sometimes splits one SFX across two high-scoring queries
+# while also emitting a lower-confidence spanning sfx_text query in the same pass
+SPLIT_SFX_SPAN_IOA_THRESHOLD = 0.7
+# Max gap between two split pieces relative to the larger box's long side; keeps noisy
+# wide spanning detections from fusing unrelated SFX across art
+SPLIT_SFX_MAX_SPAN_GAP_RATIO = 0.65
 # Rechecking a region on crops: the page-level pass misses text the model finds once
 # the crop changes the scale it sees. Pads are shares of the region's long side
 NEAR_CROP_PADS = (0.25, 0.5, 1.5)
@@ -227,6 +243,178 @@ class OutsideTextDetector:
         """Unload OCR models via model manager to free GPU/CPU memory."""
         self.manager.unload_ocr_models()
 
+    @staticmethod
+    def _box_gap(box1, box2) -> float:
+        """Chebyshev edge gap between two xyxy boxes (<= 0 when overlapping/touching)."""
+        return float(
+            max(
+                max(box1[0], box2[0]) - min(box1[2], box2[2]),
+                max(box1[1], box2[1]) - min(box1[3], box2[3]),
+            )
+        )
+
+    @staticmethod
+    def _panel_index(box, panels) -> int | None:
+        """Index of the panel containing `box`'s center, or None."""
+        if not panels:
+            return None
+        cx = (box[0] + box[2]) / 2.0
+        cy = (box[1] + box[3]) / 2.0
+        for idx, panel in enumerate(panels):
+            if panel[0] <= cx <= panel[2] and panel[1] <= cy <= panel[3]:
+                return idx
+        return None
+
+    def merge_split_sfx_detections(
+        self,
+        results: list,
+        class_by_box_id: dict[int, int],
+        spanning_sfx_boxes: np.ndarray,
+        panels: list | None = None,
+        bubble_boxes: np.ndarray | None = None,
+        get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
+        verbose: bool = False,
+    ) -> list:
+        """Merge `sfx_text` detections that split a single SFX across multiple queries.
+
+        Joins same-panel `sfx_text` pairs when either:
+        1. A cached RF-DETR `sfx_text` detection spans both boxes and they are close
+           enough not to be separate SFX across art, or
+        2. Their boxes overlap and a single SAM-TS-L glyph group spans both.
+        """
+        sfx_indices = [
+            i
+            for i, (box, _) in enumerate(results)
+            if class_by_box_id.get(id(box)) == CLASS_SFX_TEXT
+        ]
+        if len(sfx_indices) < 2:
+            return results
+
+        panel_ids = {i: self._panel_index(results[i][0], panels) for i in sfx_indices}
+
+        def same_panel(i: int, j: int) -> bool:
+            pi, pj = panel_ids[i], panel_ids[j]
+            return pi is None or pj is None or pi == pj
+
+        parent = {i: i for i in sfx_indices}
+
+        def find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def union(x: int, y: int) -> None:
+            rx, ry = find(x), find(y)
+            if rx != ry:
+                parent[ry] = rx
+
+        # Pass 1: cached RF-DETR spanning sfx_text detections
+        if len(spanning_sfx_boxes) > 0:
+            for a_pos, i in enumerate(sfx_indices):
+                box_i = results[i][0]
+                long_i = max(float(box_i[2] - box_i[0]), float(box_i[3] - box_i[1]))
+                for j in sfx_indices[a_pos + 1 :]:
+                    if find(i) == find(j) or not same_panel(i, j):
+                        continue
+                    box_j = results[j][0]
+                    long_j = max(float(box_j[2] - box_j[0]), float(box_j[3] - box_j[1]))
+                    if self._box_gap(box_i, box_j) > SPLIT_SFX_MAX_SPAN_GAP_RATIO * max(
+                        long_i, long_j
+                    ):
+                        continue
+                    for span in spanning_sfx_boxes:
+                        if (
+                            self.box_ioa(box_i, span) >= SPLIT_SFX_SPAN_IOA_THRESHOLD
+                            and self.box_ioa(box_j, span)
+                            >= SPLIT_SFX_SPAN_IOA_THRESHOLD
+                        ):
+                            union(i, j)
+                            break
+
+        # Pass 2: overlapping same-panel SFX pairs sharing one SAM-TS-L glyph group
+        overlapping_pairs = [
+            (i, j)
+            for a_pos, i in enumerate(sfx_indices)
+            for j in sfx_indices[a_pos + 1 :]
+            if find(i) != find(j)
+            and same_panel(i, j)
+            and self.boxes_overlap(results[i][0], results[j][0])
+        ]
+        if overlapping_pairs and get_glyph_prob is not None:
+            glyph_prob = get_glyph_prob()
+            if glyph_prob is not None:
+                h, w = glyph_prob.shape[:2]
+                bubble_covered = np.zeros((h, w), dtype=bool)
+                if bubble_boxes is not None:
+                    for bb in bubble_boxes:
+                        bx0 = max(0, min(w, int(bb[0])))
+                        by0 = max(0, min(h, int(bb[1])))
+                        bx1 = max(0, min(w, int(bb[2])))
+                        by1 = max(0, min(h, int(bb[3])))
+                        if bx1 > bx0 and by1 > by0:
+                            bubble_covered[by0:by1, bx0:bx1] = True
+                glyph_groups = group_glyphs(
+                    (glyph_prob > GLYPH_THRESHOLD) & ~bubble_covered
+                )
+                for i, j in overlapping_pairs:
+                    if find(i) == find(j):
+                        continue
+                    box_i, box_j = results[i][0], results[j][0]
+                    for group in glyph_groups:
+                        if any(
+                            self.box_ioa(comp, box_i) > VERIFIED_LETTER_OVERLAP
+                            for comp in group.components
+                        ) and any(
+                            self.box_ioa(comp, box_j) > VERIFIED_LETTER_OVERLAP
+                            for comp in group.components
+                        ):
+                            union(i, j)
+                            break
+
+        grouped: dict[int, list[int]] = {}
+        for i in sfx_indices:
+            grouped.setdefault(find(i), []).append(i)
+        if all(len(members) == 1 for members in grouped.values()):
+            return results
+
+        merged_results = []
+        emitted_roots: set[int] = set()
+        for i, res in enumerate(results):
+            if i not in parent:
+                merged_results.append(res)
+                continue
+            root = find(i)
+            if root in emitted_roots:
+                continue
+            emitted_roots.add(root)
+            members = grouped[root]
+            if len(members) == 1:
+                merged_results.append(res)
+                continue
+            member_boxes = np.asarray(
+                [results[m][0] for m in members], dtype=np.float32
+            )
+            union_box = np.array(
+                [
+                    member_boxes[:, 0].min(),
+                    member_boxes[:, 1].min(),
+                    member_boxes[:, 2].max(),
+                    member_boxes[:, 3].max(),
+                ],
+                dtype=np.float32,
+            )
+            merged_conf = max(float(results[m][1]) for m in members)
+            merged_results.append((union_box, merged_conf))
+
+        merged_results = self.filter_nested_detections(merged_results)
+        log_message(
+            f"Merged {len(results) - len(merged_results)} split SFX detection(s); "
+            f"{len(merged_results)} remaining",
+            verbose=verbose,
+        )
+        return merged_results
+
     def detect_outside_text(
         self,
         image_path: str,
@@ -237,6 +425,8 @@ class OutsideTextDetector:
         text_free_boxes: list | None = None,
         min_area_ignore_ratio: float = 0.0,
         text_free_only: bool = False,
+        panels: list | None = None,
+        get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
     ):
         """Detect non-dialogue text (`narration_block` and `sfx_text`) from RF-DETR layout.
 
@@ -309,12 +499,13 @@ class OutsideTextDetector:
         else:
             log_message("Running RF-DETR OSB text detection...", always_print=True)
 
+        floor_confidence = min(float(confidence), DEFAULT_LAYOUT_CACHE_FLOOR)
         try:
-            layout = detect_comic_layout(
+            layout_floor = detect_comic_layout(
                 image_pil,
                 self.manager,
                 self.cache,
-                confidence,
+                floor_confidence,
                 token=self.hf_token,
                 verbose=verbose,
             )
@@ -324,6 +515,7 @@ class OutsideTextDetector:
                 always_print=True,
             )
             return []
+        layout = layout_floor.filter(min_confidence=float(confidence))
 
         if provided_bubble_boxes is not None:
             bubble_boxes_np = np.asarray(
@@ -345,10 +537,14 @@ class OutsideTextDetector:
                 exempt_narration_boxes.extend(narration_layout.xyxy)
 
         osb_layout = layout.filter(class_ids=target_classes, min_confidence=confidence)
-        base_results = [
-            (box.copy(), float(conf))
-            for box, conf in zip(osb_layout.xyxy, osb_layout.confidence, strict=True)
-        ]
+        base_results = []
+        class_by_box_id: dict[int, int] = {}
+        for box, conf, cls_id in zip(
+            osb_layout.xyxy, osb_layout.confidence, osb_layout.class_id, strict=True
+        ):
+            box_copy = box.copy()
+            base_results.append((box_copy, float(conf)))
+            class_by_box_id[id(box_copy)] = int(cls_id)
 
         final_results = list(base_results)
 
@@ -376,6 +572,27 @@ class OutsideTextDetector:
                 verbose=verbose,
             )
             final_results = filtered_results
+
+        if not text_free_only and len(final_results) >= 2:
+            effective_panels = (
+                panels
+                if panels is not None
+                else layout.filter(
+                    class_ids=(CLASS_FRAME,), min_confidence=confidence
+                ).xyxy.tolist()
+            )
+            spanning_sfx_boxes = layout_floor.filter(
+                class_ids=(CLASS_SFX_TEXT,), min_confidence=floor_confidence
+            ).xyxy
+            final_results = self.merge_split_sfx_detections(
+                final_results,
+                class_by_box_id,
+                spanning_sfx_boxes,
+                panels=effective_panels,
+                bubble_boxes=bubble_boxes_np,
+                get_glyph_prob=get_glyph_prob,
+                verbose=verbose,
+            )
 
         found_count = len(final_results)
         min_ignore = max(0.0, min(0.05, min_area_ignore_ratio))
