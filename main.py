@@ -508,6 +508,15 @@ def main():
     )
     parser.set_defaults(auto_font_size=True)
     parser.add_argument(
+        "--auto-font-size-scale",
+        type=float,
+        default=1.0,
+        help=(
+            "Multiplier applied to the auto font size (1.0-1.5; default: 1.0). "
+            "Only used when auto font size is enabled."
+        ),
+    )
+    parser.add_argument(
         "--line-spacing-mult",
         type=float,
         default=1.0,
@@ -1346,6 +1355,7 @@ def main():
             max_font_size=args.max_font_size,
             min_font_size=args.min_font_size,
             auto_font_size=args.auto_font_size,
+            auto_font_size_scale=args.auto_font_size_scale,
             line_spacing_mult=args.line_spacing_mult,
             use_ligatures=args.use_ligatures,
             hyphenate_before_scaling=args.hyphenate_before_scaling,

@@ -25,6 +25,7 @@ SETTING_CONSTRAINTS: dict[str, tuple[float, float]] = {
     "osb_min_side_pixels": (64, 512),
     "max_font_size": (5, 50),
     "min_font_size": (4, 50),
+    "auto_font_size_scale": (1.0, 1.5),
     "line_spacing_mult": (0.5, 2.0),
     "vertical_line_spacing_mult": (0.5, 2.0),
     "vertical_font_size_mult": (0.1, 3.0),
@@ -78,6 +79,7 @@ _CONFIG_ATTR_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     "osb_min_side_pixels": (("translation", "osb_min_side_pixels"),),
     "max_font_size": (("rendering", "max_font_size"),),
     "min_font_size": (("rendering", "min_font_size"),),
+    "auto_font_size_scale": (("rendering", "auto_font_size_scale"),),
     "line_spacing_mult": (("rendering", "line_spacing_mult"),),
     "vertical_line_spacing_mult": (("rendering", "vertical_line_spacing_mult"),),
     "vertical_font_size_mult": (("rendering", "vertical_font_size_mult"),),
@@ -147,7 +149,7 @@ def _clamp_numeric(value: Any, min_value: float, max_value: float) -> Any:
         return value
     if isinstance(value, (int, float)):
         clamped = max(min_value, min(value, max_value))
-        if isinstance(value, int):
+        if isinstance(value, int) and float(clamped).is_integer():
             return int(clamped)
         return clamped
     return value

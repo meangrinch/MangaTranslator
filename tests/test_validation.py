@@ -27,6 +27,7 @@ def test_clamp_settings_dict():
         "jpeg_quality": 0,
         "max_tokens": None,
         "png_compression": True,
+        "auto_font_size_scale": 2,
         "unknown": 999,
     }
     clamped = clamp_settings(settings)
@@ -36,10 +37,12 @@ def test_clamp_settings_dict():
         "jpeg_quality": 1,
         "max_tokens": None,
         "png_compression": True,
+        "auto_font_size_scale": 1.5,
         "unknown": 999,
     }
     assert isinstance(clamped["top_k"], int)
     assert settings["temperature"] == 5.0
+    assert clamp_settings({"auto_font_size_scale": 0.5})["auto_font_size_scale"] == 1.0
 
 
 def test_clamp_settings_config_object():
@@ -47,6 +50,7 @@ def test_clamp_settings_config_object():
     config.translation.temperature = 9.0
     config.rendering.max_font_size = 1
     config.rendering.min_font_size = 1
+    config.rendering.auto_font_size_scale = 2.0
     config.output.image_upscale_factor = 20.0
     config.preprocessing.factor = 0.1
 
@@ -54,6 +58,7 @@ def test_clamp_settings_config_object():
     assert config.translation.temperature == 2.0
     assert config.rendering.max_font_size == 5
     assert config.rendering.min_font_size == 4
+    assert config.rendering.auto_font_size_scale == 1.5
     assert config.output.image_upscale_factor == 8.0
     assert config.preprocessing.factor == 1.0
     assert config.parallel_requests == 20

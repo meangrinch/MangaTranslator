@@ -332,3 +332,58 @@ def test_saved_yolo_seg_model_migrates_to_rfdetr(tmp_path, monkeypatch):
     assert loaded["confidence"] == 0.45
     assert loaded["panel_confidence"] == 0.45
     assert loaded["outside_text_osb_confidence"] == 0.45
+
+
+def test_auto_font_size_scale_slider_follows_auto_font_size_toggle_and_reset(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from ui import settings_manager
+
+    config_file = tmp_path / "config.json"
+    config_file.write_text(json.dumps({"auto_font_size": False}), encoding="utf-8")
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    app = layout.create_layout(
+        models_dir=tmp_path, fonts_base_dir=tmp_path, target_device=torch.device("cpu")
+    )
+    checkbox = next(
+        block
+        for block in app.blocks.values()
+        if isinstance(block, gr.Checkbox) and block.label == "Auto Font Size"
+    )
+    slider = next(
+        block
+        for block in app.blocks.values()
+        if isinstance(block, gr.Slider) and block.label == "Auto Font Size Scale"
+    )
+
+    assert slider.minimum == 1.0
+    assert slider.maximum == 1.5
+    assert slider.step == 0.05
+    assert slider.value == 1.0
+    assert slider.visible is False
+
+    toggle_dep = next(
+        dep
+        for dep in app.fns.values()
+        if dep.inputs == [checkbox] and dep.outputs == [slider]
+    )
+    assert toggle_dep.fn(True)["visible"] is True
+    assert toggle_dep.fn(False)["visible"] is False
+
+    reset_dep = next(
+        dep
+        for dep in app.fns.values()
+        if getattr(getattr(dep.fn, "func", dep.fn), "__name__", "")
+        == "handle_reset_defaults_click"
+    )
+    updates = callbacks.handle_reset_defaults_click(tmp_path)
+    slider_reset = next(
+        update
+        for component, update in zip(reset_dep.outputs, updates, strict=True)
+        if component is slider
+    )
+    assert slider_reset["value"] == 1.0
+    assert slider_reset["visible"] is True

@@ -175,7 +175,11 @@ def _resolve_main_max_font(
     regular_font_path = find_font_variants(config.rendering.font_dir, verbose=verbose)[
         "regular"
     ]
-    auto_max = round(cap_height / get_cap_height_ratio(str(regular_font_path)))
+    auto_max = round(
+        cap_height
+        * config.rendering.auto_font_size_scale
+        / get_cap_height_ratio(str(regular_font_path))
+    )
     auto_max = max(min_font, min(max_font, auto_max))
     log_message(f"Auto font size: {auto_max}", verbose=verbose)
     return auto_max

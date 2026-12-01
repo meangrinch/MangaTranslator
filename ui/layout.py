@@ -1543,6 +1543,18 @@ def create_layout(
                                     "use the largest size that fits each bubble."
                                 ),
                             )
+                            auto_font_size_scale = gr.Slider(
+                                1.0,
+                                1.5,
+                                value=saved_settings.get("auto_font_size_scale", 1.0),
+                                step=0.05,
+                                label="Auto Font Size Scale",
+                                info=(
+                                    "Multiplier applied to the auto-detected font size "
+                                    "(still bounded by Min and Max Font Size)."
+                                ),
+                                visible=saved_settings.get("auto_font_size", True),
+                            )
                             line_spacing_mult = gr.Slider(
                                 0.5,
                                 2.0,
@@ -2557,6 +2569,7 @@ def create_layout(
             max_font_size,
             min_font_size,
             auto_font_size,
+            auto_font_size_scale,
             line_spacing_mult,
             use_ligatures,
             output_format,
@@ -2703,6 +2716,7 @@ def create_layout(
             max_font_size,
             min_font_size,
             auto_font_size,
+            auto_font_size_scale,
             line_spacing_mult,
             use_ligatures,
             output_format,
@@ -2854,6 +2868,7 @@ def create_layout(
             max_font_size,
             min_font_size,
             auto_font_size,
+            auto_font_size_scale,
             line_spacing_mult,
             use_ligatures,
             output_format,
@@ -3262,6 +3277,13 @@ def create_layout(
             fn=lambda x: gr.update(visible=x),
             inputs=outside_text_enabled,
             outputs=outside_text_settings_wrapper,
+            queue=False,
+        )
+
+        auto_font_size.change(
+            fn=lambda x: gr.update(visible=x),
+            inputs=auto_font_size,
+            outputs=auto_font_size_scale,
             queue=False,
         )
 

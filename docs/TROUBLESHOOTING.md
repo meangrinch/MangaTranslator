@@ -41,6 +41,7 @@
 
 - **Text too large/small:**
   - Adjust "Max Font Size" and "Min Font Size" ranges ("Auto Font Size" stays within them)
+  - Raise "Auto Font Size Scale" to scale up auto-sized speech bubble text while keeping it matched to the original lettering
   - Disable "Auto Font Size" to use the largest size that fits each bubble instead of matching the original text size
 
 - **Using different fonts for different bubble types (e.g., thoughts vs. speech):**

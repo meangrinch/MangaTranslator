@@ -99,6 +99,7 @@ class UIRenderingSettings:
     max_font_size: int = 32
     min_font_size: int = 8
     auto_font_size: bool = True
+    auto_font_size_scale: float = 1.0
     line_spacing_mult: float = 1.0
     use_ligatures: bool = False
     hyphenate_before_scaling: bool = True
@@ -308,6 +309,7 @@ class UIConfigState:
             "max_font_size": self.rendering.max_font_size,
             "min_font_size": self.rendering.min_font_size,
             "auto_font_size": self.rendering.auto_font_size,
+            "auto_font_size_scale": self.rendering.auto_font_size_scale,
             "line_spacing_mult": self.rendering.line_spacing_mult,
             "use_ligatures": self.rendering.use_ligatures,
             "hyphenate_before_scaling": self.rendering.hyphenate_before_scaling,
@@ -677,6 +679,12 @@ class UIConfigState:
                 auto_font_size=data.get(
                     "auto_font_size", defaults.get("auto_font_size", True)
                 ),
+                auto_font_size_scale=float(
+                    data.get(
+                        "auto_font_size_scale",
+                        defaults.get("auto_font_size_scale", 1.0),
+                    )
+                ),
                 line_spacing_mult=data.get(
                     "line_spacing_mult", defaults["line_spacing_mult"]
                 ),
@@ -922,6 +930,7 @@ def map_ui_to_backend_config(
         max_font_size=ui_state.rendering.max_font_size,
         min_font_size=ui_state.rendering.min_font_size,
         auto_font_size=ui_state.rendering.auto_font_size,
+        auto_font_size_scale=ui_state.rendering.auto_font_size_scale,
         line_spacing_mult=ui_state.rendering.line_spacing_mult,
         use_ligatures=ui_state.rendering.use_ligatures,
         hyphenate_before_scaling=ui_state.rendering.hyphenate_before_scaling,
