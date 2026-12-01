@@ -163,6 +163,7 @@
   - Use Flux.1 Kontext for less noticeable color shifts
 
 - **Poor inpainting quality:**
+  - Switch from LaMa Manga to a diffusion model (e.g., Flux.2 Klein 4B, Flux.3 Image Klein, or Fibo 2.0 Edit Turbo)
   - Select a higher quant (sd.cpp, or SDNQ where available)
   - Keep "Upscale Crops to ~1MP" enabled
   - Increase inference steps (for Flux.1 Kontext)

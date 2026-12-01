@@ -163,6 +163,7 @@
   - 使用 Flux.1 Kontext 以获得不明显的色差效果
 
 - **重绘质量较差：**
+  - 从 LaMa Manga 切换到扩散模型（例如 Flux.2 Klein 4B、Flux.3 Image Klein 或 Fibo 2.0 Edit Turbo）
   - 选择较高的量化版本（sd.cpp，或支持多量化的 SDNQ 模型）
   - 保持启用“将裁剪块放大到约 100万像素 (Upscale Crops to ~1MP)”
   - 增加推理步数（对于 Flux.1 Kontext）

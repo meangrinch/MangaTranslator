@@ -162,6 +162,7 @@
   - 색감 차이를 최소화하려면 Flux.1 Kontext를 사용하세요.
 
 - **인페인팅 결과물의 품질이 낮음:**
+  - LaMa Manga에서 확산 모델(예: Flux.2 Klein 4B, Flux.3 Image Klein 또는 Fibo 2.0 Edit Turbo)로 전환하세요.
   - 더 높은 양자화(quant) 버전을 선택하세요 (sd.cpp 또는 지원 모델의 SDNQ).
   - "자르기 영역을 ~1MP로 업스케일 (Upscale Crops to ~1MP)" 옵션을 활성화 상태로 유지하세요.
   - 추론 단계(inference steps) 수를 늘리세요 (Flux.1 Kontext 사용 시).

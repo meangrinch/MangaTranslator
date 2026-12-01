@@ -261,7 +261,7 @@ DEFAULT_SETTINGS = {
     "outside_text_enabled": True,
     "outside_text_seed": 1,
     "outside_text_huggingface_token": "",
-    "outside_text_inpainting_method": "flux_klein_4b",
+    "outside_text_inpainting_method": "lama_manga",
     "outside_text_flux_backend": "sdnq",
     "outside_text_flux_low_vram": False,
     "outside_text_flux_sdnq_quant": "4bit",

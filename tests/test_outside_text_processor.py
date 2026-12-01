@@ -273,3 +273,72 @@ def test_osb_text_detection_defaults_to_enabled_across_config_ui_and_cli(
     assert parser.parse_args(["--input", "page.png", "--no-osb"]).osb_enable is False
     with pytest.raises(SystemExit):
         parser.parse_args(["--input", "page.png", "--osb-enable"])
+
+
+def test_osb_inpainting_method_defaults_to_lama_manga_across_config_ui_and_cli(
+    monkeypatch, tmp_path
+):
+    import argparse
+    import inspect
+
+    import gradio as gr
+    import torch
+
+    import main
+    from core.config import MangaTranslatorConfig, OutsideTextConfig
+    from core.image.cleaning import clean_speech_bubbles
+    from ui import layout, settings_manager
+    from ui.ui_models import UIConfigState, UIOutsideTextSettings
+
+    assert OutsideTextConfig().inpainting_method == "lama_manga"
+    assert MangaTranslatorConfig().outside_text.inpainting_method == "lama_manga"
+    assert (
+        inspect.signature(clean_speech_bubbles).parameters["inpaint_method"].default
+        == "lama_manga"
+    )
+    assert UIOutsideTextSettings().inpainting_method == "lama_manga"
+    assert (
+        settings_manager.DEFAULT_SETTINGS["outside_text_inpainting_method"]
+        == "lama_manga"
+    )
+    assert UIConfigState.from_dict({}).outside_text.inpainting_method == "lama_manga"
+    assert (
+        UIConfigState.from_dict(
+            {"outside_text_inpainting_method": "flux_klein_4b"}
+        ).outside_text.inpainting_method
+        == "flux_klein_4b"
+    )
+
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", tmp_path / "config.json")
+    app = layout.create_layout(
+        models_dir=tmp_path, fonts_base_dir=tmp_path, target_device=torch.device("cpu")
+    )
+    method_radio = next(
+        block
+        for block in app.blocks.values()
+        if isinstance(block, gr.Radio) and block.label == "Inpainting Method"
+    )
+    assert method_radio.value == "lama_manga"
+    backend_radio = next(
+        block
+        for block in app.blocks.values()
+        if isinstance(block, gr.Radio) and block.label == "Backend"
+    )
+    assert backend_radio.visible is False
+
+    captured = {}
+    real_parse_args = argparse.ArgumentParser.parse_args
+
+    def capture_parser(self, *args, **kwargs):
+        captured["parser"] = self
+        raise SystemExit(0)
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", capture_parser)
+    with pytest.raises(SystemExit):
+        main.main()
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", real_parse_args)
+
+    parser = captured["parser"]
+    assert parser.parse_args(["--input", "page.png"]).osb_inpainting_method == (
+        "lama_manga"
+    )

@@ -778,8 +778,8 @@ def main():
             "opencv",
             "none",
         ],
-        default="flux_klein_4b",
-        help="Inpainting method for outside text removal.",
+        default="lama_manga",
+        help="Inpainting method for outside text removal (default: lama_manga).",
     )
     parser.add_argument(
         "--osb-flux-backend",

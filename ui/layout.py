@@ -1836,7 +1836,7 @@ def create_layout(
                                 outside_text_inpainting_method = gr.Radio(
                                     value=saved_settings.get(
                                         "outside_text_inpainting_method",
-                                        "flux_klein_4b",
+                                        "lama_manga",
                                     ),
                                     choices=[
                                         (
@@ -1863,7 +1863,7 @@ def create_layout(
                                     ),
                                 )
                                 _initial_method = saved_settings.get(
-                                    "outside_text_inpainting_method", "flux_klein_4b"
+                                    "outside_text_inpainting_method", "lama_manga"
                                 )
                                 _initial_backends = flux_method_backends(
                                     _initial_method

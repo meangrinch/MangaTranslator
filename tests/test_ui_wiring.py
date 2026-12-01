@@ -69,6 +69,37 @@ def test_reset_defaults_sends_choices_with_every_choice_radio_value(tmp_path):
     assert checked == model_dependent_radios
 
 
+def test_reset_defaults_keeps_valid_choices_for_all_inpainting_radios(tmp_path):
+    app = layout.create_layout(
+        models_dir=tmp_path, fonts_base_dir=tmp_path, target_device=torch.device("cpu")
+    )
+    reset = next(
+        dep
+        for dep in app.fns.values()
+        if getattr(getattr(dep.fn, "func", dep.fn), "__name__", "")
+        == "handle_reset_defaults_click"
+    )
+    updates = callbacks.handle_reset_defaults_click(tmp_path)
+
+    inpainting_radio_labels = {
+        "Backend",
+        "SDNQ Quant",
+        "Diffusion Model Quant",
+        "Text Encoder Model Quant",
+    }
+    checked = set()
+    for component, update in zip(reset.outputs, updates, strict=True):
+        if not isinstance(component, gr.Radio):
+            continue
+        if component.label not in inpainting_radio_labels:
+            continue
+        checked.add(component.label)
+        assert isinstance(update, dict) and "choices" in update, component.label
+        choice_values = [c[1] if isinstance(c, tuple) else c for c in update["choices"]]
+        assert update["value"] in choice_values, component.label
+    assert checked == inpainting_radio_labels
+
+
 INPAINTING_METHODS = (
     "flux_klein_9b",
     "flux_klein_4b",

@@ -694,7 +694,7 @@ def clean_speech_bubbles(
     flux_num_inference_steps: int = 4,
     flux_residual_diff_threshold: float = 0.15,
     flux_seed: int = 1,
-    inpaint_method: str = "flux_kontext",
+    inpaint_method: str = "lama_manga",
     flux_backend: str = "sdnq",
     flux_low_vram: bool = False,
     flux_sdnq_quant: str = "",

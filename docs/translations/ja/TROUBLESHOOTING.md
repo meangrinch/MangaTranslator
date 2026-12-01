@@ -162,6 +162,7 @@
   - 色ズレを目立たなくするために、Flux.1 Kontext を使用してください。
 
 - **インペイントの品質が低い:**
+  - LaMa Manga から拡散モデル（例: Flux.2 Klein 4B、Flux.3 Image Klein、Fibo 2.0 Edit Turbo）に切り替えてください。
   - より高い量子化を選択してください（sd.cpp、または対応モデルの SDNQ）。
   - 「クロップ領域を ~1MP にアップスケール（Upscale Crops to ~1MP）」を有効のままにしてください。
   - 推論ステップ（inference steps）数を増やしてください（Flux.1 Kontext の場合）。

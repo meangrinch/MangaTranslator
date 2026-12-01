@@ -137,7 +137,7 @@ class UIOutsideTextSettings:
     huggingface_token: str = ""
     # flux_klein_9b, flux_klein_4b, flux_kontext, flux3_klein, fibo2_edit_turbo,
     # qwen_image_2_1_turbo, lama_manga, opencv, none
-    inpainting_method: str = "flux_klein_4b"
+    inpainting_method: str = "lama_manga"
     flux_backend: str = "sdnq"  # "sdcpp", "sdnq", "nunchaku"; see FLUX_METHOD_BACKENDS
     flux_low_vram: bool = False  # Force CPU group offload for SDNQ
     flux_sdnq_quant: str = "4bit"
@@ -495,7 +495,7 @@ class UIConfigState:
                 huggingface_token=data.get("outside_text_huggingface_token", ""),
                 inpainting_method=data.get(
                     "outside_text_inpainting_method",
-                    defaults.get("outside_text_inpainting_method", "flux_klein_4b"),
+                    defaults.get("outside_text_inpainting_method", "lama_manga"),
                 ),
                 flux_backend=data.get(
                     "outside_text_flux_backend",

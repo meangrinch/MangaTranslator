@@ -17,6 +17,8 @@ from core.validation import (
 from utils import cancellation
 from utils.exceptions import CancellationError, ValidationError
 from utils.model_metadata import (
+    FLUX_SDCPP_DIFFUSION_QUANTS,
+    FLUX_SDCPP_TEXT_ENCODER_QUANTS,
     flux_sdcpp_diffusion_quants,
     flux_sdcpp_text_encoder_quants,
     flux_sdcpp_valid_text_encoder_quant,
@@ -1528,8 +1530,9 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
         default_ui_state.outside_text.inpainting_method,
         default_ui_state.outside_text.flux_sdcpp_text_encoder_quant,
     )
-    text_encoder_quants = flux_sdcpp_text_encoder_quants(
-        default_ui_state.outside_text.inpainting_method
+    text_encoder_quants = (
+        flux_sdcpp_text_encoder_quants(default_ui_state.outside_text.inpainting_method)
+        or FLUX_SDCPP_TEXT_ENCODER_QUANTS
     )
     text_layout_flags = text_layout_control_interactivity(
         default_ui_state.output_language,
@@ -1779,6 +1782,7 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
                 flux_sdcpp_diffusion_quants(
                     default_ui_state.outside_text.inpainting_method
                 )
+                or FLUX_SDCPP_DIFFUSION_QUANTS
             ),
         ),
         default_ui_state.outside_text.flux_sdcpp_diffusion_quant,
