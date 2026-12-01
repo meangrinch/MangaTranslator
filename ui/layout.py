@@ -430,6 +430,13 @@ def create_layout(
                                 value=saved_settings.get("output_language", "English"),
                                 allow_custom_value=True,
                             )
+                            reading_direction = gr.Radio(
+                                choices=["rtl", "ltr"],
+                                label="Reading Direction",
+                                value=saved_settings.get("reading_direction", "rtl"),
+                                info="Order for sorting bubbles (rtl=Manga, ltr=Manhwa/Manhua/Comic).",
+                                elem_id="translator_reading_direction",
+                            )
                             ero_doujinshi_mode = gr.Checkbox(
                                 label="Ero-doujinshi Mode",
                                 value=bool(
@@ -515,6 +522,15 @@ def create_layout(
                                     "batch_output_language", "English"
                                 ),
                                 allow_custom_value=True,
+                            )
+                            batch_reading_direction = gr.Radio(
+                                choices=["rtl", "ltr"],
+                                label="Reading Direction",
+                                value=saved_settings.get(
+                                    "batch_reading_direction", "rtl"
+                                ),
+                                info="Order for sorting bubbles (rtl=Manga, ltr=Manhwa/Manhua/Comic).",
+                                elem_id="batch_reading_direction",
                             )
                             batch_ero_doujinshi_mode = gr.Checkbox(
                                 label="Ero-doujinshi Mode",
@@ -774,13 +790,6 @@ def create_layout(
                                     "Model to use to segment speech bubbles. "
                                     "SAM 3 requires a HF token (shared with 'OSB Text' section)."
                                 ),
-                            )
-                            config_reading_direction = gr.Radio(
-                                choices=["rtl", "ltr"],
-                                label="Reading Direction",
-                                value=saved_settings.get("reading_direction", "rtl"),
-                                info="Order for sorting bubbles (rtl=Manga, ltr=Comic/Manhwa/Manhua).",
-                                elem_id="config_reading_direction",
                             )
                             split_long_strips = gr.Checkbox(
                                 value=saved_settings.get("split_long_strips", True),
@@ -2534,7 +2543,6 @@ def create_layout(
             seg_model,
             conjoined_detection_checkbox,
             use_panel_sorting_checkbox,
-            config_reading_direction,
             thresholding_value,
             use_otsu_threshold,
             auto_threshold,
@@ -2581,9 +2589,11 @@ def create_layout(
             test_mode_toggle,
             input_language,
             output_language,
+            reading_direction,
             font_dropdown,
             batch_input_language,
             batch_output_language,
+            batch_reading_direction,
             batch_font_dropdown,
             enable_web_search_checkbox,
             enable_code_execution_checkbox,
@@ -2681,7 +2691,6 @@ def create_layout(
             seg_model,
             conjoined_detection_checkbox,
             use_panel_sorting_checkbox,
-            config_reading_direction,
             thresholding_value,
             use_otsu_threshold,
             auto_threshold,
@@ -2728,9 +2737,11 @@ def create_layout(
             test_mode_toggle,
             input_language,
             output_language,
+            reading_direction,
             font_dropdown,
             batch_input_language,
             batch_output_language,
+            batch_reading_direction,
             batch_font_dropdown,
             enable_web_search_checkbox,
             enable_code_execution_checkbox,
@@ -2857,13 +2868,13 @@ def create_layout(
             top_k,
             use_custom_sampling_checkbox,
             max_tokens,
-            config_reading_direction,
             config_translation_mode,
             ocr_method_radio,
             ocr_correction,
             force_cache_translations,
             input_language,
             output_language,
+            reading_direction,
             font_dropdown,
             max_font_size,
             min_font_size,
@@ -2954,6 +2965,7 @@ def create_layout(
             split_long_strips,
             batch_input_language,
             batch_output_language,
+            batch_reading_direction,
             batch_font_dropdown,
             special_instructions,
             batch_special_instructions,

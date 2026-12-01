@@ -387,3 +387,157 @@ def test_auto_font_size_scale_slider_follows_auto_font_size_toggle_and_reset(
     )
     assert slider_reset["value"] == 1.0
     assert slider_reset["visible"] is True
+
+
+def _ancestor_labels(block):
+    labels = []
+    parent = getattr(block, "parent", None)
+    while parent is not None:
+        label = getattr(parent, "label", None)
+        if label is not None:
+            labels.append(label)
+        parent = getattr(parent, "parent", None)
+    return labels
+
+
+def test_reading_direction_lives_on_translator_and_batch_tabs_not_config(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from ui import settings_manager
+
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps({"reading_direction": "ltr", "batch_reading_direction": "rtl"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    app = layout.create_layout(
+        models_dir=tmp_path, fonts_base_dir=tmp_path, target_device=torch.device("cpu")
+    )
+
+    assert not any(
+        getattr(block, "elem_id", None) == "config_reading_direction"
+        for block in app.blocks.values()
+    )
+
+    translator_rd = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "elem_id", None) == "translator_reading_direction"
+    )
+    batch_rd = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "elem_id", None) == "batch_reading_direction"
+    )
+
+    assert isinstance(translator_rd, gr.Radio)
+    assert isinstance(batch_rd, gr.Radio)
+    assert translator_rd.label == "Reading Direction"
+    assert batch_rd.label == "Reading Direction"
+    assert [c[1] if isinstance(c, tuple) else c for c in translator_rd.choices] == [
+        "rtl",
+        "ltr",
+    ]
+    assert [c[1] if isinstance(c, tuple) else c for c in batch_rd.choices] == [
+        "rtl",
+        "ltr",
+    ]
+    assert translator_rd.value == "ltr"
+    assert batch_rd.value == "rtl"
+    assert "Translator" in _ancestor_labels(translator_rd)
+    assert "Translation Settings" in _ancestor_labels(translator_rd)
+    assert "Batch" in _ancestor_labels(batch_rd)
+    assert "Translation Settings" in _ancestor_labels(batch_rd)
+
+    reset_dep = next(
+        dep
+        for dep in app.fns.values()
+        if getattr(getattr(dep.fn, "func", dep.fn), "__name__", "")
+        == "handle_reset_defaults_click"
+    )
+    updates = callbacks.handle_reset_defaults_click(tmp_path)
+    reset_map = dict(zip(reset_dep.outputs, updates, strict=True))
+    assert reset_map[translator_rd] == "rtl"
+    assert reset_map[batch_rd] == "rtl"
+
+
+def test_reading_direction_wired_independently_for_translate_batch_and_save(
+    tmp_path, monkeypatch
+):
+    from ui import settings_manager
+    from ui.ui_models import map_ui_to_backend_config
+
+    config_file = tmp_path / "config.json"
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    app = layout.create_layout(
+        models_dir=tmp_path, fonts_base_dir=tmp_path, target_device=torch.device("cpu")
+    )
+    events = {}
+    for dep in app.fns.values():
+        fn = getattr(dep.fn, "func", dep.fn)
+        events.setdefault(getattr(fn, "__name__", ""), dep)
+
+    translator_rd = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "elem_id", None) == "translator_reading_direction"
+    )
+    batch_rd = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "elem_id", None) == "batch_reading_direction"
+    )
+
+    def _component_values(components, overrides):
+        return tuple(
+            overrides[c] if c in overrides else getattr(c, "value", None)
+            for c in components
+        )
+
+    shared_components = events["handle_translate_click"].inputs[1:]
+    overrides = {translator_rd: "ltr", batch_rd: "rtl"}
+    shared_args = _component_values(shared_components, overrides)
+
+    single_state = callbacks._build_ui_state_from_args(shared_args, is_batch=False)
+    batch_state = callbacks._build_ui_state_from_args(shared_args, is_batch=True)
+    assert (
+        map_ui_to_backend_config(
+            single_state, tmp_path, None, is_batch=False
+        ).translation.reading_direction
+        == "ltr"
+    )
+    assert (
+        map_ui_to_backend_config(
+            batch_state, tmp_path, None, is_batch=True
+        ).translation.reading_direction
+        == "rtl"
+    )
+
+    flipped_overrides = {translator_rd: "rtl", batch_rd: "ltr"}
+    flipped_args = _component_values(shared_components, flipped_overrides)
+    single_flipped = callbacks._build_ui_state_from_args(flipped_args, is_batch=False)
+    batch_flipped = callbacks._build_ui_state_from_args(flipped_args, is_batch=True)
+    assert (
+        map_ui_to_backend_config(
+            single_flipped, tmp_path, None, is_batch=False
+        ).translation.reading_direction
+        == "rtl"
+    )
+    assert (
+        map_ui_to_backend_config(
+            batch_flipped, tmp_path, None, is_batch=True
+        ).translation.reading_direction
+        == "ltr"
+    )
+
+    save_components = events["handle_save_config_click"].inputs
+    save_args = _component_values(save_components, flipped_overrides)
+    callbacks.handle_save_config_click(*save_args)
+    saved = settings_manager.get_saved_settings()
+    assert saved["reading_direction"] == "rtl"
+    assert saved["batch_reading_direction"] == "ltr"

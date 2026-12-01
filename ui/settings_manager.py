@@ -308,6 +308,7 @@ DEFAULT_SETTINGS = {
 DEFAULT_BATCH_SETTINGS = {
     "batch_input_language": "Japanese",
     "batch_output_language": "English",
+    "batch_reading_direction": "rtl",
     "batch_font_pack": None,
     "batch_special_instructions": "",
     "batch_ero_doujinshi_mode": False,
@@ -352,6 +353,7 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "input_language",
     "output_language",
     "reading_direction",
+    "batch_reading_direction",
     "translation_mode",
     "temperature",
     "top_p",

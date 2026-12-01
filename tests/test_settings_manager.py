@@ -46,3 +46,46 @@ def test_auto_font_size_scale_defaults_and_clamps_on_load_and_save(
         target_device=None,
     )
     assert backend.rendering.auto_font_size_scale == 1.25
+
+
+def test_reading_direction_persists_independently_for_single_and_batch(
+    tmp_path, monkeypatch
+):
+    from ui.ui_models import UIConfigState, map_ui_to_backend_config
+
+    config_file = tmp_path / "config.json"
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    assert settings_manager.DEFAULT_SETTINGS["reading_direction"] == "rtl"
+    assert settings_manager.DEFAULT_BATCH_SETTINGS["batch_reading_direction"] == "rtl"
+
+    default_state = UIConfigState.from_dict({})
+    assert default_state.llm_settings.reading_direction == "rtl"
+    assert default_state.batch_reading_direction == "rtl"
+
+    state = UIConfigState.from_dict(
+        {"reading_direction": "ltr", "batch_reading_direction": "rtl"}
+    )
+    save_dict = state.to_save_dict()
+    assert save_dict["reading_direction"] == "ltr"
+    assert save_dict["batch_reading_direction"] == "rtl"
+
+    settings_manager.save_config(save_dict)
+    loaded = settings_manager.get_saved_settings()
+    assert loaded["reading_direction"] == "ltr"
+    assert loaded["batch_reading_direction"] == "rtl"
+
+    single_backend = map_ui_to_backend_config(
+        ui_state=state,
+        fonts_base_dir=tmp_path,
+        target_device=None,
+        is_batch=False,
+    )
+    batch_backend = map_ui_to_backend_config(
+        ui_state=state,
+        fonts_base_dir=tmp_path,
+        target_device=None,
+        is_batch=True,
+    )
+    assert single_backend.translation.reading_direction == "ltr"
+    assert batch_backend.translation.reading_direction == "rtl"
