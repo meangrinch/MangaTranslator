@@ -94,13 +94,23 @@ def test_translation_with_failed_items_is_not_cached(cache, monkeypatch):
     assert len(calls) == 2
 
 
-def test_yolo_key_depends_on_pixels_and_confidence(cache):
+def test_layout_key_depends_on_pixels_and_model_path(cache):
     white = Image.new("RGB", (8, 8), "white")
     black = Image.new("RGB", (8, 8), "black")
-    base = cache.get_yolo_cache_key(white, "m.pt", 0.5)
-    assert base == cache.get_yolo_cache_key(white.copy(), "m.pt", 0.5)
-    assert base != cache.get_yolo_cache_key(black, "m.pt", 0.5)
-    assert base != cache.get_yolo_cache_key(white, "m.pt", 0.6)
+    base = cache.get_layout_cache_key(white, "layout.safetensors")
+    assert base == cache.get_layout_cache_key(white.copy(), "layout.safetensors")
+    assert base != cache.get_layout_cache_key(black, "layout.safetensors")
+    assert base != cache.get_layout_cache_key(white, "other.safetensors")
+
+
+def test_layout_detection_round_trip_and_clear(cache):
+    white = Image.new("RGB", (8, 8), "white")
+    key = cache.get_layout_cache_key(white, "layout.safetensors")
+    cache.set_layout_detection(key, (0.25, "payload"))
+    assert cache.get_layout_detection(key) == (0.25, "payload")
+    assert cache.get_cache_stats()["layout"] == 1
+    cache.clear_layout_cache()
+    assert cache.get_layout_detection(key) is None
 
 
 def test_set_current_image_clears_caches_on_new_image(cache):
@@ -114,3 +124,21 @@ def test_set_current_image_clears_caches_on_new_image(cache):
 
     cache.set_current_image(Image.new("RGB", (8, 8), "black"))
     assert cache.get_translation(key) == (None, None)
+
+
+def test_layout_cache_survives_other_page_and_holds_multiple_pages(cache):
+    page1 = Image.new("RGB", (8, 8), "white")
+    page2 = Image.new("RGB", (8, 8), "black")
+    key1 = cache.get_layout_cache_key(page1, "layout.safetensors")
+    key2 = cache.get_layout_cache_key(page2, "layout.safetensors")
+
+    cache.set_current_image(page1)
+    cache.set_layout_detection(key1, (0.25, "p1"))
+    cache.set_current_image(page2)
+    cache.set_layout_detection(key2, (0.25, "p2"))
+
+    # Another worker starting page2 must not evict page1's layout detections
+    assert cache.get_layout_detection(key1) == (0.25, "p1")
+    assert cache.get_layout_detection(key2) == (0.25, "p2")
+    cache.clear_all()
+    assert cache.get_layout_detection(key1) is None

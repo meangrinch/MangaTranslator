@@ -141,9 +141,7 @@ def _run_batch(monkeypatch, tmp_path, translation_overrides, mode=None, **kwargs
         assert path is None or Path(path).is_file()
 
     monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
-    config = MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu")
-    )
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
     config.translation = replace(config.translation, **translation_overrides)
     if mode:
         setattr(config, mode, True)

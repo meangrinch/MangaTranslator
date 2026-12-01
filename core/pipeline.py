@@ -216,7 +216,6 @@ def _clean_speech_bubbles_for_page(
 
         cleaned_image_cv, processed_bubbles_info = clean_speech_bubbles(
             pil_image_processed,
-            config.yolo_model_path,
             config.detection.confidence,
             pre_computed_detections=bubble_data,
             device=device,
@@ -232,8 +231,6 @@ def _clean_speech_bubbles_for_page(
             flux_num_inference_steps=config.outside_text.flux_num_inference_steps,
             flux_residual_diff_threshold=config.outside_text.flux_residual_diff_threshold,
             flux_seed=config.outside_text.seed,
-            osb_text_verification=config.detection.use_osb_text_verification,
-            osb_text_hf_token=config.outside_text.huggingface_token,
             inpaint_method=config.outside_text.inpainting_method,
             flux_backend=config.outside_text.flux_backend,
             flux_low_vram=config.outside_text.flux_low_vram,
@@ -243,7 +240,6 @@ def _clean_speech_bubbles_for_page(
             flux_sdcpp_text_encoder_quant=config.outside_text.flux_sdcpp_text_encoder_quant,
             flux_luminance_correction=config.outside_text.flux_luminance_correction,
             flux_upscale_small_crops=config.outside_text.flux_upscale_small_crops,
-            bubble_detector_model=config.detection.bubble_detector_model,
             request_coordinator=getattr(config, "request_coordinator", None),
             flux_preserve_art=config.outside_text.flux_preserve_art,
             glyph_map=glyph_map,
@@ -536,14 +532,13 @@ def _detect_strip_text_rows(
     """Row ranges occupied by bubbles and text in a strip crop, for choosing cut rows."""
     bubbles, text_free_boxes = detect_speech_bubbles(
         image_path,
-        config.yolo_model_path,
-        config.detection.confidence,
+        confidence=config.detection.confidence,
         verbose=config.verbose,
         device=config.device,
         conjoined_detection=config.detection.conjoined_detection,
         conjoined_confidence=config.detection.conjoined_confidence,
         image_override=crop,
-        bubble_detector_model=config.detection.bubble_detector_model,
+        hf_token=config.outside_text.huggingface_token,
     )
     boxes = [bubble["bbox"] for bubble in bubbles] + list(text_free_boxes)
     return [(int(box[1]), int(box[3])) for box in boxes]
@@ -804,18 +799,14 @@ def _detect_page_bubbles(
     try:
         return detect_speech_bubbles(
             image_path,
-            config.yolo_model_path,
-            config.detection.confidence,
+            confidence=config.detection.confidence,
             verbose=config.verbose,
             device=config.device,
             seg_model=config.detection.seg_model,
             conjoined_detection=config.detection.conjoined_detection,
             conjoined_confidence=config.detection.conjoined_confidence,
             image_override=image,
-            osb_enabled=config.outside_text.enabled,
-            osb_text_verification=config.detection.use_osb_text_verification,
-            osb_text_hf_token=config.outside_text.huggingface_token,
-            bubble_detector_model=config.detection.bubble_detector_model,
+            hf_token=config.outside_text.huggingface_token,
         )
     except Exception as e:
         log_message(f"Error during detection: {e}", always_print=True)
@@ -838,6 +829,7 @@ def _detect_page_panels(
             device=config.device,
             verbose=verbose,
             image_override=image,
+            hf_token=config.outside_text.huggingface_token,
         )
         if debug_panels:
             log_message(f"Detected {len(debug_panels)} panels", always_print=True)
@@ -2208,7 +2200,7 @@ async def _batch_translate_pages(
     """Process images with up to `config.parallel_requests` pages in flight.
 
     The first image is processed alone to warm up all ML models (triggering
-    lazy loading and YOLO layer fusing on the main thread). Remaining images are
+    lazy loading on the main thread). Remaining images are
     then processed in parallel with models already initialized; with one worker
     they run in order.
     """

@@ -7,13 +7,20 @@ from PIL import Image
 
 from core.caching import get_cache
 from core.device import get_best_device
-from core.ml.model_manager import ModelType, get_model_manager
+from core.ml.model_manager import get_model_manager
+from core.ml.rfdetr_layout import (
+    CLASS_FRAME,
+    CLASS_NARRATION_BLOCK,
+    CLASS_SPEECH_BUBBLE,
+    LayoutDetections,
+    detect_comic_layout,
+)
 from utils.exceptions import ImageProcessingError, ModelError
 from utils.logging import log_message
 
 IOA_THRESHOLD = 0.50  # 50% IoA threshold for conjoined bubble detection
 SAM_MASK_THRESHOLD = 0.5  # SAM2 mask binarization threshold
-IOA_OVERLAP_THRESHOLD = 0.5  # IoA threshold for general overlap detection between boxes
+IOA_OVERLAP_THRESHOLD = 0.5  # IoA threshold for fallback bubble overlap checks
 IOU_DUPLICATE_THRESHOLD = 0.7  # IoU threshold for duplicate primary detection
 OSB_TEXT_MATCH_IOA_THRESHOLD = (
     0.2  # Minimum text-box overlap ratio for bubble assignment
@@ -37,13 +44,6 @@ CONJOINED_BOX_PAD_MIN_COVERAGE = (
 )
 
 
-def _box_contains(inner, outer) -> bool:
-    """Return True if inner box is fully contained in outer box."""
-    ix0, iy0, ix1, iy1 = inner
-    ox0, oy0, ox1, oy1 = outer
-    return ix0 >= ox0 and iy0 >= oy0 and ix1 <= ox1 and iy1 <= oy1
-
-
 def _box_intersection_area(box_a, box_b) -> float:
     """Return the intersection area between two xyxy boxes."""
     x0 = max(box_a[0], box_b[0])
@@ -61,25 +61,6 @@ def _box_area(box) -> float:
 def _point_in_box(point_x: float, point_y: float, box) -> bool:
     """Return True if a point lies inside an xyxy box."""
     return box[0] <= point_x <= box[2] and box[1] <= point_y <= box[3]
-
-
-def _mask_to_bbox(mask, fallback_box=None) -> tuple[int, int, int, int]:
-    """Convert a binary mask to an xyxy bbox, falling back when empty."""
-    x, y, w, h = cv2.boundingRect((np.asarray(mask) > 0).view(np.uint8))
-    if w == 0 or h == 0:
-        if fallback_box is None:
-            return (0, 0, 0, 0)
-        x0_f, y0_f, x1_f, y1_f = (
-            fallback_box.tolist() if hasattr(fallback_box, "tolist") else fallback_box
-        )
-        return (
-            round(x0_f),
-            round(y0_f),
-            round(x1_f),
-            round(y1_f),
-        )
-
-    return (x, y, x + w, y + h)
 
 
 def _text_box_meaningfully_matches_box(t_box, b_box) -> bool:
@@ -109,90 +90,6 @@ def _get_text_box_corners(t_box) -> list[tuple[float, float]]:
         (x0, y1),
         (x1, y1),
     ]
-
-
-def _expand_boxes_with_osb_text(
-    image_cv,
-    image_pil,
-    primary_boxes: torch.Tensor,
-    cache,
-    model_manager,
-    device,
-    confidence: float,
-    hf_token: str,
-    verbose: bool,
-):
-    """Expand speech-bubble boxes to fully contain detected OSB text boxes."""
-    if primary_boxes is None or len(primary_boxes) == 0:
-        return primary_boxes
-
-    try:
-        model_path = str(model_manager.model_paths[ModelType.YOLO_OSBTEXT])
-        cache_key = cache.get_yolo_cache_key(image_pil, model_path, confidence)
-        cached = cache.get_yolo_detection(cache_key)
-
-        if cached is not None:
-            _, osb_boxes, _ = cached
-        else:
-            osb_model = model_manager.load_yolo_osbtext(token=hf_token)
-            osb_results = osb_model(
-                image_cv,
-                conf=confidence,
-                device=device,
-                verbose=False,
-                imgsz=640,
-            )[0]
-            osb_boxes = (
-                osb_results.boxes.xyxy
-                if osb_results.boxes is not None
-                else torch.tensor([])
-            )
-            osb_confs = (
-                osb_results.boxes.conf
-                if osb_results.boxes is not None
-                else torch.tensor([])
-            )
-            cache.set_yolo_detection(cache_key, (osb_results, osb_boxes, osb_confs))
-
-        if osb_boxes is None or len(osb_boxes) == 0:
-            return primary_boxes
-
-        pb_np = primary_boxes.detach().cpu().numpy()
-        osb_np = osb_boxes.detach().cpu().numpy()
-
-        for t_box in osb_np:
-            best_idx = None
-            best_intersection = 0.0
-
-            for i, b_box in enumerate(pb_np):
-                intersection = _box_intersection_area(t_box, b_box)
-                if intersection > best_intersection:
-                    best_intersection = intersection
-                    best_idx = i
-
-            if best_idx is None or best_intersection <= 0.0:
-                continue
-
-            if not _text_box_meaningfully_matches_box(t_box, pb_np[best_idx]):
-                continue
-
-            if _box_contains(t_box, pb_np[best_idx]):
-                continue
-
-            b = pb_np[best_idx]
-            pb_np[best_idx] = [
-                min(b[0], t_box[0]),
-                min(b[1], t_box[1]),
-                max(b[2], t_box[2]),
-                max(b[3], t_box[3]),
-            ]
-
-        return torch.tensor(
-            pb_np, device=primary_boxes.device, dtype=primary_boxes.dtype
-        )
-    except Exception as e:
-        log_message(f"OSB text verification skipped: {e}", verbose=verbose)
-        return primary_boxes
 
 
 def _calculate_ioa(box_inner, box_outer):
@@ -291,25 +188,6 @@ def _remove_contained_boxes(
     return boxes[keep], kept_indices
 
 
-def _get_cached_osb_text_boxes(cache, model_manager, image_pil, confidence):
-    """Retrieve cached OSB text boxes as a numpy array, or None if unavailable."""
-    try:
-        model_path = str(model_manager.model_paths[ModelType.YOLO_OSBTEXT])
-        cache_key = cache.get_yolo_cache_key(image_pil, model_path, confidence)
-        cached = cache.get_yolo_detection(cache_key)
-        if cached is not None:
-            _, osb_boxes, _ = cached
-            if osb_boxes is not None and len(osb_boxes) > 0:
-                return (
-                    osb_boxes.detach().cpu().numpy()
-                    if hasattr(osb_boxes, "detach")
-                    else np.asarray(osb_boxes)
-                )
-    except Exception:
-        pass
-    return None
-
-
 def _match_text_boxes_to_bubbles(osb_text_boxes, boxes):
     """Associate each OSB text box with the bubble box it overlaps most.
 
@@ -342,7 +220,7 @@ def _categorize_detections(primary_boxes, secondary_boxes, ioa_threshold=IOA_THR
     """Categorize detections into simple and conjoined bubbles.
 
     Args:
-        primary_boxes: Tensor of primary YOLO detection boxes (N, 4)
+        primary_boxes: Tensor of primary detection boxes (N, 4)
         secondary_boxes: Tensor of secondary RT-DETR detection boxes (M, 4)
         ioa_threshold: Threshold for determining if a secondary box is contained in a primary box
 
@@ -402,7 +280,7 @@ def _detect_overlapping_primaries(
     verbose=False,
 ):
     """Detect primary boxes that significantly overlap each other, indicating
-    the primary YOLO model split a conjoined bubble into per-section bboxes.
+    the primary detector split a conjoined bubble into per-section bboxes.
 
     Uses union-find for transitive grouping (A↔B + B↔C → {A,B,C}).
 
@@ -474,7 +352,7 @@ def _process_simple_bubbles(
 
     Args:
         image: PIL Image
-        primary_boxes: Tensor of primary YOLO detection boxes
+        primary_boxes: Tensor of primary detection boxes
         simple_indices: List of indices for simple bubbles
         processor: SAM2 processor
         sam_model: SAM2 model
@@ -505,55 +383,18 @@ def _process_simple_bubbles(
     return [mask for mask in simple_masks_np]
 
 
-def _fallback_to_yolo_mask(primary_results, i, mask_type="points"):
-    """Extract YOLO mask as fallback when SAM2 fails.
-
-    Args:
-        primary_results: YOLO detection results
-        i: Detection index
-        mask_type: Type of mask to extract ("points" or "binary")
-
-    Returns:
-        Mask data or None if extraction fails
-    """
-    if getattr(primary_results, "masks", None) is None:
+def _extract_layout_mask(primary_layout: LayoutDetections | None, i: int):
+    """Extract a 0/255 uint8 segmentation mask from RF-DETR layout results."""
+    if primary_layout is None or primary_layout.masks is None:
         return None
 
     try:
-        masks = primary_results.masks
-        if len(masks) <= i:
+        if i < 0 or i >= len(primary_layout.masks):
             return None
-
-        if mask_type == "points":
-            mask_points = masks[i].xy[0]
-            return (
-                mask_points.tolist() if hasattr(mask_points, "tolist") else mask_points
-            )
-        elif mask_type == "binary":
-            mask_tensor = masks.data[i]
-            orig_h, orig_w = primary_results.orig_shape
-
-            # Only interpolate if the mask doesn't already match the original shape (e.g. if retina_masks=False)
-            if mask_tensor.shape[-2:] != (orig_h, orig_w):
-                mask_tensor = (
-                    torch.nn.functional.interpolate(
-                        mask_tensor.float().unsqueeze(0).unsqueeze(0),
-                        size=(orig_h, orig_w),
-                        mode="bilinear",
-                        align_corners=False,
-                    )
-                    .squeeze(0)
-                    .squeeze(0)
-                )
-
-            binary_mask = (mask_tensor > SAM_MASK_THRESHOLD).cpu().numpy()
-            return binary_mask.astype(np.uint8) * 255
-        else:
-            return None
-
+        return np.asarray(primary_layout.masks[i], dtype=np.uint8) * 255
     except (IndexError, AttributeError) as e:
         log_message(
-            f"Could not extract YOLO mask for detection {i}: {e}",
+            f"Could not extract RF-DETR mask for detection {i}: {e}",
             always_print=True,
         )
         return None
@@ -1041,7 +882,7 @@ def _split_conjoined_mask(
 
     if overlap_count > 0:
         log_message(
-            f"Resolved {overlap_count} YOLO conjoined overlap zone(s)",
+            f"Resolved {overlap_count} conjoined overlap zone(s)",
             verbose=verbose,
         )
 
@@ -1051,21 +892,16 @@ def _split_conjoined_mask(
 def _get_detection_metadata(
     source: str,
     orig_idx: int,
-    primary_results,
-    primary_model,
+    primary_layout: LayoutDetections | None,
     secondary_results,
     conjoined_confidence: float,
 ):
     """Return confidence/class metadata for a detection source."""
-    if (
-        source == "primary"
-        and primary_results is not None
-        and len(primary_results.boxes) > 0
-    ):
-        safe_idx = min(orig_idx, len(primary_results.boxes.conf) - 1)
-        conf = float(primary_results.boxes.conf[safe_idx])
-        cls_id = int(primary_results.boxes.cls[safe_idx])
-        return conf, primary_model.names[cls_id]
+    if source == "primary" and primary_layout is not None and len(primary_layout) > 0:
+        safe_idx = min(orig_idx, len(primary_layout) - 1)
+        conf = float(primary_layout.confidence[safe_idx])
+        cls_id = int(primary_layout.class_id[safe_idx])
+        return conf, primary_layout.class_name(cls_id)
 
     if (
         source == "secondary"
@@ -1089,8 +925,7 @@ def _build_segmentation_detections(
     primary_boxes,
     grouping_primary_boxes,
     primary_sources,
-    primary_results,
-    primary_model,
+    primary_layout: LayoutDetections | None,
     secondary_boxes,
     secondary_sources,
     secondary_results,
@@ -1113,8 +948,7 @@ def _build_segmentation_detections(
         conf, cls_name = _get_detection_metadata(
             source,
             orig_idx,
-            primary_results,
-            primary_model,
+            primary_layout,
             secondary_results,
             conjoined_confidence,
         )
@@ -1123,7 +957,7 @@ def _build_segmentation_detections(
         if sam_masks is not None and sam_masks[idx] is not None:
             sam_mask = sam_masks[idx]
         elif source == "primary":
-            sam_mask = _fallback_to_yolo_mask(primary_results, orig_idx, "binary")
+            sam_mask = _extract_layout_mask(primary_layout, orig_idx)
 
         if sam_mask is None:
             sam_mask = _build_rect_mask_from_box(box, img_h, img_w)
@@ -1166,9 +1000,7 @@ def _build_segmentation_detections(
         if sam_masks is not None and sam_masks[p_idx] is not None:
             parent_mask = sam_masks[p_idx]
         elif parent_source == "primary":
-            parent_mask = _fallback_to_yolo_mask(
-                primary_results, parent_orig_idx, "binary"
-            )
+            parent_mask = _extract_layout_mask(primary_layout, parent_orig_idx)
 
         if parent_mask is None:
             parent_mask = _build_rect_mask_from_box(parent_box, img_h, img_w)
@@ -1198,8 +1030,7 @@ def _build_segmentation_detections(
             conf, cls_name = _get_detection_metadata(
                 source,
                 orig_idx,
-                primary_results,
-                primary_model,
+                primary_layout,
                 secondary_results,
                 conjoined_confidence,
             )
@@ -1214,11 +1045,26 @@ def _build_segmentation_detections(
             ]
             detections.append(detection)
 
-    # Synthetic conjoined groups (primary-only, no parent YOLO detection)
+    # Synthetic conjoined groups (primary-only, no parent detection)
     for sg in synthetic_conjoined_groups or []:
         parent_mask = sg.get("parent_mask")
         parent_box = sg["parent_box"]
         member_indices = sg["member_indices"]
+
+        if parent_mask is None and primary_layout is not None:
+            union_mask = None
+            for p_idx in member_indices:
+                member_source, member_orig_idx = primary_sources[p_idx]
+                if member_source != "primary":
+                    continue
+                member_mask = _extract_layout_mask(primary_layout, member_orig_idx)
+                if member_mask is not None:
+                    union_mask = (
+                        member_mask
+                        if union_mask is None
+                        else np.maximum(union_mask, member_mask)
+                    )
+            parent_mask = union_mask
 
         if parent_mask is None:
             parent_mask = _build_rect_mask_from_box(parent_box, img_h, img_w)
@@ -1247,8 +1093,7 @@ def _build_segmentation_detections(
             conf, cls_name = _get_detection_metadata(
                 source,
                 orig_idx,
-                primary_results,
-                primary_model,
+                primary_layout,
                 secondary_results,
                 conjoined_confidence,
             )
@@ -1271,55 +1116,70 @@ def _split_secondary_classes(
     secondary_cls,
     secondary_boxes,
     secondary_sources: list,
-    text_free_boxes: list,
 ):
-    """Keep RT-DETR `bubble` boxes, move `text_free` ones into `text_free_boxes`
-    (in place), and drop in-bubble `text_bubble` boxes."""
+    """Extract RT-DETR `bubble` boxes for conjoined splitting and `text_bubble` boxes
+    for text-safe split cuts, ignoring `text_free`."""
     bubble_id = None
-    text_free_id = None
+    text_bubble_id = None
     for cid, cname in names.items():
         if cname == "bubble":
             bubble_id = cid
-        elif cname == "text_free":
-            text_free_id = cid
+        elif cname == "text_bubble":
+            text_bubble_id = cid
 
     filtered_boxes = []
     filtered_sources = []
+    text_bubble_boxes = []
     for i, s_box in enumerate(secondary_boxes):
         _, secondary_idx = secondary_sources[i]
         cls_id = int(secondary_cls[secondary_idx])
-        if text_free_id is not None and cls_id == text_free_id:
-            text_free_boxes.append(s_box.tolist())
+        if text_bubble_id is not None and cls_id == text_bubble_id:
+            text_bubble_boxes.append(s_box.detach().cpu().numpy())
             continue
         if bubble_id is None or cls_id == bubble_id:
             filtered_boxes.append(s_box)
             filtered_sources.append(secondary_sources[i])
 
-    secondary_boxes = (
+    bubble_boxes = (
         torch.stack(filtered_boxes) if filtered_boxes else secondary_boxes[:0]
     )
-    secondary_sources = filtered_sources
-    return secondary_boxes, secondary_sources
+    text_bubble_np = (
+        np.asarray(text_bubble_boxes, dtype=np.float32) if text_bubble_boxes else None
+    )
+    return bubble_boxes, filtered_sources, text_bubble_np
 
 
 def _add_missed_secondary_boxes(
-    primary_boxes, primary_sources: list, secondary_boxes, secondary_sources: list
+    primary_boxes: torch.Tensor,
+    primary_sources: list,
+    secondary_boxes: torch.Tensor,
+    secondary_sources: list,
+    secondary_confs: torch.Tensor | None,
+    narration_boxes: list[list[float]],
+    min_confidence: float,
 ):
-    """Append secondary bubbles that no primary box overlaps (bubbles YOLO missed)."""
+    """Append high-confidence secondary bubbles uncovered by RF-DETR bubbles or narrations."""
     new_boxes = []
     new_box_sources = []
-    primary_boxes_list = primary_boxes.tolist() if len(primary_boxes) > 0 else []
+    existing_boxes = (primary_boxes.tolist() if len(primary_boxes) > 0 else []) + list(
+        narration_boxes
+    )
 
     for i, s_box in enumerate(secondary_boxes):
+        _, orig_idx = secondary_sources[i]
+        if (
+            secondary_confs is not None
+            and float(secondary_confs[orig_idx]) < min_confidence
+        ):
+            continue
+
         s_box_list = s_box.tolist()
-
         is_covered = False
-
-        for p_box_list in primary_boxes_list:
-            ioa_s_in_p = _calculate_ioa(s_box_list, p_box_list)
-            ioa_p_in_s = _calculate_ioa(p_box_list, s_box_list)
-
-            if ioa_s_in_p > IOA_OVERLAP_THRESHOLD or ioa_p_in_s > IOA_OVERLAP_THRESHOLD:
+        for existing in existing_boxes:
+            if (
+                _calculate_ioa(s_box_list, existing) > IOA_OVERLAP_THRESHOLD
+                or _calculate_ioa(existing, s_box_list) > IOA_OVERLAP_THRESHOLD
+            ):
                 is_covered = True
                 break
 
@@ -1329,55 +1189,17 @@ def _add_missed_secondary_boxes(
 
     if new_boxes:
         log_message(
-            f"Found {len(new_boxes)} missed bubbles from secondary model",
+            f"Found {len(new_boxes)} missed bubbles from secondary RT-DETR model",
             always_print=True,
         )
-        new_boxes_tensor = torch.stack(new_boxes)
+        new_boxes_tensor = torch.stack(new_boxes).to(
+            device=primary_boxes.device, dtype=primary_boxes.dtype
+        )
         if len(primary_boxes) > 0:
             primary_boxes = torch.cat((primary_boxes, new_boxes_tensor), dim=0)
         else:
             primary_boxes = new_boxes_tensor
         primary_sources.extend(new_box_sources)
-    return primary_boxes, primary_sources
-
-
-def _drop_text_free_primaries(
-    primary_boxes, primary_sources: list, text_free_boxes: list, osb_enabled: bool
-):
-    """Remove primary boxes that overlap a `text_free` detection (left to OSB)."""
-    indices_to_remove = []
-    primary_boxes_list = primary_boxes.tolist()
-
-    for i, p_box in enumerate(primary_boxes_list):
-        overlaps_text_free = False
-        for tf_box in text_free_boxes:
-            if (
-                _calculate_ioa(p_box, tf_box) > IOA_OVERLAP_THRESHOLD
-                or _calculate_ioa(tf_box, p_box) > IOA_OVERLAP_THRESHOLD
-            ):
-                overlaps_text_free = True
-                break
-
-        if overlaps_text_free:
-            indices_to_remove.append(i)
-
-    if indices_to_remove:
-        action = (
-            "routing to OSB pipeline" if osb_enabled else "discarding (OSB disabled)"
-        )
-        log_message(
-            f"Removing {len(indices_to_remove)} bubbles marked text_free ({action})",
-            always_print=True,
-        )
-        keep_indices = [
-            i for i in range(len(primary_boxes)) if i not in indices_to_remove
-        ]
-        if keep_indices:
-            primary_boxes = primary_boxes[keep_indices]
-            primary_sources = [primary_sources[i] for i in keep_indices]
-        else:
-            primary_boxes = torch.tensor([])
-            primary_sources = []
     return primary_boxes, primary_sources
 
 
@@ -1428,7 +1250,7 @@ def _sam_masks_for_boxes(
     for sg in synthetic_conjoined_groups:
         boxes_to_process.append(sg["parent_box"])
 
-    sam_masks_for_yolo = [None] * len(primary_boxes)
+    sam_masks_for_primary = [None] * len(primary_boxes)
     if boxes_to_process:
         all_boxes_tensor = torch.stack(boxes_to_process)
 
@@ -1480,7 +1302,7 @@ def _sam_masks_for_boxes(
                 clipped_mask = mask_bool.astype(np.uint8) * 255
 
             if i < synth_start_idx:
-                sam_masks_for_yolo[process_indices[i]] = clipped_mask
+                sam_masks_for_primary[process_indices[i]] = clipped_mask
             else:
                 sg_idx = i - synth_start_idx
                 synthetic_conjoined_groups[sg_idx]["parent_mask"] = clipped_mask
@@ -1489,43 +1311,35 @@ def _sam_masks_for_boxes(
             f"Generated {len(all_masks_bool)} primary masks with {sam_model_name}",
             always_print=True,
         )
-    return sam_masks_for_yolo
+    return sam_masks_for_primary
 
 
 def detect_speech_bubbles(
     image_path: Path,
-    model_path,
-    confidence=0.6,
-    verbose=False,
+    confidence: float = 0.45,
+    verbose: bool = False,
     device=None,
-    seg_model: str = "yolo",
+    seg_model: str = "rfdetr",
     conjoined_detection: bool = True,
-    conjoined_confidence=0.35,
+    conjoined_confidence: float = 0.35,
     image_override: Image.Image | None = None,
-    osb_enabled: bool = False,
-    osb_text_verification: bool = False,
-    osb_text_hf_token: str = "",
-    bubble_detector_model: str = "yolo_2",
+    hf_token: str = "",
 ):
-    """Detect speech bubbles using primary YOLO and optional RT-DETR + SAM refinement.
-
-    For conjoined bubbles detected by the secondary RT-DETR model, uses the inner
-    bounding boxes directly and processes each as a separate simple bubble through SAM.
+    """Detect speech bubbles using RF-DETR-Seg 2XL and optional RT-DETR conjoined/fallback + SAM refinement.
 
     Args:
         image_path (Path): Path to the input image
-        model_path (str): Path to the primary YOLO segmentation model
-        confidence (float): Confidence threshold for primary YOLO model detections
+        confidence (float): Confidence threshold for speech bubble detections (also gates RT-DETR fallback rescues)
         verbose (bool): Whether to show detailed processing information
         device (torch.device, optional): The device to run the model on. Autodetects if None.
-        seg_model (str): Segmentation model ("yolo", "sam2", "sam3")
-        conjoined_detection (bool): Whether to enable conjoined bubble detection using secondary RT-DETR model
-        conjoined_confidence (float): Confidence threshold for secondary RT-DETR model (conjoined bubble detection)
-        osb_text_verification (bool): When True, expand bubble boxes to fully cover OSB text detections
-        osb_text_hf_token (str): Optional token for gated model downloads (SAM3, OSB text)
+        seg_model (str): Segmentation model ("rfdetr", "sam2", "sam3")
+        conjoined_detection (bool): Whether to enable secondary RT-DETR for conjoined splitting and missed-bubble fallback
+        conjoined_confidence (float): Confidence threshold for secondary RT-DETR model (conjoined bubble splitting)
+        image_override (Image.Image, optional): PIL Image to use instead of loading from path
+        hf_token (str): Optional Hugging Face token for gated/private model downloads
 
     Returns:
-        tuple[list, list]: (speech bubble detections, text_free boxes from secondary model)
+        tuple[list, list]: (speech bubble detections, narration_block boxes from RF-DETR)
     """
     detections = []
     text_free_boxes: list[list[float]] = []
@@ -1554,40 +1368,42 @@ def detect_speech_bubbles(
     model_manager = get_model_manager()
     cache = get_cache()
     try:
-        primary_model = model_manager.load_yolo_speech_bubble(model_path)
-        log_message(f"Loaded primary YOLO model: {model_path}", verbose=verbose)
-    except Exception as e:
-        raise ModelError(f"Error loading primary model: {e}") from e
-
-    yolo_cache_key = cache.get_yolo_cache_key(image_pil, model_path, confidence)
-    cached_yolo = cache.get_yolo_detection(yolo_cache_key)
-
-    if cached_yolo is not None:
-        log_message("  - Using cached YOLO detections", always_print=True)
-        primary_results, primary_boxes = cached_yolo
-    else:
-        primary_imgsz = 1600 if bubble_detector_model == "yolo_2" else 640
-        primary_results = primary_model(
-            image_cv,
-            conf=confidence,
-            device=_device,
-            verbose=False,
-            imgsz=primary_imgsz,
-            retina_masks=True,
-        )[0]
-        primary_boxes = (
-            primary_results.boxes.xyxy
-            if primary_results.boxes is not None
-            else torch.tensor([])
+        layout = detect_comic_layout(
+            image_pil,
+            model_manager,
+            cache,
+            confidence,
+            token=hf_token or None,
+            verbose=verbose,
         )
-        cache.set_yolo_detection(yolo_cache_key, (primary_results, primary_boxes))
+    except Exception as e:
+        raise ModelError(f"Error running RF-DETR layout detection: {e}") from e
+
+    primary_layout = layout.filter(
+        class_ids=(CLASS_SPEECH_BUBBLE,), min_confidence=confidence
+    )
+    narration_layout = layout.filter(
+        class_ids=(CLASS_NARRATION_BLOCK,), min_confidence=confidence
+    )
+    text_free_boxes = [box.tolist() for box in narration_layout.xyxy]
+
+    if len(primary_layout) > 0:
+        primary_boxes = torch.from_numpy(primary_layout.xyxy).to(
+            device=_device, dtype=torch.float32
+        )
+        primary_confs = torch.from_numpy(primary_layout.confidence).to(
+            device=_device, dtype=torch.float32
+        )
+    else:
+        primary_boxes = torch.empty((0, 4), device=_device, dtype=torch.float32)
+        primary_confs = torch.empty((0,), device=_device, dtype=torch.float32)
 
     primary_sources = [("primary", idx) for idx in range(len(primary_boxes))]
 
     if len(primary_boxes) > 1:
         original_count = len(primary_boxes)
         primary_boxes, keep_indices = _deduplicate_primary_boxes(
-            primary_boxes, primary_results.boxes.conf, IOU_DUPLICATE_THRESHOLD
+            primary_boxes, primary_confs, IOU_DUPLICATE_THRESHOLD
         )
         primary_sources = [primary_sources[idx] for idx in keep_indices]
         if len(primary_boxes) < original_count:
@@ -1607,17 +1423,16 @@ def detect_speech_bubbles(
                 verbose=verbose,
             )
 
-    if len(primary_boxes) == 0:
-        log_message("No detections found", verbose=verbose)
-        return detections, text_free_boxes
-
-    log_message(
-        f"Detected {len(primary_boxes)} speech bubbles with YOLO", always_print=True
-    )
+    if len(primary_boxes) > 0:
+        log_message(
+            f"Detected {len(primary_boxes)} speech bubbles with RF-DETR",
+            always_print=True,
+        )
 
     secondary_boxes = torch.tensor([])
     secondary_sources = []
     secondary_results = None
+    split_text_boxes_np: np.ndarray | None = None
     use_sam = seg_model in ("sam2", "sam3")
     if conjoined_detection:
         try:
@@ -1627,7 +1442,7 @@ def detect_speech_bubbles(
                 verbose=verbose,
             )
 
-            # RT-DETR-v2 (ogkalu) was trained at 640; ignore in-bubble text_bubble class.
+            # RT-DETR-v2 (ogkalu) was trained at 640; handles conjoined splitting + missed-bubble fallback.
             secondary_results = secondary_model(
                 image_cv,
                 conf=conjoined_confidence,
@@ -1635,14 +1450,27 @@ def detect_speech_bubbles(
                 verbose=False,
                 imgsz=640,
             )[0]
-            secondary_boxes = (
+            raw_secondary_boxes = (
                 secondary_results.boxes.xyxy
                 if secondary_results.boxes is not None
                 else torch.tensor([])
             )
-            secondary_sources = [
-                ("secondary", idx) for idx in range(len(secondary_boxes))
+            raw_secondary_sources = [
+                ("secondary", idx) for idx in range(len(raw_secondary_boxes))
             ]
+
+            if len(raw_secondary_boxes) > 0 and hasattr(secondary_model, "names"):
+                secondary_boxes, secondary_sources, split_text_boxes_np = (
+                    _split_secondary_classes(
+                        secondary_model.names,
+                        secondary_results.boxes.cls,
+                        raw_secondary_boxes,
+                        raw_secondary_sources,
+                    )
+                )
+            else:
+                secondary_boxes = raw_secondary_boxes
+                secondary_sources = raw_secondary_sources
 
             if len(secondary_boxes) > 1:
                 orig_sec_count = len(secondary_boxes)
@@ -1655,27 +1483,21 @@ def detect_speech_bubbles(
                         verbose=verbose,
                     )
 
-            # Keep bubble for conjoined processing; collect text_free for OSB; ignore text_bubble.
-            if len(secondary_boxes) > 0 and hasattr(secondary_model, "names"):
-                secondary_boxes, secondary_sources = _split_secondary_classes(
-                    secondary_model.names,
-                    secondary_results.boxes.cls,
+            if len(secondary_boxes) > 0:
+                secondary_confs = (
+                    secondary_results.boxes.conf
+                    if secondary_results is not None
+                    and secondary_results.boxes is not None
+                    else None
+                )
+                primary_boxes, primary_sources = _add_missed_secondary_boxes(
+                    primary_boxes,
+                    primary_sources,
                     secondary_boxes,
                     secondary_sources,
+                    secondary_confs,
                     text_free_boxes,
-                )
-                if len(secondary_boxes) > 0:
-                    primary_boxes, primary_sources = _add_missed_secondary_boxes(
-                        primary_boxes,
-                        primary_sources,
-                        secondary_boxes,
-                        secondary_sources,
-                    )
-
-            # Remove text_free detections (route to OSB if enabled, discard otherwise)
-            if text_free_boxes and len(primary_boxes) > 0:
-                primary_boxes, primary_sources = _drop_text_free_primaries(
-                    primary_boxes, primary_sources, text_free_boxes, osb_enabled
+                    min_confidence=confidence,
                 )
 
         except Exception as e:
@@ -1686,29 +1508,13 @@ def detect_speech_bubbles(
             )
             secondary_boxes = torch.tensor([])
             secondary_sources = []
+            split_text_boxes_np = None
 
     if len(primary_boxes) == 0:
+        log_message("No detections found", verbose=verbose)
         return detections, text_free_boxes
 
     grouping_primary_boxes = primary_boxes.clone()
-
-    osb_text_boxes_np = None
-    if osb_text_verification and len(primary_boxes) > 0:
-        primary_boxes = _expand_boxes_with_osb_text(
-            image_cv,
-            image_pil,
-            primary_boxes,
-            cache,
-            model_manager,
-            _device,
-            confidence,
-            osb_text_hf_token,
-            verbose,
-        )
-        # Retrieve cached OSB text boxes for bisector nudge during overlap resolution
-        osb_text_boxes_np = _get_cached_osb_text_boxes(
-            cache, model_manager, image_pil, confidence
-        )
 
     conjoined_indices = []
     simple_indices = list(range(len(primary_boxes)))
@@ -1733,7 +1539,7 @@ def detect_speech_bubbles(
         )
 
     # Detect primary boxes that overlap each other — likely per-section bboxes
-    # for a conjoined bubble that the primary YOLO failed to capture as one box.
+    # for a conjoined bubble that the primary detector split into separate boxes.
     synthetic_conjoined_groups: list[dict] = []
     if len(simple_indices) > 1:
         synth_groups, simple_indices = _detect_overlapping_primaries(
@@ -1762,8 +1568,7 @@ def detect_speech_bubbles(
             primary_boxes,
             grouping_primary_boxes,
             primary_sources,
-            primary_results,
-            primary_model,
+            primary_layout,
             secondary_boxes,
             secondary_sources,
             secondary_results,
@@ -1772,14 +1577,14 @@ def detect_speech_bubbles(
             img_h,
             img_w,
             conjoined_confidence,
-            osb_text_boxes_np=osb_text_boxes_np,
+            osb_text_boxes_np=split_text_boxes_np,
             verbose=verbose,
             sam_masks=sam_masks,
             synthetic_conjoined_groups=synthetic_conjoined_groups,
         )
 
     if not use_sam:
-        log_message("SAM disabled, using YOLO segmentation masks", verbose=verbose)
+        log_message("SAM disabled, using RF-DETR segmentation masks", verbose=verbose)
         return build_detections(), text_free_boxes
 
     sam_model_name = "SAM 3" if seg_model == "sam3" else "SAM 2.1"
@@ -1802,12 +1607,12 @@ def detect_speech_bubbles(
 
         if seg_model == "sam3":
             processor, sam_model_instance = model_manager.load_sam3(
-                token=osb_text_hf_token, verbose=verbose
+                token=hf_token, verbose=verbose
             )
         else:
             processor, sam_model_instance = model_manager.load_sam2(verbose=verbose)
 
-        sam_masks_for_yolo = _sam_masks_for_boxes(
+        sam_masks_for_primary = _sam_masks_for_boxes(
             image_pil,
             primary_boxes,
             secondary_boxes,
@@ -1822,7 +1627,7 @@ def detect_speech_bubbles(
             sam_model_name,
             verbose,
         )
-        detections = build_detections(sam_masks_for_yolo)
+        detections = build_detections(sam_masks_for_primary)
 
         log_message(
             f"{sam_model_name} segmentation completed successfully", verbose=verbose
@@ -1831,7 +1636,7 @@ def detect_speech_bubbles(
 
     except Exception as e:
         log_message(
-            f"{sam_model_name} segmentation failed: {e}. Falling back to YOLO segmentation masks.",
+            f"{sam_model_name} segmentation failed: {e}. Falling back to RF-DETR segmentation masks.",
             always_print=True,
         )
         detections = build_detections()
@@ -1846,26 +1651,26 @@ def detect_speech_bubbles(
 
 def detect_panels(
     image_path: Path,
-    confidence: float = 0.25,
+    confidence: float = 0.45,
     device=None,
-    verbose=False,
+    verbose: bool = False,
     image_override: Image.Image | None = None,
+    hf_token: str = "",
 ) -> list[tuple[int, int, int, int]]:
-    """Detect manga/comic panels using YOLO model.
+    """Detect manga/comic panels using the RF-DETR layout model (`frame` class).
 
     Args:
         image_path (Path): Path to the input image
-        confidence (float): Confidence threshold for panel YOLO detections
-        device (torch.device, optional): The device to run the model on. Autodetects if None.
+        confidence (float): Confidence threshold for panel detections
+        device (torch.device, optional): Unused (model manager owns device); kept for call clarity.
         verbose (bool): Whether to show detailed processing information
         image_override (Image.Image, optional): PIL Image to use instead of loading from path
+        hf_token (str): Optional Hugging Face token for private model downloads
 
     Returns:
         list: List of tuples (x1, y1, x2, y2) representing panel bounding boxes.
-              Only includes detections with class "frame".
     """
-    _device = device if device is not None else get_best_device()
-
+    del device
     try:
         if image_override is not None:
             image_pil = (
@@ -1873,7 +1678,6 @@ def detect_panels(
                 if image_override.mode == "RGB"
                 else image_override.convert("RGB")
             )
-            image_cv = cv2.cvtColor(np.array(image_pil), cv2.COLOR_RGB2BGR)
         else:
             image_cv = cv2.imread(str(image_path))
             if image_cv is None:
@@ -1881,60 +1685,46 @@ def detect_panels(
             image_pil = Image.fromarray(cv2.cvtColor(image_cv, cv2.COLOR_BGR2RGB))
         log_message(
             f"Processing image for panel detection: {image_path.name if image_path else 'override'} "
-            f"({image_cv.shape[1]}x{image_cv.shape[0]})",
+            f"({image_pil.width}x{image_pil.height})",
             verbose=verbose,
         )
     except Exception as e:
         raise ImageProcessingError(f"Error loading image: {e}") from e
 
     model_manager = get_model_manager()
+    cache = get_cache()
     try:
-        panel_model = model_manager.load_yolo_panel(verbose=verbose)
-    except Exception as e:
-        raise ModelError(f"Error loading panel model: {e}") from e
-
-    try:
-        results = panel_model(
-            image_cv,
-            conf=confidence,
-            device=_device,
-            verbose=False,
-            imgsz=640,
-        )[0]
-        boxes = results.boxes.xyxy if results.boxes is not None else torch.tensor([])
-        classes = results.boxes.cls if results.boxes is not None else torch.tensor([])
-
-        if len(boxes) == 0:
+        layout = detect_comic_layout(
+            image_pil,
+            model_manager,
+            cache,
+            confidence,
+            token=hf_token or None,
+            verbose=verbose,
+        )
+        frames = layout.filter(class_ids=(CLASS_FRAME,), min_confidence=confidence)
+        if len(frames) == 0:
             log_message("No panels detected", verbose=verbose)
             return []
 
-        # Panels are the "frame" class
-        frame_class_id = None
-        if hasattr(panel_model, "names"):
-            for class_id, class_name in panel_model.names.items():
-                if class_name.lower() == "frame":
-                    frame_class_id = class_id
-                    break
-
-        panel_boxes = []
-        for i, box in enumerate(boxes):
-            # If we found a frame class ID, only include detections of that class
-            # Otherwise, include all detections (fallback)
-            if frame_class_id is not None and int(classes[i]) != frame_class_id:
-                continue
-
-            x0_f, y0_f, x1_f, y1_f = box.tolist()
-            panel_boxes.append(
-                (
-                    round(x0_f),
-                    round(y0_f),
-                    round(x1_f),
-                    round(y1_f),
-                )
+        frame_boxes = frames.xyxy
+        if len(frame_boxes) > 1:
+            deduped, _ = _deduplicate_primary_boxes(
+                torch.from_numpy(frame_boxes),
+                torch.from_numpy(frames.confidence),
+                IOU_DUPLICATE_THRESHOLD,
             )
+            frame_boxes = deduped.numpy()
 
-        return panel_boxes
-
+        return [
+            (
+                round(float(box[0])),
+                round(float(box[1])),
+                round(float(box[2])),
+                round(float(box[3])),
+            )
+            for box in frame_boxes
+        ]
     except Exception as e:
         log_message(
             f"Panel detection failed: {e}. Proceeding without panel information.",

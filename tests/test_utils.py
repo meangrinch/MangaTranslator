@@ -160,9 +160,7 @@ def test_failed_images_retry_back_into_original_run(monkeypatch, tmp_path):
         written.append(Path(output_path).resolve().relative_to(run).as_posix())
 
     monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
-    config = MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu")
-    )
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
     config.translation = replace(config.translation, terminology_memory=True)
     run = (tmp_path / "run").resolve()
 
@@ -220,7 +218,6 @@ def test_page_with_an_empty_bubble_counts_as_failed(
 
     monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
     config = MangaTranslatorConfig(
-        yolo_model_path="model.pt",
         device=torch.device("cpu"),
         parallel_requests=parallel_requests,
     )
@@ -257,7 +254,6 @@ def test_page_failed_for_an_empty_bubble_still_feeds_later_context(
 
     monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
     config = MangaTranslatorConfig(
-        yolo_model_path="model.pt",
         device=torch.device("cpu"),
         parallel_requests=parallel_requests,
         retry_failed_once=False,
@@ -335,9 +331,7 @@ def test_single_worker_batch_runs_pages_in_order_on_the_main_thread(
         kwargs["ocr_texts_out"].append(f"text-{name}")
 
     monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
-    config = MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu"), parallel_requests=1
-    )
+    config = MangaTranslatorConfig(device=torch.device("cpu"), parallel_requests=1)
     config.translation = replace(
         config.translation, terminology_memory=False, previous_context_text_count=2
     )

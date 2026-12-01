@@ -720,18 +720,10 @@ def create_layout(
                             visible=True, elem_classes="settings-group"
                         ) as group_detection:
                             gr.Markdown("### Speech Bubble Detection")
-                            bubble_detector_model = gr.Radio(
-                                choices=["yolo_1", "yolo_2"],
-                                value=saved_settings.get(
-                                    "bubble_detector_model", "yolo_2"
-                                ),
-                                label="Bubble Detector Model",
-                                info=("Primary YOLO model for bubble detection."),
-                            )
                             confidence = gr.Slider(
                                 0.1,
                                 1.0,
-                                value=saved_settings.get("confidence", 0.6),
+                                value=saved_settings.get("confidence", 0.45),
                                 step=0.05,
                                 label="Bubble Confidence Threshold",
                                 info="Lower values detect more bubbles, but potentially include false positives.",
@@ -759,14 +751,14 @@ def create_layout(
                                 value=saved_settings.get("use_panel_sorting", True),
                                 label="Use Panel-aware Sorting",
                                 info=(
-                                    "Use a panel detection YOLO model to group and sort speech bubbles "
+                                    "Use detected panel frames to group and sort speech bubbles "
                                     "within each panel for better reading order accuracy."
                                 ),
                             )
                             panel_confidence = gr.Slider(
                                 0.05,
                                 1.0,
-                                value=saved_settings.get("panel_confidence", 0.25),
+                                value=saved_settings.get("panel_confidence", 0.45),
                                 step=0.05,
                                 label="Panel Confidence Threshold",
                                 info="Increase to filter out false positives, but may miss some panels.",
@@ -775,22 +767,12 @@ def create_layout(
                                 ),
                             )
                             seg_model = gr.Radio(
-                                choices=["sam3", "sam2", "yolo"],
-                                value=saved_settings.get("seg_model", "yolo"),
+                                choices=["sam3", "sam2", "rfdetr"],
+                                value=saved_settings.get("seg_model", "rfdetr"),
                                 label="Segmentation Model",
                                 info=(
                                     "Model to use to segment speech bubbles. "
                                     "SAM 3 requires a HF token (shared with 'OSB Text' section)."
-                                ),
-                            )
-                            osb_text_verification_checkbox = gr.Checkbox(
-                                value=saved_settings.get(
-                                    "use_osb_text_verification", True
-                                ),
-                                label="Use AnimeText YOLO model for Bubble Verification",
-                                info=(
-                                    "Use the AnimeText YOLO model to confirm bubble detections fully cover text. "
-                                    "Requires a Hugging Face token (shared with 'OSB Text' section)."
                                 ),
                             )
                             config_reading_direction = gr.Radio(
@@ -1696,8 +1678,8 @@ def create_layout(
                                 label="HuggingFace Token (Required for certain features)",
                                 type="password",
                                 info=(
-                                    "Required for downloading AnimeText YOLO (required for OSB detection), "
-                                    "Flux.1 Kontext Nunchaku, and/or SAM 3 models from HuggingFace Hub. "
+                                    "Required for downloading gated models (Flux.1 Kontext Nunchaku "
+                                    "and/or SAM 3) from HuggingFace Hub. "
                                     "Can also set via HF_TOKEN env var."
                                 ),
                             )
@@ -1718,7 +1700,7 @@ def create_layout(
                                     0.0,
                                     1.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_confidence", 0.5
+                                        "outside_text_osb_confidence", 0.45
                                     ),
                                     step=0.05,
                                     label="OSB Text Detection Confidence",
@@ -1730,9 +1712,9 @@ def create_layout(
                                     ),
                                     label="Only Target Caption Boxes",
                                     info=(
-                                        "Restricts OSB text detection to 'text_free' "
-                                        "detections from the RT-DETR model (narration-style "
-                                        "text blocks), ignoring stray SFX and other detections."
+                                        "Restricts OSB text detection to 'narration_block' "
+                                        "detections from the RF-DETR layout model (narration-style "
+                                        "text blocks), ignoring SFX text detections."
                                     ),
                                 )
                                 _recovery_interactive = (
@@ -2540,9 +2522,7 @@ def create_layout(
             conjoined_confidence,
             panel_confidence,
             seg_model,
-            bubble_detector_model,
             conjoined_detection_checkbox,
-            osb_text_verification_checkbox,
             use_panel_sorting_checkbox,
             config_reading_direction,
             thresholding_value,
@@ -2688,9 +2668,7 @@ def create_layout(
             conjoined_confidence,
             panel_confidence,
             seg_model,
-            bubble_detector_model,
             conjoined_detection_checkbox,
-            osb_text_verification_checkbox,
             use_panel_sorting_checkbox,
             config_reading_direction,
             thresholding_value,
@@ -2838,9 +2816,7 @@ def create_layout(
             conjoined_confidence,
             panel_confidence,
             seg_model,
-            bubble_detector_model,
             conjoined_detection_checkbox,
-            osb_text_verification_checkbox,
             use_panel_sorting_checkbox,
             thresholding_value,
             use_otsu_threshold,

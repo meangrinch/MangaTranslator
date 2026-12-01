@@ -26,14 +26,12 @@ from utils.model_metadata import (
 class UIDetectionSettings:
     """UI state for detection settings."""
 
-    confidence: float = 0.6
+    confidence: float = 0.45
     conjoined_confidence: float = 0.35
-    panel_confidence: float = 0.25
-    seg_model: str = "yolo"  # "sam3", "sam2", or "yolo"
-    bubble_detector_model: str = "yolo_2"  # "yolo_1" or "yolo_2"
+    panel_confidence: float = 0.45
+    seg_model: str = "rfdetr"  # "sam3", "sam2", or "rfdetr"
     conjoined_detection: bool = True
     use_panel_sorting: bool = True
-    use_osb_text_verification: bool = True
 
 
 @dataclass
@@ -154,7 +152,7 @@ class UIOutsideTextSettings:
     flux_group_regions: bool = False
     flux_preserve_art: bool = True
     flux_residual_diff_threshold: float = 0.15
-    osb_confidence: float = 0.5
+    osb_confidence: float = 0.45
     osb_text_free_only: bool = False
     osb_recover_missed_text: bool = True
     osb_font_dir: str = ""  # Empty = use main font
@@ -263,10 +261,8 @@ class UIConfigState:
             "conjoined_confidence": self.detection.conjoined_confidence,
             "panel_confidence": self.detection.panel_confidence,
             "seg_model": self.detection.seg_model,
-            "bubble_detector_model": self.detection.bubble_detector_model,
             "conjoined_detection": self.detection.conjoined_detection,
             "use_panel_sorting": self.detection.use_panel_sorting,
-            "use_osb_text_verification": self.detection.use_osb_text_verification,
             "reading_direction": self.llm_settings.reading_direction,
             "thresholding_value": self.cleaning.thresholding_value,
             "use_otsu_threshold": self.cleaning.use_otsu_threshold,
@@ -441,20 +437,12 @@ class UIConfigState:
                     "conjoined_confidence", defaults.get("conjoined_confidence", 0.35)
                 ),
                 panel_confidence=data.get(
-                    "panel_confidence", defaults.get("panel_confidence", 0.25)
+                    "panel_confidence", defaults.get("panel_confidence", 0.45)
                 ),
-                seg_model=data.get("seg_model", defaults.get("seg_model", "yolo")),
-                bubble_detector_model=data.get(
-                    "bubble_detector_model",
-                    defaults.get("bubble_detector_model", "yolo_2"),
-                ),
+                seg_model=data.get("seg_model", defaults.get("seg_model", "rfdetr")),
                 conjoined_detection=data.get(
                     "conjoined_detection",
                     defaults.get("conjoined_detection", True),
-                ),
-                use_osb_text_verification=data.get(
-                    "use_osb_text_verification",
-                    defaults.get("use_osb_text_verification", True),
                 ),
                 use_panel_sorting=data.get(
                     "use_panel_sorting",
@@ -543,7 +531,7 @@ class UIConfigState:
                 flux_residual_diff_threshold=data.get(
                     "outside_text_flux_residual_diff_threshold", 0.15
                 ),
-                osb_confidence=data.get("outside_text_osb_confidence", 0.5),
+                osb_confidence=data.get("outside_text_osb_confidence", 0.45),
                 osb_text_free_only=data.get("outside_text_osb_text_free_only", False),
                 osb_recover_missed_text=data.get(
                     "outside_text_osb_recover_missed_text", True
@@ -829,7 +817,6 @@ def map_ui_to_backend_config(
 ) -> MangaTranslatorConfig:
     """Maps the UIConfigState to the backend MangaTranslatorConfig."""
 
-    yolo_path = ""
     font_pack_name = ui_state.batch_font_pack if is_batch else ui_state.font_pack
     font_dir_path = fonts_base_dir / font_pack_name if font_pack_name else ""
     input_lang = ui_state.batch_input_language if is_batch else ui_state.input_language
@@ -843,12 +830,8 @@ def map_ui_to_backend_config(
     )
     detection_cfg.conjoined_confidence = ui_state.detection.conjoined_confidence
     detection_cfg.seg_model = ui_state.detection.seg_model
-    detection_cfg.bubble_detector_model = ui_state.detection.bubble_detector_model
     detection_cfg.conjoined_detection = ui_state.detection.conjoined_detection
     detection_cfg.use_panel_sorting = ui_state.detection.use_panel_sorting
-    detection_cfg.use_osb_text_verification = (
-        ui_state.detection.use_osb_text_verification
-    )
 
     cleaning_cfg = CleaningConfig(
         thresholding_value=ui_state.cleaning.thresholding_value,
@@ -1024,7 +1007,6 @@ def map_ui_to_backend_config(
     )
 
     backend_config = MangaTranslatorConfig(
-        yolo_model_path=str(yolo_path),
         verbose=ui_state.general.verbose,
         device=target_device,
         detection=detection_cfg,

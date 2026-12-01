@@ -2,7 +2,7 @@
 Image processing and analysis modules for MangaTranslator.
 
 This subpackage contains modules for:
-- Speech bubble detection (YOLO, SAM)
+- Speech bubble, panel, and layout detection (RF-DETR-Seg, RT-DETR-v2, SAM)
 - OCR text detection outside bubbles
 - Image cleaning and preprocessing
 - Inpainting for text removal

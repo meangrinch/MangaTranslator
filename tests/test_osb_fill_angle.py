@@ -21,7 +21,7 @@ def _page():
 
 
 def _work(page):
-    config = MangaTranslatorConfig(yolo_model_path="unused.pt")
+    config = MangaTranslatorConfig()
     config.device = torch.device("cpu")
     config.outside_text.enabled = True
     config.outside_text.inpainting_method = "opencv"

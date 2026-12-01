@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import cv2
@@ -77,15 +78,40 @@ class RTDetrYOLOAdapter:
             processor_kwargs["size"] = {"height": size, "width": size}
 
         inputs = self.processor(**processor_kwargs)
-        inputs = {k: v.to(run_device) for k, v in inputs.items()}
+        model_dtype = getattr(self.model, "dtype", None)
+        if not isinstance(model_dtype, torch.dtype):
+            model_dtype = None
+        inputs = {
+            k: (
+                v.to(device=run_device, dtype=model_dtype)
+                if model_dtype is not None and v.is_floating_point()
+                else v.to(run_device)
+            )
+            for k, v in inputs.items()
+        }
 
         was_training = self.model.training
         self.model.eval()
         try:
             with torch.inference_mode():
                 outputs = self.model(**inputs)
+                post_outputs = outputs
+                logits = getattr(outputs, "logits", None)
+                pred_boxes = getattr(outputs, "pred_boxes", None)
+                if (
+                    isinstance(logits, torch.Tensor)
+                    and isinstance(pred_boxes, torch.Tensor)
+                    and (
+                        logits.dtype != torch.float32
+                        or pred_boxes.dtype != torch.float32
+                    )
+                ):
+                    post_outputs = SimpleNamespace(
+                        logits=logits.float(),
+                        pred_boxes=pred_boxes.float(),
+                    )
                 results = self.processor.post_process_object_detection(
-                    outputs,
+                    post_outputs,
                     threshold=float(conf),
                     target_sizes=[(orig_h, orig_w)],
                     use_focal_loss=bool(

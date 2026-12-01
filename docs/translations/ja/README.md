@@ -54,7 +54,6 @@ MLモデルを活用してマンガ、Webtoon（Manhwa）、中国漫画（Manhu
 ### 2. 設定
 
 - **プロバイダー：** Web UIの Config → Translation 画面でLLMプロバイダー（Google、OpenAI、Anthropic、DeepSeekなど）を選択してAPIキーを入力するか、ローカルのOpenAI互換エンドポイント（llama.cppなど）を使用します。「Save Config」をクリックするとAPIキーや設定がセッションを越えて保持されます。
-- **吹き出し外テキスト（任意）：** Config → OSB Text 画面で [deepghs/AnimeText_yolo](https://huggingface.co/deepghs/AnimeText_yolo) へのアクセス権を持つHugging Faceトークンを設定します。
 - **環境変数：** Web UIとCLIの両方で利用できるよう、環境変数（`GEMINI_API_KEY`、`HF_TOKEN` など）に認証情報を設定することも可能です。
 
 *詳細については [設定](CONFIGURATION.md) を参照してください。*
@@ -79,7 +78,7 @@ MLモデルを活用してマンガ、Webtoon（Manhwa）、中国漫画（Manhu
 - **自動化**：ワンクリック翻訳、手動操作は不要
 - **インターフェース**：Web UI (Gradio) および CLI
 - **処理**：フォルダ構造を保持した単一画像、フォルダ、ZIP/CBZアーカイブのバッチ処理
-- **検出**：吹き出しおよび吹き出し外テキストの検出（YOLO、SAM 2.1/3）
+- **検出**：吹き出し・コマ・吹き出し外テキストの検出（RF-DETR-Seg、RT-DETR-v2、SAM 2.1/3）
 - **消去**：吹き出し内および背景テキストのインペインティング消去（Fibo 2.0、FLUX.3 Image Klein、Qwen-Image 2.1、FLUX.2 Klein、FLUX.1 Kontext、LaMa、またはOpenCV）
 - **翻訳**：60以上の言語に対応したOCRと翻訳（クラウドAPIまたはローカルLLM）
 - **描画**：文字揃え、自動改行、カスタムフォントパックに対応したカスタムテキストレンダリング
@@ -119,10 +118,7 @@ MangaTranslatorはオープンソースで無料です。作業時間の短縮�
 <details>
 <summary><b>MLモデルと関連ライブラリ</b></summary>
 
-- YOLOv8m Speech Bubble Detector: [kitsumed](https://huggingface.co/kitsumed/yolov8m_seg-speech-bubble)
-- Manga109 Speech Bubble Detector: [huyvux3005](https://huggingface.co/huyvux3005/manga109-segmentation-bubble)
-- Manga109 YOLO: [deepghs](https://huggingface.co/deepghs/manga109_yolo)
-- AnimeText YOLO: [deepghs](https://huggingface.co/deepghs/AnimeText_yolo)
+- RF-DETR-Seg 2XLarge Comic Layout: [meangrinch](https://huggingface.co/meangrinch/rfdetr-seg-2xlarge-comic-layout)
 - Comic Text and Bubble Detector RT-DETR-v2: [ogkalu](https://huggingface.co/ogkalu/comic-text-and-bubble-detector)
 - SAM 2.1: [Meta AI](https://huggingface.co/facebook/sam2.1-hiera-large)
 - SAM 3: [Meta AI](https://huggingface.co/facebook/sam3)

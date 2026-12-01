@@ -41,14 +41,12 @@ def env_api_key(provider: str) -> str:
 class DetectionConfig:
     """Configuration for speech bubble detection."""
 
-    confidence: float = 0.6
+    confidence: float = 0.45
     conjoined_confidence: float = 0.35
-    panel_confidence: float = 0.25
-    seg_model: str = "yolo"  # "sam3", "sam2", or "yolo"
-    bubble_detector_model: str = "yolo_2"  # "yolo_1" or "yolo_2"
+    panel_confidence: float = 0.45
+    seg_model: str = "rfdetr"  # "sam3", "sam2", or "rfdetr"
     conjoined_detection: bool = True
     use_panel_sorting: bool = True
-    use_osb_text_verification: bool = True
 
 
 @dataclass
@@ -169,7 +167,7 @@ class OutsideTextConfig:
     page_filter_min_area_ratio: float = 0.05
     min_area_ignore_ratio: float = 0.0
     seed: int = 1  # -1 = random
-    # Gated downloads: AnimeText YOLO (OSB detection), SAM 3, Flux.1 Kontext Nunchaku
+    # Gated/private downloads: RF-DETR layout (while private), SAM 3, Flux.1 Kontext Nunchaku
     huggingface_token: str = ""
     # flux_klein_9b, flux_klein_4b, flux_kontext, flux3_klein, fibo2_edit_turbo,
     # qwen_image_2_1_turbo, lama_manga, opencv, none
@@ -189,8 +187,8 @@ class OutsideTextConfig:
     # Paste edit-model redraws only over the letters, keeping the art around them
     flux_preserve_art: bool = True
     flux_residual_diff_threshold: float = 0.15
-    osb_confidence: float = 0.5
-    osb_text_free_only: bool = False  # Use the RT-DETR text_free class as OSB source
+    osb_confidence: float = 0.45
+    osb_text_free_only: bool = False  # Target RF-DETR narration_block detections only
     # Add text the OSB model missed: letters the text segmentation model finds outside
     # bubbles and OSB boxes, kept where the OSB model confirms them on crops
     osb_recover_missed_text: bool = True
@@ -235,7 +233,6 @@ class OutputConfig:
 class MangaTranslatorConfig:
     """Main configuration for the MangaTranslator pipeline."""
 
-    yolo_model_path: str
     detection: DetectionConfig = field(default_factory=DetectionConfig)
     cleaning: CleaningConfig = field(default_factory=CleaningConfig)
     translation: TranslationConfig = field(default_factory=TranslationConfig)

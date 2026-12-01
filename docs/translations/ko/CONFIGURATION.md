@@ -42,15 +42,14 @@
 
 ---
 
-## 말풍선 외부 텍스트 설정 (선택 사항)
+## Hugging Face 토큰 설정 (선택 사항)
 
-OSB(말풍선 외부) 텍스트 파이프라인을 사용하려면 게이트된 저장소에 대한 읽기 접근 권한이 있는 Hugging Face 토큰을 생성하세요:
+게이트된 모델(Nunchaku 백엔드를 통한 FLUX.1 Kontext 또는 SAM 3)을 사용하는 경우에만 필요합니다. 게이트된 저장소에 대한 읽기 접근 권한이 있는 Hugging Face 토큰을 생성하세요:
 
 1. [Hugging Face](https://huggingface.co/)에 로그인
 2. 다음 저장소에서 이용 약관 동의:
-   - [AnimeText_yolo](https://huggingface.co/deepghs/AnimeText_yolo)
-   - [FLUX.1 Kontext (dev)](https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev) (선택 사항, Nunchaku 백엔드를 통해 FLUX.1 Kontext를 사용하는 경우)
-   - [SAM 3](https://huggingface.co/facebook/sam3) (선택 사항, SAM 3을 사용하는 경우)
+   - [FLUX.1 Kontext (dev)](https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev) (Nunchaku 백엔드를 통해 FLUX.1 Kontext를 사용하는 경우)
+   - [SAM 3](https://huggingface.co/facebook/sam3) (SAM 3을 사용하는 경우)
 3. Hugging Face Settings에서 "Read access to contents of public gated repos" 권한이 있는 액세스 토큰 생성
 4. MangaTranslator에 토큰 추가:
    - Web UI: Config에서 `hf_token` 설정 후 Save Config 클릭

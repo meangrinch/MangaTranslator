@@ -142,7 +142,7 @@ def translate_manga_logic(
         image: Input image (path or PIL object).
         config: The main configuration object.
         selected_font_pack_name: Name of the font pack directory.
-        models_dir: Path to the directory containing YOLO models.
+        models_dir: Path to the directory containing models.
         fonts_base_dir: Path to the base directory containing font pack subdirectories.
         output_base_dir: Base directory to save the output image.
         cancellation_manager: Optional manager to handle cancellation.
@@ -169,14 +169,12 @@ def translate_manga_logic(
         min_font_size=config.rendering.min_font_size,
         line_spacing_mult=config.rendering.line_spacing_mult,
     )
-    yolo_model_path, font_dir_path = validate_core_inputs(
+    font_dir_path = validate_core_inputs(
         translation_cfg=config.translation,
         rendering_cfg=rendering_cfg_for_val,
         models_dir=models_dir,
         fonts_base_dir=fonts_base_dir,
-        bubble_detector_model=config.detection.bubble_detector_model,
     )
-    config.yolo_model_path = str(yolo_model_path)
     config.rendering.font_dir = str(font_dir_path)
 
     temp_image_path = None
@@ -281,7 +279,7 @@ def process_batch_logic(
             - Dictionary with both "zip" and "files" keys to process both simultaneously (Dict[str, Any])
         config: The main configuration object.
         selected_font_pack_name: Name of the font pack directory.
-        models_dir: Path to the directory containing YOLO models.
+        models_dir: Path to the directory containing models.
         fonts_base_dir: Path to the base directory containing font pack subdirectories.
         output_base_dir: Base directory to save the output images.
         gradio_progress: Optional Gradio Progress object for UI updates.
@@ -314,14 +312,12 @@ def process_batch_logic(
         min_font_size=config.rendering.min_font_size,
         line_spacing_mult=config.rendering.line_spacing_mult,
     )
-    yolo_model_path, font_dir_path = validate_core_inputs(
+    font_dir_path = validate_core_inputs(
         translation_cfg=config.translation,
         rendering_cfg=rendering_cfg_for_val,
         models_dir=models_dir,
         fonts_base_dir=fonts_base_dir,
-        bubble_detector_model=config.detection.bubble_detector_model,
     )
-    config.yolo_model_path = str(yolo_model_path)
     config.rendering.font_dir = str(font_dir_path)
 
     timestamp = time.strftime("%Y%m%d_%H%M%S")

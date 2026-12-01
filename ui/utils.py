@@ -332,7 +332,7 @@ def refresh_models_and_fonts(fonts_base_dir: Path):
 
         font_count = len(font_packs)
         font_text = "1 font pack" if font_count == 1 else f"{font_count} font packs"
-        gr.Info(f"YOLO model auto-detected. Found {font_text}")
+        gr.Info(f"Found {font_text}")
 
         return single_font_result, batch_font_result, osb_font_result
     except Exception as e:

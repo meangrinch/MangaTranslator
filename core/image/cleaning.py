@@ -199,7 +199,7 @@ def _inpaint_colored_bubbles_with_coordinator(
 def _polygon_mask(
     detection: dict[str, Any], img_height: int, img_width: int, verbose: bool
 ) -> np.ndarray | None:
-    """Rasterize a YOLO detection's polygon, or None (logged) when it has no usable one."""
+    """Rasterize a polygon detection mask, or None (logged) when it has no usable one."""
     bbox = detection.get("bbox")
     points_list = detection.get("mask_points")
     if points_list is None or len(points_list) == 0:
@@ -216,12 +216,13 @@ def _polygon_mask(
                 f"Skipping detection {bbox}: invalid mask format", verbose=verbose
             )
             return None
-        yolo_mask = np.zeros((img_height, img_width), dtype=np.uint8)
-        cv2.fillPoly(yolo_mask, [points_int], 255)
-        return _normalize_mask(yolo_mask)
+        polygon_mask = np.zeros((img_height, img_width), dtype=np.uint8)
+        cv2.fillPoly(polygon_mask, [points_int], 255)
+        return _normalize_mask(polygon_mask)
     except Exception as e:
         log_message(
-            f"Error processing YOLO mask for detection {bbox}: {e}", always_print=True
+            f"Error processing polygon mask for detection {bbox}: {e}",
+            always_print=True,
         )
         return None
 
@@ -312,7 +313,7 @@ def process_single_bubble(
     Process a single speech bubble mask to extract text regions and determine fill color.
 
     Args:
-        base_mask (numpy.ndarray): The base mask (SAM or YOLO) for the bubble
+        base_mask (numpy.ndarray): The base segmentation mask for the bubble
         img_gray (numpy.ndarray): Grayscale image
         img_height (int): Image height
         img_width (int): Image width
@@ -670,7 +671,7 @@ def process_single_bubble(
 
     except Exception as e:
         log_message(
-            f"Failed to process {'SAM' if is_sam else 'YOLO'} mask for {detection_bbox}",
+            f"Failed to process {'segmentation' if is_sam else 'polygon'} mask for {detection_bbox}",
             always_print=True,
         )
         raise CleaningError("Failed to process bubble mask") from e
@@ -678,8 +679,7 @@ def process_single_bubble(
 
 def clean_speech_bubbles(
     image_input: str | Path | Image.Image,
-    model_path,
-    confidence=0.6,
+    confidence: float = 0.45,
     pre_computed_detections=None,
     device=None,
     thresholding_value: int = 200,
@@ -687,15 +687,13 @@ def clean_speech_bubbles(
     roi_shrink_px: int = 5,
     verbose: bool = False,
     processing_scale: float = 1.0,
-    conjoined_confidence=0.35,
+    conjoined_confidence: float = 0.35,
     auto_threshold: bool = False,
     inpaint_colored_bubbles: bool = False,
     flux_hf_token: str = "",
     flux_num_inference_steps: int = 4,
     flux_residual_diff_threshold: float = 0.15,
     flux_seed: int = 1,
-    osb_text_verification: bool = False,
-    osb_text_hf_token: str = "",
     inpaint_method: str = "flux_kontext",
     flux_backend: str = "sdnq",
     flux_low_vram: bool = False,
@@ -705,17 +703,15 @@ def clean_speech_bubbles(
     flux_sdcpp_text_encoder_quant: str = "",
     flux_luminance_correction: bool = True,
     flux_upscale_small_crops: bool = True,
-    bubble_detector_model: str = "yolo_2",
     request_coordinator: Any | None = None,
     flux_preserve_art: bool = True,
     glyph_map: PageGlyphMap | None = None,
 ):
     """
-    Clean speech bubbles using YOLO/SAM masks and optional Flux inpainting for colored bubbles.
+    Clean speech bubbles using RF-DETR/SAM masks and optional Flux inpainting for colored bubbles.
 
     Args:
         image_input (str, Path, or PIL.Image.Image): Path to input image or a PIL Image object.
-        model_path (str): Path to YOLO model.
         confidence (float): Confidence threshold for detections.
         pre_computed_detections (list, optional): Pre-computed detections from previous call.
         device (torch.device, optional): The device to run detection model on if needed.
@@ -726,12 +722,10 @@ def clean_speech_bubbles(
                                (ignored when use_otsu_threshold is set).
         roi_shrink_px (int): Number of pixels to shrink the ROI inwards before identification/fill.
         inpaint_colored_bubbles (bool): If True, detect non-solid background bubbles and inpaint text with Flux.
-        flux_hf_token (str): Hugging Face token for Flux downloads (shared with outside-text removal).
+        flux_hf_token (str): Hugging Face token for Flux/private model downloads (shared with outside-text removal).
         flux_num_inference_steps (int): Flux denoising steps for colored bubble inpainting.
         flux_residual_diff_threshold (float): Flux residual diff threshold for caching.
         flux_seed (int): Seed for Flux; -1 enables random per run.
-        osb_text_verification (bool): When True, expand bubble boxes to fully cover OSB text detections.
-        osb_text_hf_token (str): Optional token for OSB text model downloads.
         flux_preserve_art (bool): Paste edit-model redraws of colored bubbles only over
             the letters of `glyph_map`.
         glyph_map: Text map of the original page. Letters the fill leaves uncovered are
@@ -770,14 +764,11 @@ def clean_speech_bubbles(
             detections = pre_computed_detections
         elif image_path is not None:
             detection_result = detect_speech_bubbles(
-                image_path,
-                model_path,
-                confidence,
+                Path(image_path),
+                confidence=confidence,
                 device=device,
                 conjoined_confidence=conjoined_confidence,
-                osb_text_verification=osb_text_verification,
-                osb_text_hf_token=osb_text_hf_token,
-                bubble_detector_model=bubble_detector_model,
+                hf_token=flux_hf_token,
             )
             detections = (
                 detection_result[0]
@@ -885,7 +876,7 @@ def clean_speech_bubbles(
                     )
                 if not retry_res:
                     log_message(
-                        f"Error processing {'SAM' if is_sam_mask else 'YOLO'} mask "
+                        f"Error processing {'segmentation' if is_sam_mask else 'polygon'} mask "
                         f"for detection {bbox}: {e}",
                         always_print=True,
                     )

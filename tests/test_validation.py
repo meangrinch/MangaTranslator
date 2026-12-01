@@ -17,9 +17,7 @@ from utils.exceptions import ValidationError
 
 
 def _config(**kwargs):
-    return MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu"), **kwargs
-    )
+    return MangaTranslatorConfig(device=torch.device("cpu"), **kwargs)
 
 
 def test_clamp_settings_dict():
@@ -138,12 +136,8 @@ def dirs(tmp_path):
 
 def test_validate_core_inputs_ok(dirs):
     models, fonts = dirs
-    yolo, font_dir = validate_core_inputs(
+    font_dir = validate_core_inputs(
         TranslationConfig(), RenderingConfig(font_dir="Pack"), models, fonts
-    )
-    assert (
-        yolo
-        == (models / "detection" / "yolo" / "manga109-segmentation-bubble.pt").resolve()
     )
     assert font_dir == (fonts / "Pack").resolve()
 

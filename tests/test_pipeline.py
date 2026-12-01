@@ -7,7 +7,7 @@ from utils.exceptions import CancellationError, TranslationError
 
 
 def _config() -> MangaTranslatorConfig:
-    return MangaTranslatorConfig(yolo_model_path="model.pt", device=torch.device("cpu"))
+    return MangaTranslatorConfig(device=torch.device("cpu"))
 
 
 def test_non_critical_translation_error_surfaces_root_cause():

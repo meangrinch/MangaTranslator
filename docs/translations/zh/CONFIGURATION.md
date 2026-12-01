@@ -42,15 +42,14 @@
 
 ---
 
-## 对话框外文本设置（可选）
+## Hugging Face 令牌设置（可选）
 
-如需使用对话框外（OSB）文本处理管线，请创建具有受门控仓库读取权限的 Hugging Face 令牌：
+仅在使用受门控模型（通过 Nunchaku 后端使用 FLUX.1 Kontext 或使用 SAM 3）时需要。请创建具有受门控仓库读取权限的 Hugging Face 令牌：
 
 1. 登录 [Hugging Face](https://huggingface.co/)
 2. 在以下页面接受许可协议：
-   - [AnimeText_yolo](https://huggingface.co/deepghs/AnimeText_yolo)
-   - [FLUX.1 Kontext (dev)](https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev)（可选，如果通过 Nunchaku 后端使用 FLUX.1 Kontext）
-   - [SAM 3](https://huggingface.co/facebook/sam3)（可选，如果使用 SAM 3）
+   - [FLUX.1 Kontext (dev)](https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev)（如果通过 Nunchaku 后端使用 FLUX.1 Kontext）
+   - [SAM 3](https://huggingface.co/facebook/sam3)（如果使用 SAM 3）
 3. 在 Hugging Face 设置中，创建一个具有 "Read access to contents of public gated repos" 权限的访问令牌
 4. 将令牌添加到 MangaTranslator：
    - Web UI：在 Config 中设置 `hf_token` 并点击 Save Config

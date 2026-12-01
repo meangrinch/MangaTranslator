@@ -37,7 +37,6 @@ def _resolve(
     if glyph is None:
         gray[mask == 255] = 255
     config = MangaTranslatorConfig(
-        yolo_model_path="model.pt",
         device=torch.device("cpu"),
         translation=TranslationConfig(input_language=input_language),
         rendering=RenderingConfig(auto_font_size=auto_font_size),

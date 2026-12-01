@@ -1,7 +1,6 @@
 from pathlib import Path
 
 from core.ml.model_manager import ModelType, get_model_manager, migrate_model_dirs
-from core.validation import autodetect_yolo_model_path
 
 OLD_LAYOUT_FILES = {
     "flux/CACHEDIR.TAG": "inpainting/diffusers/CACHEDIR.TAG",
@@ -9,7 +8,6 @@ OLD_LAYOUT_FILES = {
     "flux/sdcpp/flux2-vae.safetensors": "inpainting/sdcpp/flux2-vae.safetensors",
     "flux/sdcpp/kontext/ae.safetensors": "inpainting/sdcpp/kontext/ae.safetensors",
     "lama/lama-manga.safetensors": "inpainting/lama/lama-manga.safetensors",
-    "yolo/animetext_yolov12x.pt": "detection/yolo/animetext_yolov12x.pt",
     "rtdetr/comic-text-and-bubble-detector/model.safetensors": (
         "detection/rtdetr/comic-text-and-bubble-detector/model.safetensors"
     ),
@@ -36,19 +34,52 @@ def test_old_model_folders_move_into_the_task_layout(tmp_path):
 
     for old, new in OLD_LAYOUT_FILES.items():
         assert (tmp_path / new).read_text(encoding="utf-8") == old
-    for old_dir in ("flux", "lama", "yolo", "rtdetr", "sam", "sdcpp"):
+    for old_dir in ("flux", "lama", "rtdetr", "sam", "sdcpp"):
         assert not (tmp_path / old_dir).exists()
     assert not (tmp_path / "manga-ocr-base").exists()
 
 
 def test_migration_keeps_both_copies_when_the_new_folder_exists(tmp_path):
-    _write(tmp_path / "yolo" / "old.pt")
-    _write(tmp_path / "detection" / "yolo" / "new.pt")
+    _write(tmp_path / "rtdetr" / "old.safetensors")
+    _write(tmp_path / "detection" / "rtdetr" / "new.safetensors")
 
     migrate_model_dirs(tmp_path)
 
-    assert (tmp_path / "yolo" / "old.pt").exists()
-    assert not (tmp_path / "detection" / "yolo" / "old.pt").exists()
+    assert (tmp_path / "rtdetr" / "old.safetensors").exists()
+    assert not (tmp_path / "detection" / "rtdetr" / "old.safetensors").exists()
+
+
+def test_migration_removes_retired_yolo_dirs(tmp_path):
+    _write(tmp_path / "yolo" / "yolov8m_seg-speech-bubble.pt")
+    _write(tmp_path / "detection" / "yolo" / "animetext_yolov12x.pt")
+    _write(tmp_path / "detection" / "yolo" / ".cache" / "huggingface" / "meta")
+    _write(
+        tmp_path
+        / "detection"
+        / "rfdetr"
+        / "rfdetr-seg-2xlarge-comic-layout.safetensors"
+    )
+
+    migrate_model_dirs(tmp_path)
+
+    assert not (tmp_path / "yolo").exists()
+    assert not (tmp_path / "detection" / "yolo").exists()
+    assert (
+        tmp_path
+        / "detection"
+        / "rfdetr"
+        / "rfdetr-seg-2xlarge-comic-layout.safetensors"
+    ).exists()
+
+
+def test_migration_preserves_unknown_files_in_yolo_dir(tmp_path):
+    _write(tmp_path / "detection" / "yolo" / "animetext_yolov12x.pt")
+    _write(tmp_path / "detection" / "yolo" / "my_custom_weights.pt")
+
+    migrate_model_dirs(tmp_path)
+
+    assert not (tmp_path / "detection" / "yolo" / "animetext_yolov12x.pt").exists()
+    assert (tmp_path / "detection" / "yolo" / "my_custom_weights.pt").exists()
 
 
 def test_migration_is_a_no_op_on_a_fresh_install(tmp_path):
@@ -63,7 +94,7 @@ def test_model_paths_follow_the_task_layout():
     root = manager.models_dir
     paths = manager.model_paths
 
-    assert paths[ModelType.YOLO_OSBTEXT].parent == root / "detection" / "yolo"
+    assert paths[ModelType.RFDETR_COMIC_LAYOUT].parent == root / "detection" / "rfdetr"
     assert (
         paths[ModelType.RTDETR_CONJOINED_BUBBLE].parent == root / "detection" / "rtdetr"
     )
@@ -96,21 +127,8 @@ def test_a_custom_models_dir_moves_every_download(tmp_path):
             manager.sdcpp_server_manager.install_dir
             == manager.model_paths[ModelType.SDCPP_SERVER]
         )
-        path = autodetect_yolo_model_path(tmp_path, "yolo_2")
-        assert path == manager.model_paths[ModelType.YOLO_SPEECH_BUBBLE_2]
     finally:
         manager.set_models_dir(original)
-
-
-def test_validated_yolo_path_matches_the_managers_path():
-    manager = get_model_manager()
-
-    for detector, model_type in (
-        ("yolo_1", ModelType.YOLO_SPEECH_BUBBLE),
-        ("yolo_2", ModelType.YOLO_SPEECH_BUBBLE_2),
-    ):
-        path = autodetect_yolo_model_path(manager.models_dir, detector)
-        assert path == manager.model_paths[model_type]
 
 
 def test_ensure_hf_repo_prunes_existing_ignored_files(tmp_path):

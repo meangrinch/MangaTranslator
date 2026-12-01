@@ -189,52 +189,32 @@ def clamp_settings(settings: Any) -> Any:
     return settings
 
 
-def autodetect_yolo_model_path(
-    models_dir: Path, bubble_detector_model: str = "yolo_2"
-) -> Path:
-    """Returns the path for the primary YOLO speech bubble model.
-
-    This function provides a consistent path for the model, which will be
-    auto-downloaded by the ModelManager if it doesn't exist. It does not
-    validate file existence here. This function previously scanned for any .pt
-    file, but now returns a deterministic path to align with auto-downloading.
-    """
-    yolo_dir = models_dir / "detection" / "yolo"
-    if bubble_detector_model == "yolo_2":
-        return yolo_dir / "manga109-segmentation-bubble.pt"
-    return yolo_dir / "yolov8m_seg-speech-bubble.pt"
-
-
 def validate_core_inputs(
     translation_cfg: TranslationConfig,
     rendering_cfg: RenderingConfig,
     models_dir: Path,
     fonts_base_dir: Path,
-    bubble_detector_model: str = "yolo_2",
-) -> tuple[Path, Path]:
+) -> Path:
     """
     Validates core inputs required for translation, raising standard exceptions.
 
     Args:
         translation_cfg (TranslationConfig): Translation configuration.
         rendering_cfg (RenderingConfig): Rendering configuration.
-        models_dir (Path): Absolute path to the directory containing YOLO models.
+        models_dir (Path): Absolute path to the directory containing models.
         fonts_base_dir (Path): Absolute path to the base directory containing font packs.
-        bubble_detector_model (str): Which bubble detector to use ("yolo_1" or "yolo_2").
 
     Returns:
-        tuple[Path, Path]: Validated absolute path to the YOLO model and font directory.
+        Path: Validated absolute path to the font directory.
 
     Raises:
-        FileNotFoundError: If required directories or files (model, font) are not found.
-        ValidationError: If configuration values are invalid (e.g., model not selected,
-                         font pack empty, invalid numeric values).
+        FileNotFoundError: If required directories or files (models dir, font) are not found.
+        ValidationError: If configuration values are invalid (e.g., font pack empty,
+                         invalid numeric values).
         ValueError: For general invalid parameter values.
     """
     if not models_dir.is_dir():
-        raise FileNotFoundError(f"YOLO models directory not found: {models_dir}")
-
-    yolo_model_path = autodetect_yolo_model_path(models_dir, bubble_detector_model)
+        raise FileNotFoundError(f"Models directory not found: {models_dir}")
 
     if not fonts_base_dir.is_dir():
         raise FileNotFoundError(f"Fonts base directory not found: {fonts_base_dir}")
@@ -281,7 +261,7 @@ def validate_core_inputs(
     if translation_cfg.reading_direction not in ["rtl", "ltr"]:
         raise ValidationError("Reading direction must be 'rtl' or 'ltr'.")
 
-    return yolo_model_path.resolve(), font_dir_path.resolve()
+    return font_dir_path.resolve()
 
 
 def validate_mutually_exclusive_modes(

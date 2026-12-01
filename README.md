@@ -54,7 +54,6 @@ One-click app that translates manga, manhwa, manhua, and comics using ML models.
 ### 2. Configure
 
 - **Provider:** In the Web UI, navigate to Config → Translation to select your LLM provider (e.g., Google, OpenAI, Anthropic, DeepSeek...) and enter your API key, or use a local OpenAI-compatible endpoint (e.g., llama.cpp). Save to config to persist API keys/settings across sessions.
-- **Outside-Bubble Text (Optional):** Navigate to Config → OSB Text and set a Hugging Face token with access to [deepghs/AnimeText_yolo](https://huggingface.co/deepghs/AnimeText_yolo).
 - **Environment Variables:** Alternatively, you can configure credentials in your environment (e.g., `GEMINI_API_KEY`, `HF_TOKEN`) for both Web UI and CLI usage.
 
 *For additional information, see [Configuration](docs/CONFIGURATION.md).*
@@ -79,7 +78,7 @@ One-click app that translates manga, manhwa, manhua, and comics using ML models.
 - **Automation**: One-click translation; no manual intervention required
 - **Interfaces**: Web UI (Gradio) and CLI
 - **Processing**: Single image, folder, and ZIP/CBZ archive batch processing (with directory preservation)
-- **Detection**: Speech bubble and outside-bubble text detection (YOLO, SAM 2.1/3)
+- **Detection**: Speech bubble, panel, and outside-bubble text detection (RF-DETR-Seg, RT-DETR-v2, SAM 2.1/3)
 - **Cleaning**: Inpaint speech bubbles and background text (Fibo 2.0, FLUX.3 Image Klein, Qwen-Image 2.1, FLUX.2 Klein, FLUX.1 Kontext, LaMa, or OpenCV)
 - **Translation**: OCR and translation supporting 60+ languages (cloud API or local LLM)
 - **Rendering**: Custom text rendering with alignment, word wrap, and custom font packs
@@ -119,10 +118,7 @@ MangaTranslator is open-source and free. If it saves you time or enhances your r
 <details>
 <summary><b>ML Models and Libraries</b></summary>
 
-- YOLOv8m Speech Bubble Detector: [kitsumed](https://huggingface.co/kitsumed/yolov8m_seg-speech-bubble)
-- Manga109 Speech Bubble Detector: [huyvux3005](https://huggingface.co/huyvux3005/manga109-segmentation-bubble)
-- Manga109 YOLO: [deepghs](https://huggingface.co/deepghs/manga109_yolo)
-- AnimeText YOLO: [deepghs](https://huggingface.co/deepghs/AnimeText_yolo)
+- RF-DETR-Seg 2XLarge Comic Layout: [meangrinch](https://huggingface.co/meangrinch/rfdetr-seg-2xlarge-comic-layout)
 - Comic Text and Bubble Detector RT-DETR-v2: [ogkalu](https://huggingface.co/ogkalu/comic-text-and-bubble-detector)
 - SAM 2.1: [Meta AI](https://huggingface.co/facebook/sam2.1-hiera-large)
 - SAM 3: [Meta AI](https://huggingface.co/facebook/sam3)

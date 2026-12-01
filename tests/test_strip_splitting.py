@@ -77,9 +77,7 @@ def test_strip_sections_chain_context_share_one_scale_and_stitch_back(
         return Image.open(section_path).copy()
 
     monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
-    config = MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu")
-    )
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
     output_path = tmp_path / "out.png"
     ocr_texts = []
 

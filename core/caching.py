@@ -18,7 +18,9 @@ class UnifiedCache:
         from core.text.font_manager import LRUCache
 
         self._lock = threading.Lock()
-        self._yolo_cache = LRUCache(max_size=1)
+        # Hold multiple pages so parallel batch workers don't evict each other between
+        # bubbles, panels, and OSB; keys include image pixel hash and model path.
+        self._layout_cache = LRUCache(max_size=8)
         self._sam_cache = LRUCache(max_size=1)
         self._translation_cache = LRUCache(max_size=1)
         self._manga_ocr_cache = LRUCache(max_size=20)
@@ -79,58 +81,34 @@ class UnifiedCache:
         data_bytes = pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL)
         return hashlib.sha256(data_bytes).hexdigest()[:16]
 
-    def get_yolo_cache_key(
-        self, image: Image.Image, model_path: str, confidence: float
-    ) -> str:
-        """Compute cache key for YOLO detection.
-
-        Args:
-            image: Input image
-            model_path: Path to YOLO model
-            confidence: Confidence threshold
-
-        Returns:
-            str: Cache key
-        """
+    def get_layout_cache_key(self, image: Image.Image, model_path: str) -> str:
+        """Compute cache key for full-page RF-DETR comic layout detection."""
         image_hash = self._hash_image(image)
         model_hash = hashlib.sha256(model_path.encode()).hexdigest()[:16]
-        key_string = f"yolo_{image_hash}_{model_hash}_conf{confidence:.3f}"
+        key_string = f"layout_{image_hash}_{model_hash}"
         return hashlib.sha256(key_string.encode()).hexdigest()
 
-    def get_yolo_detection(self, cache_key: str) -> Any | None:
-        """Get cached YOLO detection result.
-
-        Args:
-            cache_key: Cache key
-
-        Returns:
-            Cached YOLO results or None if not found
-        """
+    def get_layout_detection(self, cache_key: str) -> Any | None:
+        """Get cached RF-DETR layout detection result."""
         with self._lock:
-            return self._yolo_cache.get(cache_key)
+            return self._layout_cache.get(cache_key)
 
-    def set_yolo_detection(
+    def set_layout_detection(
         self, cache_key: str, results: Any, verbose: bool = False
     ) -> None:
-        """Cache YOLO detection result.
-
-        Args:
-            cache_key: Cache key
-            results: YOLO detection results to cache
-            verbose: Whether to print verbose logging
-        """
+        """Cache RF-DETR layout detection result."""
         with self._lock:
-            self._yolo_cache.put(cache_key, results)
+            self._layout_cache.put(cache_key, results)
         log_message(
-            f"  - Cached YOLO detection (cache size: {len(self._yolo_cache.cache)})",
+            f"  - Cached layout detection (cache size: {len(self._layout_cache.cache)})",
             verbose=verbose,
         )
 
     def get_sam_cache_key(
         self,
         image: Image.Image,
-        yolo_boxes: Any,
-        seg_model: str = "yolo",
+        primary_boxes: Any,
+        seg_model: str = "rfdetr",
         conjoined_detection: bool = True,
         conjoined_confidence: float = 0.35,
     ) -> str:
@@ -138,8 +116,8 @@ class UnifiedCache:
 
         Args:
             image: Input image
-            yolo_boxes: YOLO detection boxes (tensor or list)
-            seg_model: Segmentation model to use ("yolo", "sam2", or "sam3")
+            primary_boxes: Primary detection boxes (tensor or list)
+            seg_model: Segmentation model to use ("rfdetr", "sam2", or "sam3")
             conjoined_detection: Whether conjoined detection is enabled
             conjoined_confidence: Confidence threshold for conjoined detection
 
@@ -148,18 +126,18 @@ class UnifiedCache:
         """
         image_hash = self._hash_image(image)
 
-        if hasattr(yolo_boxes, "cpu"):
-            boxes_np = yolo_boxes.cpu().numpy()
+        if hasattr(primary_boxes, "cpu"):
+            boxes_np = primary_boxes.cpu().numpy()
         else:
-            boxes_np = np.array(yolo_boxes)
+            boxes_np = np.array(primary_boxes)
         boxes_hash = self._hash_numpy(boxes_np)
 
         model_ids = {
             "sam2": "facebook/sam2.1-hiera-large",
             "sam3": "facebook/sam3",
-            "yolo": "yolo",
+            "rfdetr": "rfdetr",
         }
-        seg_model_id = model_ids.get(seg_model, "yolo")
+        seg_model_id = model_ids.get(seg_model, "rfdetr")
         model_hash = hashlib.sha256(seg_model_id.encode()).hexdigest()[:8]
         key_string = (
             f"sam_{image_hash}_{boxes_hash}_{model_hash}_seg{seg_model}"
@@ -572,11 +550,11 @@ class UnifiedCache:
             verbose=verbose,
         )
 
-    def clear_yolo_cache(self, verbose: bool = False) -> None:
-        """Clear YOLO detection cache."""
+    def clear_layout_cache(self, verbose: bool = False) -> None:
+        """Clear RF-DETR layout detection cache."""
         with self._lock:
-            self._yolo_cache.cache.clear()
-        log_message("YOLO cache cleared", verbose=verbose)
+            self._layout_cache.cache.clear()
+        log_message("Layout cache cleared", verbose=verbose)
 
     def clear_sam_cache(self, verbose: bool = False) -> None:
         """Clear SAM masks cache."""
@@ -611,7 +589,7 @@ class UnifiedCache:
     def clear_all(self) -> None:
         """Clear all caches."""
         with self._lock:
-            self._yolo_cache.cache.clear()
+            self._layout_cache.cache.clear()
             self._sam_cache.cache.clear()
             self._translation_cache.cache.clear()
             self._manga_ocr_cache.cache.clear()
@@ -634,9 +612,9 @@ class UnifiedCache:
                 log_message("Cache initialized for new image", verbose=verbose)
             elif self._current_image_hash != image_hash:
                 log_message(
-                    "Different image detected - clearing all caches", verbose=verbose
+                    "Different image detected - clearing per-image caches",
+                    verbose=verbose,
                 )
-                self._yolo_cache.cache.clear()
                 self._sam_cache.cache.clear()
                 self._translation_cache.cache.clear()
                 self._manga_ocr_cache.cache.clear()
@@ -654,7 +632,7 @@ class UnifiedCache:
         """
         with self._lock:
             return {
-                "yolo": len(self._yolo_cache.cache),
+                "layout": len(self._layout_cache.cache),
                 "sam": len(self._sam_cache.cache),
                 "translation": len(self._translation_cache.cache),
                 "manga_ocr": len(self._manga_ocr_cache.cache),

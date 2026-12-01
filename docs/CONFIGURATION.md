@@ -42,15 +42,14 @@ The following models are automatically detected when used via the OpenAI-Compati
 
 ---
 
-## OSB Text Setup (Optional)
+## Hugging Face Token (Optional)
 
-To use the OSB (outside speech bubble) text pipeline, create a Hugging Face token with read access to gated repositories:
+Only needed if you use gated models (FLUX.1 Kontext via Nunchaku or SAM 3). Create a Hugging Face token with read access to gated repositories:
 
 1. Sign in to [Hugging Face](https://huggingface.co/)
 2. Accept the terms on:
-   - [AnimeText_yolo](https://huggingface.co/deepghs/AnimeText_yolo)
-   - [FLUX.1 Kontext (dev)](https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev) (optional, if using FLUX.1 Kontext via Nunchaku backend)
-   - [SAM 3](https://huggingface.co/facebook/sam3) (optional, if using SAM 3)
+   - [FLUX.1 Kontext (dev)](https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev) (if using FLUX.1 Kontext via Nunchaku backend)
+   - [SAM 3](https://huggingface.co/facebook/sam3) (if using SAM 3)
 3. In Hugging Face Settings, create an access token with "Read access to contents of public gated repos"
 4. Add the token to MangaTranslator:
    - Web UI: Set `hf_token` in Config and click Save Config

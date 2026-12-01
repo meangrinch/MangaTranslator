@@ -191,13 +191,11 @@ DEFAULT_SETTINGS = {
     "reading_direction": "rtl",
     "translation_mode": "one-step",
     "ocr_method": "LLM",
-    "confidence": 0.6,
+    "confidence": 0.45,
     "conjoined_confidence": 0.35,
-    "panel_confidence": 0.25,
-    "seg_model": "yolo",  # "sam3", "sam2", or "yolo"
-    "bubble_detector_model": "yolo_2",  # "yolo_1" or "yolo_2"
+    "panel_confidence": 0.45,
+    "seg_model": "rfdetr",  # "sam3", "sam2", or "rfdetr"
     "conjoined_detection": True,
-    "use_osb_text_verification": True,
     "use_panel_sorting": True,
     "use_otsu_threshold": False,
     "auto_threshold": True,
@@ -276,7 +274,7 @@ DEFAULT_SETTINGS = {
     "outside_text_flux_group_regions": False,
     "outside_text_flux_preserve_art": True,
     "outside_text_flux_residual_diff_threshold": 0.15,
-    "outside_text_osb_confidence": 0.5,
+    "outside_text_osb_confidence": 0.45,
     "outside_text_osb_text_free_only": False,
     "outside_text_osb_recover_missed_text": True,
     "outside_text_enable_page_number_filtering": False,
@@ -393,11 +391,9 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "confidence",
     "conjoined_confidence",
     "seg_model",
-    "bubble_detector_model",
     "conjoined_detection",
     "panel_confidence",
     "use_panel_sorting",
-    "use_osb_text_verification",
     # Cleaning
     "thresholding_value",
     "use_otsu_threshold",
@@ -658,6 +654,10 @@ def get_saved_settings() -> dict[str, Any]:
                     "dbcache",
                 ):
                     settings["outside_text_flux_sdcpp_cache_mode"] = "step-skip"
+
+                # 6) seg_model: yolo -> rfdetr
+                if settings.get("seg_model") == "yolo":
+                    settings["seg_model"] = "rfdetr"
             except Exception:
                 pass
 
@@ -727,7 +727,7 @@ def get_saved_settings() -> dict[str, Any]:
 
 
 def reset_to_defaults() -> dict[str, Any]:
-    """Reset all settings to default values, preserving API keys and YOLO model if they exist."""
+    """Reset all settings to default values, preserving saved API keys if they exist."""
     settings = {}
     settings.update(DEFAULT_SETTINGS)
     settings.update(DEFAULT_BATCH_SETTINGS)

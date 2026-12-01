@@ -75,10 +75,8 @@ def test_sam_and_yolo_detections_of_one_bubble_clean_the_same():
     yolo = {"bbox": bbox, "mask_points": contours[0].tolist()}
     bad = {"bbox": (0, 0, 5, 5), "mask_points": [[1, 2, 3]]}
 
-    _, sam_info = clean_speech_bubbles(page, None, pre_computed_detections=[sam])
-    cleaned, yolo_info = clean_speech_bubbles(
-        page, None, pre_computed_detections=[bad, yolo]
-    )
+    _, sam_info = clean_speech_bubbles(page, pre_computed_detections=[sam])
+    cleaned, yolo_info = clean_speech_bubbles(page, pre_computed_detections=[bad, yolo])
 
     assert len(sam_info) == len(yolo_info) == 1
     assert sam_info[0]["is_sam"] and not yolo_info[0]["is_sam"]
@@ -156,9 +154,9 @@ def test_glyphs_left_by_the_fill_are_cleaned_inside_the_bubble():
     page, base, prob = _edge_letter_page()
     detection = {"bbox": (30, 20, 170, 180), "sam_mask": base > 0}
 
-    plain, _ = clean_speech_bubbles(page, None, pre_computed_detections=[detection])
+    plain, _ = clean_speech_bubbles(page, pre_computed_detections=[detection])
     cleaned, info = clean_speech_bubbles(
-        page, None, pre_computed_detections=[detection], glyph_map=_Map(prob)
+        page, pre_computed_detections=[detection], glyph_map=_Map(prob)
     )
 
     assert plain[40, 100].tolist() == [20, 20, 20]  # the fill misses the edge letter
@@ -174,9 +172,9 @@ def test_glyphs_the_fill_covers_leave_the_mask_unchanged():
     page, base, prob = _edge_letter_page(touch_edge=False)
     detection = {"bbox": (30, 20, 170, 180), "sam_mask": base > 0}
 
-    _, plain = clean_speech_bubbles(page, None, pre_computed_detections=[detection])
+    _, plain = clean_speech_bubbles(page, pre_computed_detections=[detection])
     _, info = clean_speech_bubbles(
-        page, None, pre_computed_detections=[detection], glyph_map=_Map(prob)
+        page, pre_computed_detections=[detection], glyph_map=_Map(prob)
     )
 
     assert np.array_equal(plain[0]["mask"], info[0]["mask"])
@@ -188,9 +186,9 @@ def test_a_bubble_detected_inside_a_letter_takes_no_glyphs():
     # Hollow SFX letters can pass as bubbles: their white inside is the fill
     prob[base > 0] = 1
 
-    _, plain = clean_speech_bubbles(page, None, pre_computed_detections=[detection])
+    _, plain = clean_speech_bubbles(page, pre_computed_detections=[detection])
     _, info = clean_speech_bubbles(
-        page, None, pre_computed_detections=[detection], glyph_map=_Map(prob)
+        page, pre_computed_detections=[detection], glyph_map=_Map(prob)
     )
 
     assert np.array_equal(plain[0]["mask"], info[0]["mask"])
@@ -220,9 +218,9 @@ def test_marks_away_from_the_text_are_kept():
     page, base, prob = _blush_page()
     detection = {"bbox": (50, 30, 350, 370), "sam_mask": base > 0}
 
-    plain, _ = clean_speech_bubbles(page, None, pre_computed_detections=[detection])
+    plain, _ = clean_speech_bubbles(page, pre_computed_detections=[detection])
     cleaned, _ = clean_speech_bubbles(
-        page, None, pre_computed_detections=[detection], glyph_map=_Map(prob)
+        page, pre_computed_detections=[detection], glyph_map=_Map(prob)
     )
 
     hatch = (slice(198, 218), slice(98, 122))
@@ -238,9 +236,9 @@ def test_kept_marks_leave_the_text_area_whole():
     page, base, prob = _blush_page()
     detection = {"bbox": (50, 30, 350, 370), "sam_mask": base > 0}
 
-    _, plain = clean_speech_bubbles(page, None, pre_computed_detections=[detection])
+    _, plain = clean_speech_bubbles(page, pre_computed_detections=[detection])
     _, info = clean_speech_bubbles(
-        page, None, pre_computed_detections=[detection], glyph_map=_Map(prob)
+        page, pre_computed_detections=[detection], glyph_map=_Map(prob)
     )
 
     # Rendering places text in the mask, so holes would push it away from the marks
@@ -253,10 +251,9 @@ def test_bubbles_without_text_in_the_map_clean_every_mark():
     page, base, prob = _blush_page()
     detection = {"bbox": (50, 30, 350, 370), "sam_mask": base > 0}
 
-    _, plain = clean_speech_bubbles(page, None, pre_computed_detections=[detection])
+    _, plain = clean_speech_bubbles(page, pre_computed_detections=[detection])
     _, info = clean_speech_bubbles(
         page,
-        None,
         pre_computed_detections=[detection],
         glyph_map=_Map(np.zeros_like(prob)),
     )
@@ -324,7 +321,6 @@ def _clean_colored(monkeypatch, method, preserve_art=True, coordinator=None):
     glyph_map = PageGlyphMap(page, prob=prob)
     cleaned, info = clean_speech_bubbles(
         page,
-        None,
         pre_computed_detections=detections,
         inpaint_colored_bubbles=True,
         inpaint_method=method,
@@ -381,9 +377,7 @@ def test_colored_bubbles_are_inpainted_only_with_osb_removal(
         return np.zeros((8, 8, 3), np.uint8), []
 
     monkeypatch.setattr(pipeline, "clean_speech_bubbles", fake_clean)
-    config = MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu")
-    )
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
     config.outside_text.enabled = osb_enabled
     config.cleaning.inpaint_colored_bubbles = colored_bubbles
 
@@ -401,6 +395,4 @@ def test_colored_bubbles_are_inpainted_only_with_osb_removal(
 
 
 def test_colored_bubble_inpainting_is_on_by_default():
-    assert MangaTranslatorConfig(
-        yolo_model_path="model.pt"
-    ).cleaning.inpaint_colored_bubbles
+    assert MangaTranslatorConfig().cleaning.inpaint_colored_bubbles

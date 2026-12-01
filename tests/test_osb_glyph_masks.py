@@ -38,7 +38,7 @@ class _InlineCoordinator:
 def _work(
     method, mode="direct", preserve_art=True, device="cuda", text_segmentation=True
 ):
-    config = MangaTranslatorConfig(yolo_model_path="unused.pt")
+    config = MangaTranslatorConfig()
     config.device = torch.device(device)  # never used by the fakes
     config.outside_text.enabled = True
     config.outside_text.inpainting_method = method
@@ -357,7 +357,7 @@ def _tilted_text_page():
 def _tilt_data(
     image, method="lama_manga", follow_tilt=True, glyph_map=None, text_segmentation=True
 ):
-    config = MangaTranslatorConfig(yolo_model_path="unused.pt")
+    config = MangaTranslatorConfig()
     config.outside_text.enabled = True
     config.outside_text.inpainting_method = method
     config.outside_text.osb_follow_tilt = follow_tilt
@@ -465,7 +465,7 @@ def test_building_the_map_leaves_the_text_model_on_the_device(
     # one (no colored bubbles, OSB off) keep it loaded
     manager = _FakeManager()
     patched(_FakeInpainter(), manager)
-    config = MangaTranslatorConfig(yolo_model_path="unused.pt")
+    config = MangaTranslatorConfig()
     config.outside_text.enabled = osb
     config.outside_text.inpainting_method = method
     config.cleaning.inpaint_colored_bubbles = colored_bubbles
@@ -544,7 +544,7 @@ def test_tilt_without_a_map_uses_the_ink_heuristic(patched):
     manager = _FakeManager()
     patched(_FakeInpainter(), manager)
     image = _tilted_text_page()
-    config = MangaTranslatorConfig(yolo_model_path="unused.pt")
+    config = MangaTranslatorConfig()
     config.translation.upscale_method = "none"
 
     (item,) = otp._build_outside_text_data(
@@ -588,7 +588,7 @@ def _color_sfx_work(device, method):
     ImageDraw.Draw(letters).text(
         (x0 + 10, y0), "ZAP", font=font, fill=255, stroke_width=2, stroke_fill=255
     )
-    config = MangaTranslatorConfig(yolo_model_path="unused.pt")
+    config = MangaTranslatorConfig()
     config.outside_text.inpainting_method = method
     config.device = torch.device(device)
     work = otp.OutsideTextWork(
@@ -690,7 +690,7 @@ def recovery(patched, monkeypatch):
     ):
         detector.near_detection = near
         detector.weak_detection = weak
-        config = MangaTranslatorConfig(yolo_model_path="unused.pt")
+        config = MangaTranslatorConfig()
         config.device = torch.device(device)  # never used by the fakes
         config.outside_text.enabled = True
         config.outside_text.inpainting_method = method
@@ -759,7 +759,7 @@ def test_text_a_raised_osb_confidence_drops_is_not_recovered(recovery):
     # The page model saw it and scored it 0.6, so the user's 0.8 rejected it
     boxes, near_calls = recovery(weak=WEAK_TEXT, **{"outside_text.osb_confidence": 0.8})
 
-    assert recovery.detector.page_confidences == [0.8, 0.5]
+    assert recovery.detector.page_confidences == [0.8, 0.45]
     assert near_calls == []
     assert boxes == [YOLO_BOX]
 
@@ -767,7 +767,7 @@ def test_text_a_raised_osb_confidence_drops_is_not_recovered(recovery):
 def test_default_osb_confidence_runs_one_page_pass(recovery):
     boxes, near_calls = recovery(weak=WEAK_TEXT)
 
-    assert recovery.detector.page_confidences == [0.5]
+    assert recovery.detector.page_confidences == [0.45]
     assert near_calls == []  # the weak detection is kept, so nothing is left to recover
     assert boxes == [YOLO_BOX, WEAK_TEXT]
 
@@ -778,13 +778,22 @@ def test_text_the_page_model_never_saw_is_still_recovered_at_a_raised_confidence
     boxes, near_calls = recovery(**{"outside_text.osb_confidence": 0.7})
 
     assert near_calls == [(50, 200, 94, 220)]
-    assert recovery.detector.near_confidences == [pytest.approx(0.52)]
+    assert recovery.detector.near_confidences == [
+        pytest.approx(0.2 + 0.25 * (0.8 / 0.55))
+    ]
     assert boxes == [YOLO_BOX, (50, 200, 94, 220)]
 
 
 @pytest.mark.parametrize(
     ("osb_confidence", "expected"),
-    [(0.1, 0.2), (0.5, 0.2), (0.6, 0.36), (0.7, 0.52), (0.9, 0.84), (1.0, 1.0)],
+    [
+        (0.1, 0.2),
+        (0.45, 0.2),
+        (0.6, 0.2 + 0.15 * (0.8 / 0.55)),
+        (0.7, 0.2 + 0.25 * (0.8 / 0.55)),
+        (0.9, 0.2 + 0.45 * (0.8 / 0.55)),
+        (1.0, 1.0),
+    ],
 )
 def test_recovery_confidence_rises_with_the_osb_confidence(osb_confidence, expected):
     assert otp._recovery_confidence(osb_confidence) == pytest.approx(expected)

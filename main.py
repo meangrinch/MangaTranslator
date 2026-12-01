@@ -279,7 +279,7 @@ def main():
     parser.add_argument(
         "--confidence",
         type=float,
-        default=0.6,
+        default=0.45,
         help="Confidence threshold for speech bubble detection (0.0-1.0)",
     )
     parser.add_argument(
@@ -291,22 +291,22 @@ def main():
     parser.add_argument(
         "--panel-confidence",
         type=float,
-        default=0.25,
-        help="Confidence threshold for panel detection YOLO (0.0-1.0)",
+        default=0.45,
+        help="Confidence threshold for panel detection (0.0-1.0)",
     )
     parser.add_argument(
         "--seg-model",
         dest="seg_model",
         type=str,
-        choices=["sam3", "sam2", "yolo"],
-        default="yolo",
+        choices=["sam3", "sam2", "rfdetr"],
+        default="rfdetr",
         help="Segmentation method",
     )
     parser.add_argument(
         "--no-conjoined-detection",
         dest="conjoined_detection",
         action="store_false",
-        help="Disable conjoined bubble detection using secondary RT-DETR model",
+        help="Disable conjoined bubble detection and missed-bubble fallback using secondary RT-DETR model",
     )
     parser.set_defaults(conjoined_detection=True)
     parser.add_argument(
@@ -314,23 +314,6 @@ def main():
         dest="use_panel_sorting",
         action="store_false",
         help="Sort bubbles across the whole page instead of within detected panels",
-    )
-    parser.add_argument(
-        "--no-osb-text-verification",
-        dest="use_osb_text_verification",
-        action="store_false",
-        help=(
-            "Skip checking with the AnimeText YOLO model that bubble boxes "
-            "fully cover their text"
-        ),
-    )
-    parser.add_argument(
-        "--bubble-detector-model",
-        dest="bubble_detector_model",
-        type=str,
-        choices=["yolo_1", "yolo_2"],
-        default="yolo_2",
-        help="Primary bubble detector model",
     )
     parser.add_argument(
         "--reading-direction",
@@ -1019,15 +1002,15 @@ def main():
     parser.add_argument(
         "--osb-confidence",
         type=float,
-        default=0.5,
+        default=0.45,
         help="Confidence threshold for OSB text detection (0.0-1.0)",
     )
     parser.add_argument(
         "--osb-text-free-only",
         action="store_true",
         help=(
-            "Only target 'text_free' detections from the RT-DETR model "
-            "(narration-style text blocks), ignoring stray SFX and other detections"
+            "Only target 'narration_block' detections from the RF-DETR layout model "
+            "(narration-style text blocks), ignoring SFX text detections"
         ),
     )
     parser.add_argument(
@@ -1198,7 +1181,6 @@ def main():
     from core.llm_defaults import get_provider_sampling_defaults
     from core.pipeline import batch_translate_images, translate_and_render
     from core.validation import (
-        autodetect_yolo_model_path,
         clamp_settings,
         validate_mutually_exclusive_modes,
     )
@@ -1275,10 +1257,7 @@ def main():
 
     use_otsu_config_val = args.use_otsu_threshold
 
-    yolo_model_path = autodetect_yolo_model_path(models_dir, args.bubble_detector_model)
-
     config = MangaTranslatorConfig(
-        yolo_model_path=str(yolo_model_path),
         verbose=args.verbose,
         device=target_device,
         cleaning_only=args.cleaning_only,
@@ -1294,10 +1273,8 @@ def main():
             conjoined_confidence=args.conjoined_confidence,
             panel_confidence=args.panel_confidence,
             seg_model=args.seg_model,
-            bubble_detector_model=args.bubble_detector_model,
             conjoined_detection=args.conjoined_detection,
             use_panel_sorting=args.use_panel_sorting,
-            use_osb_text_verification=args.use_osb_text_verification,
         ),
         cleaning=CleaningConfig(
             thresholding_value=args.thresholding_value,

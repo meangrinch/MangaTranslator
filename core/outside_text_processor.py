@@ -64,7 +64,7 @@ OSB_GLYPH_HUE_MIN_SHARE = 0.6
 # on 63 sample pages it kept 31 of 44 missed texts and 2 of 60 non-text regions
 OSB_RECOVERY_CONFIDENCE = 0.2
 # The page-level OSB confidence (the default) that OSB_RECOVERY_CONFIDENCE was tuned at
-OSB_RECOVERY_REFERENCE_CONFIDENCE = 0.5
+OSB_RECOVERY_REFERENCE_CONFIDENCE = 0.45
 
 
 def _composites_glyphs(config: MangaTranslatorConfig) -> bool:
@@ -862,13 +862,10 @@ def prepare_outside_text_work(
         detect = partial(
             outside_detector.detect_outside_text,
             str(image_path),
-            yolo_model_path=config.yolo_model_path,
-            conjoined_confidence=config.detection.conjoined_confidence,
             verbose=verbose,
             image_override=pil_image,
             existing_bubbles=bubble_data,
             text_free_boxes=text_free_boxes,
-            bubble_detector_model=config.detection.bubble_detector_model,
             min_area_ignore_ratio=config.outside_text.min_area_ignore_ratio,
             text_free_only=config.outside_text.osb_text_free_only,
         )

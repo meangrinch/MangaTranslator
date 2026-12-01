@@ -9,7 +9,13 @@ from PIL import Image
 
 from core.caching import get_cache
 from core.device import get_best_device
-from core.ml.model_manager import ModelType, get_model_manager
+from core.ml.model_manager import get_model_manager
+from core.ml.rfdetr_layout import (
+    CLASS_NARRATION_BLOCK,
+    CLASS_SFX_TEXT,
+    CLASS_SPEECH_BUBBLE,
+    detect_comic_layout,
+)
 from utils.exceptions import ImageProcessingError
 from utils.logging import log_message
 
@@ -17,13 +23,14 @@ OSB_BUBBLE_MATCH_IOA_THRESHOLD = (
     0.2  # Minimum text-box overlap ratio for OSB assignment
 )
 TEXT_FREE_BUBBLE_IOA_THRESHOLD = (
-    0.5  # Bubble treated as text_free only with substantial overlap
+    0.5  # Bubble treated as narration_block only with substantial overlap
 )
+OSB_CLASS_IDS = (CLASS_NARRATION_BLOCK, CLASS_SFX_TEXT)
+CAPTION_ONLY_CLASS_IDS = (CLASS_NARRATION_BLOCK,)
 # Rechecking a region on crops: the page-level pass misses text the model finds once
 # the crop changes the scale it sees. Pads are shares of the region's long side
 NEAR_CROP_PADS = (0.25, 0.5, 1.5)
 NEAR_CROP_MIN_PAD = 48
-NEAR_CROP_SIZES = (640, 320)
 # A detection belongs to the region when this share of either box lies in the other
 NEAR_REGION_IN_DETECTION = 0.4
 NEAR_DETECTION_IN_REGION = 0.3
@@ -53,7 +60,7 @@ class OutsideTextDetector:
 
         Args:
             box1: Bounding box in [x_min, y_min, x_max, y_max] format.
-            box2: Bounding box in YOLO format [x_min, y_min, x_max, y_max].
+            box2: Bounding box in [x_min, y_min, x_max, y_max] format.
 
         Returns:
             bool: True if boxes overlap, False otherwise.
@@ -223,28 +230,25 @@ class OutsideTextDetector:
     def detect_outside_text(
         self,
         image_path: str,
-        yolo_model_path: str | None = None,
-        confidence: float = 0.6,
-        conjoined_confidence: float = 0.35,
+        confidence: float = 0.45,
         verbose: bool = False,
         image_override: Image.Image | None = None,
         existing_bubbles: list | None = None,
         text_free_boxes: list | None = None,
-        bubble_detector_model: str = "yolo_2",
         min_area_ignore_ratio: float = 0.0,
         text_free_only: bool = False,
     ):
-        """Detect non-dialogue text by subtracting YOLO speech bubbles from OCR results.
+        """Detect non-dialogue text (`narration_block` and `sfx_text`) from RF-DETR layout.
 
         Args:
             image_path: Path to the input image.
-            yolo_model_path: Optional custom YOLO model path.
-            confidence: Confidence threshold for primary YOLO model detections.
-            conjoined_confidence: Confidence threshold for secondary RT-DETR model (conjoined bubble detection).
+            confidence: Confidence threshold for RF-DETR OSB detections.
             verbose: If True, logs intermediate steps.
-            text_free_boxes: Optional list of text_free regions to use as fallback OSB detections.
-            text_free_only: When True, only target text_free detections from the RT-DETR model
-                (narration-style text blocks) and ignore the YOLO OSBText model.
+            image_override: Optional PIL image to run on instead of loading from disk.
+            existing_bubbles: Optional speech-bubble detections used to suppress in-bubble hits.
+            text_free_boxes: Optional narration/caption boxes exempt from bubble suppression.
+            min_area_ignore_ratio: Minimum area ratio used for logging filtered count.
+            text_free_only: When True, only target `narration_block` detections (caption boxes).
 
         Returns:
             list: Detected regions outside bubbles as (bbox, confidence).
@@ -259,7 +263,6 @@ class OutsideTextDetector:
                     if image_override.mode == "RGB"
                     else image_override.convert("RGB")
                 )
-                image_cv = cv2.cvtColor(np.array(image_pil), cv2.COLOR_RGB2BGR)
             else:
                 image_cv = cv2.imread(str(image_path))
                 if image_cv is None:
@@ -267,8 +270,7 @@ class OutsideTextDetector:
                 image_pil = Image.fromarray(cv2.cvtColor(image_cv, cv2.COLOR_BGR2RGB))
             image_name = image_path if image_override is None else "override"
             log_message(
-                f"Processing image: {image_name} "
-                f"({image_cv.shape[1]}x{image_cv.shape[0]})",
+                f"Processing image: {image_name} ({image_pil.width}x{image_pil.height})",
                 verbose=verbose,
             )
         except Exception as e:
@@ -293,227 +295,60 @@ class OutsideTextDetector:
                     )
             except Exception as e:
                 log_message(
-                    f"Warning: Failed to parse provided bubbles: {e}. Falling back to YOLO.",
+                    f"Warning: Failed to parse provided bubbles: {e}. Falling back to RF-DETR bubbles.",
                     always_print=True,
                 )
                 provided_bubble_boxes = None
 
-        text_free_boxes = list(text_free_boxes) if text_free_boxes else []
-
-        if provided_bubble_boxes:
-            yolo_boxes = torch.tensor(
-                provided_bubble_boxes, device=self.device, dtype=torch.float32
-            )
-            num_yolo_boxes = len(yolo_boxes)
-            log_message(
-                f"Skipping YOLO; using provided bubbles ({num_yolo_boxes})",
-                verbose=verbose,
-            )
-
-            # text_free_only still needs text_free boxes; if none were collected
-            # upstream, the secondary detection below must run even though YOLO was
-            # skipped.
-        else:
-            log_message("Running YOLO detection for speech bubbles...", verbose=verbose)
-
-            sb_model_path = (
-                str(self.manager.model_paths[ModelType.YOLO_SPEECH_BUBBLE])
-                if yolo_model_path is None
-                else yolo_model_path
-            )
-            sb_cache_key = self.cache.get_yolo_cache_key(
-                image_pil, sb_model_path, confidence
-            )
-            cached_sb = self.cache.get_yolo_detection(sb_cache_key)
-
-            if cached_sb is not None:
-                log_message(
-                    "  - Using cached speech bubble detections", always_print=True
-                )
-                yolo_results, yolo_boxes = cached_sb
-            else:
-                yolo_model = self.manager.load_yolo_speech_bubble(yolo_model_path)
-                yolo_results = yolo_model(
-                    image_cv,
-                    conf=confidence,
-                    device=self.device,
-                    verbose=False,
-                    imgsz=1600 if bubble_detector_model == "yolo_2" else 640,
-                    retina_masks=True,
-                )[0]
-                yolo_boxes = (
-                    yolo_results.boxes.xyxy
-                    if yolo_results.boxes is not None
-                    else torch.tensor([])
-                )
-                self.cache.set_yolo_detection(sb_cache_key, (yolo_results, yolo_boxes))
-
-            num_yolo_boxes = len(yolo_boxes) if yolo_boxes.nelement() > 0 else 0
-            log_message(
-                f"YOLO detected {num_yolo_boxes} speech bubbles", verbose=verbose
-            )
-
-        # Secondary RT-DETR: run when text_free_only needs text_free boxes (none were
-        # collected upstream) or when YOLO ran here (provided bubbles already include
-        # RT-DETR output).
-        if (text_free_only and not text_free_boxes) or not provided_bubble_boxes:
-            log_message(
-                "Running secondary RT-DETR to catch missed bubbles...", verbose=verbose
-            )
-            try:
-                sec_model = self.manager.load_rtdetr_conjoined_bubble()
-                sec_results = sec_model(
-                    image_cv,
-                    conf=conjoined_confidence,
-                    device=self.device,
-                    verbose=False,
-                    imgsz=640,
-                )[0]
-
-                sec_boxes = (
-                    sec_results.boxes.xyxy
-                    if sec_results.boxes is not None
-                    else torch.tensor([])
-                )
-                sec_cls = (
-                    sec_results.boxes.cls
-                    if sec_results.boxes is not None
-                    else torch.tensor([])
-                )
-
-                # bubble = speech bubbles; text_free = OSB; ignore text_bubble (in-bubble text)
-                bubble_id = None
-                tf_id = None
-                if hasattr(sec_model, "names"):
-                    for cid, cname in sec_model.names.items():
-                        if cname == "bubble":
-                            bubble_id = cid
-                        elif cname == "text_free":
-                            tf_id = cid
-
-                if tf_id is not None and len(sec_boxes) > 0:
-                    for i, cls_id in enumerate(sec_cls):
-                        if int(cls_id) == tf_id:
-                            text_free_boxes.append(sec_boxes[i].detach().cpu().numpy())
-
-                if bubble_id is not None and len(sec_boxes) > 0:
-                    boxes_to_add = []
-                    for i, cls_id in enumerate(sec_cls):
-                        if int(cls_id) == bubble_id:
-                            boxes_to_add.append(sec_boxes[i])
-
-                    if boxes_to_add:
-                        log_message(
-                            f"Secondary RT-DETR found {len(boxes_to_add)} potential bubbles",
-                            verbose=verbose,
-                        )
-                        boxes_to_add_tensor = torch.stack(boxes_to_add)
-                        if yolo_boxes.nelement() > 0:
-                            yolo_boxes = torch.cat(
-                                (yolo_boxes, boxes_to_add_tensor), dim=0
-                            )
-                        else:
-                            yolo_boxes = boxes_to_add_tensor
-            except Exception as e:
-                log_message(f"Secondary RT-DETR failed: {e}", verbose=verbose)
-
-        osbtext_boxes = None
-        osbtext_confs = None
+        target_classes = CAPTION_ONLY_CLASS_IDS if text_free_only else OSB_CLASS_IDS
         if text_free_only:
             log_message(
-                "Using RT-DETR text_free detections as OSB regions "
-                "(skipping YOLO OSB model)",
+                "Using RF-DETR narration_block detections as OSB regions (caption-only mode)",
                 always_print=True,
             )
-            if text_free_boxes:
-                log_message(
-                    f"Using {len(text_free_boxes)} text_free boxes as OSB detections",
-                    always_print=True,
-                )
-                osbtext_boxes = torch.tensor(
-                    np.array(text_free_boxes), device=self.device, dtype=torch.float32
-                )
-                osbtext_confs = torch.ones(
-                    len(text_free_boxes), device=self.device, dtype=torch.float32
-                )
-            else:
-                log_message(
-                    "No text_free detections available; skipping OSB text detections",
-                    always_print=True,
-                )
         else:
-            log_message("Running YOLO OSB Text...", always_print=True)
-            try:
-                osbtext_model_path = str(
-                    self.manager.model_paths[ModelType.YOLO_OSBTEXT]
-                )
-                osbtext_cache_key = self.cache.get_yolo_cache_key(
-                    image_pil, osbtext_model_path, confidence
-                )
+            log_message("Running RF-DETR OSB text detection...", always_print=True)
 
-                cached_osbtext = self.cache.get_yolo_detection(osbtext_cache_key)
+        try:
+            layout = detect_comic_layout(
+                image_pil,
+                self.manager,
+                self.cache,
+                confidence,
+                token=self.hf_token,
+                verbose=verbose,
+            )
+        except Exception as e:
+            log_message(
+                f"RF-DETR layout model unavailable for OSB detection: {e}",
+                always_print=True,
+            )
+            return []
 
-                if cached_osbtext is not None:
-                    log_message(
-                        "  - Using cached OSB text detections",
-                        always_print=True,
-                    )
-                    osbtext_results, osbtext_boxes, osbtext_confs = cached_osbtext
-                else:
-                    osbtext_model = self.manager.load_yolo_osbtext(token=self.hf_token)
-                    osbtext_results = osbtext_model(
-                        image_cv,
-                        conf=confidence,
-                        device=self.device,
-                        verbose=False,
-                        imgsz=640,
-                    )[0]
-                    osbtext_boxes = (
-                        osbtext_results.boxes.xyxy
-                        if osbtext_results.boxes is not None
-                        else None
-                    )
-                    osbtext_confs = (
-                        osbtext_results.boxes.conf
-                        if osbtext_results.boxes is not None
-                        else None
-                    )
-                    self.cache.set_yolo_detection(
-                        osbtext_cache_key,
-                        (osbtext_results, osbtext_boxes, osbtext_confs),
-                    )
-            except Exception as e:
-                log_message(
-                    f"OSB text model unavailable: {e}. Using text_free fallback if available.",
-                    always_print=True,
-                )
-                if text_free_boxes:
-                    log_message(
-                        f"Using {len(text_free_boxes)} text_free boxes as OSB fallback",
-                        always_print=True,
-                    )
-                    osbtext_boxes = torch.tensor(
-                        np.array(text_free_boxes),
-                        device=self.device,
-                        dtype=torch.float32,
-                    )
-                    osbtext_confs = torch.ones(
-                        len(text_free_boxes), device=self.device, dtype=torch.float32
-                    )
-                else:
-                    log_message(
-                        "No text_free fallback available; skipping OSB text detections",
-                        always_print=True,
-                    )
+        if provided_bubble_boxes is not None:
+            bubble_boxes_np = np.asarray(
+                provided_bubble_boxes, dtype=np.float32
+            ).reshape(-1, 4)
+            # Bubbles passed from detect_speech_bubbles are already being processed as
+            # speech bubbles, so do not exempt them via narration_block overlaps.
+            exempt_narration_boxes = []
+        else:
+            bubble_layout = layout.filter(
+                class_ids=(CLASS_SPEECH_BUBBLE,), min_confidence=confidence
+            )
+            bubble_boxes_np = bubble_layout.xyxy
+            narration_layout = layout.filter(
+                class_ids=(CLASS_NARRATION_BLOCK,), min_confidence=confidence
+            )
+            exempt_narration_boxes = list(text_free_boxes) if text_free_boxes else []
+            if len(narration_layout) > 0:
+                exempt_narration_boxes.extend(narration_layout.xyxy)
 
-        base_results = []
-        if osbtext_boxes is not None:
-            boxes_np = osbtext_boxes.detach().cpu().numpy()
-            confs_np = osbtext_confs.detach().cpu().numpy()
-
-            for i, box in enumerate(boxes_np):
-                conf = confs_np[i]
-                base_results.append((box, float(conf)))
+        osb_layout = layout.filter(class_ids=target_classes, min_confidence=confidence)
+        base_results = [
+            (box.copy(), float(conf))
+            for box, conf in zip(osb_layout.xyxy, osb_layout.confidence, strict=True)
+        ]
 
         final_results = list(base_results)
 
@@ -527,13 +362,13 @@ class OutsideTextDetector:
             verbose=verbose,
         )
 
-        if yolo_boxes is not None and yolo_boxes.nelement() > 0:
+        if len(bubble_boxes_np) > 0:
             log_message(
                 "Filtering OCR results to keep text outside speech bubbles...",
                 verbose=verbose,
             )
             filtered_results = self.drop_in_bubble_detections(
-                final_results, yolo_boxes.detach().cpu().numpy(), text_free_boxes
+                final_results, bubble_boxes_np, exempt_narration_boxes
             )
             filtered_out = len(final_results) - len(filtered_results)
             log_message(
@@ -561,43 +396,43 @@ class OutsideTextDetector:
     def detect_text_near(
         self, image_cv: np.ndarray, boxes: list, confidence: float
     ) -> list[list[tuple[tuple[float, float, float, float], float]]]:
-        """OSB text detections for each region, from crops around it at several pads
-        and input sizes, as (page box, confidence) pairs."""
-        model = self.manager.load_yolo_osbtext(token=self.hf_token)
+        """OSB text detections for each region, from padded crops around it using RF-DETR,
+        as (page box, confidence) pairs."""
+        detector = self.manager.load_rfdetr_comic_layout(token=self.hf_token)
         img_h, img_w = image_cv.shape[:2]
         regions = [tuple(int(c) for c in box) for box in boxes]
         crops = []  # (region index, crop origin, crop)
         for index, (x0, y0, x1, y1) in enumerate(regions):
+            if x1 <= x0 or y1 <= y0 or x1 <= 0 or y1 <= 0 or x0 >= img_w or y0 >= img_h:
+                continue
             side = max(x1 - x0, y1 - y0)
+            seen_rects: set[tuple[int, int, int, int]] = set()
             for pad_share in NEAR_CROP_PADS:
                 pad = max(NEAR_CROP_MIN_PAD, int(side * pad_share))
                 cx0, cy0 = max(0, x0 - pad), max(0, y0 - pad)
                 cx1, cy1 = min(img_w, x1 + pad), min(img_h, y1 + pad)
+                rect = (cx0, cy0, cx1, cy1)
+                if cx1 <= cx0 or cy1 <= cy0 or rect in seen_rects:
+                    continue
+                seen_rects.add(rect)
                 crops.append((index, (cx0, cy0), image_cv[cy0:cy1, cx0:cx1]))
 
         found = [[] for _ in regions]
-        # One crop per call: batched crops are padded to squares, which found fewer
-        # texts on the sample pages and saved under a tenth of a second per page
         for index, origin, crop in crops:
-            for size in NEAR_CROP_SIZES:
-                result = model(
-                    crop, conf=confidence, device=self.device, verbose=False, imgsz=size
-                )[0]
-                found[index] += self._near_detections(
-                    result, origin, regions[index], confidence
-                )
+            result = detector.predict(crop, threshold=confidence).filter(
+                class_ids=OSB_CLASS_IDS, min_confidence=confidence
+            )
+            found[index] += self._near_detections(
+                result, origin, regions[index], confidence
+            )
         return found
 
     def _near_detections(self, result, origin, region, confidence):
-        if result.boxes is None:
+        if len(result) == 0:
             return []
         ox, oy = origin
         kept = []
-        for det, conf in zip(
-            result.boxes.xyxy.detach().cpu().numpy(),
-            result.boxes.conf.detach().cpu().numpy(),
-            strict=True,
-        ):
+        for det, conf in zip(result.xyxy, result.confidence, strict=True):
             conf = float(conf)
             det = (
                 float(det[0]) + ox,

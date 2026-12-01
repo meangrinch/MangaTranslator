@@ -285,3 +285,19 @@ def test_missed_text_recovery_needs_text_segmentation_and_not_caption_boxes_only
     assert update["interactive"] is offered
     # Forced off while disabled, restored from saved config when enabled
     assert update["value"] is (offered and saved_choice)
+
+
+def test_saved_yolo_seg_model_migrates_to_rfdetr(tmp_path, monkeypatch):
+    import json
+
+    from ui import settings_manager
+
+    config_file = tmp_path / "config.json"
+    config_file.write_text(json.dumps({"seg_model": "yolo"}), encoding="utf-8")
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    loaded = settings_manager.get_saved_settings()
+    assert loaded["seg_model"] == "rfdetr"
+    assert loaded["confidence"] == 0.45
+    assert loaded["panel_confidence"] == 0.45
+    assert loaded["outside_text_osb_confidence"] == 0.45

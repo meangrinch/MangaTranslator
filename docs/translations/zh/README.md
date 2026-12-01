@@ -54,7 +54,6 @@
 ### 2. 配置
 
 - **服务商设置：** 在 Web UI 中，前往 Config → Translation 选择大语言模型服务商（例如 Google、OpenAI、Anthropic、DeepSeek 等）并输入 API 密钥，或使用本地 OpenAI 兼容端点（例如 llama.cpp）。保存配置以跨会话保留 API 密钥和设置。
-- **对话框外文本（可选）：** 前往 Config → OSB Text 并设置具有 [deepghs/AnimeText_yolo](https://huggingface.co/deepghs/AnimeText_yolo) 访问权限的 Hugging Face 令牌。
 - **环境变量：** 或者，可以在系统环境中配置凭据（例如 `GEMINI_API_KEY`、`HF_TOKEN`），同时适用于 Web UI 和命令行。
 
 *更多信息请参阅 [配置](CONFIGURATION.md)。*
@@ -79,7 +78,7 @@
 - **自动化**：一键翻译，无需人工干预
 - **界面**：Web UI (Gradio) 和命令行界面 (CLI)
 - **处理**：单图、文件夹和 ZIP/CBZ 压缩包批量处理（保留目录结构）
-- **检测**：对话框与对话框外文本检测（YOLO、SAM 2.1/3）
+- **检测**：对话框、分镜框与对话框外文本检测（RF-DETR-Seg、RT-DETR-v2、SAM 2.1/3）
 - **擦除**：对话框与背景文本的重绘擦除（Fibo 2.0、FLUX.3 Image Klein、Qwen-Image 2.1、FLUX.2 Klein、FLUX.1 Kontext、LaMa 或 OpenCV）
 - **翻译**：支持 60 多种语言的 OCR 与翻译（云端 API 或本地 LLM）
 - **渲染**：支持对齐、自动换行和自定义字体包的自定义文本渲染
@@ -119,10 +118,7 @@ MangaTranslator 是免费且开源的。如果它为您节省了时间或改善�
 <details>
 <summary><b>ML 模型与相关开源库</b></summary>
 
-- YOLOv8m Speech Bubble Detector: [kitsumed](https://huggingface.co/kitsumed/yolov8m_seg-speech-bubble)
-- Manga109 Speech Bubble Detector: [huyvux3005](https://huggingface.co/huyvux3005/manga109-segmentation-bubble)
-- Manga109 YOLO: [deepghs](https://huggingface.co/deepghs/manga109_yolo)
-- AnimeText YOLO: [deepghs](https://huggingface.co/deepghs/AnimeText_yolo)
+- RF-DETR-Seg 2XLarge Comic Layout: [meangrinch](https://huggingface.co/meangrinch/rfdetr-seg-2xlarge-comic-layout)
 - Comic Text and Bubble Detector RT-DETR-v2: [ogkalu](https://huggingface.co/ogkalu/comic-text-and-bubble-detector)
 - SAM 2.1: [Meta AI](https://huggingface.co/facebook/sam2.1-hiera-large)
 - SAM 3: [Meta AI](https://huggingface.co/facebook/sam3)

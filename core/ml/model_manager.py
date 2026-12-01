@@ -18,7 +18,6 @@ from transformers import (
     Sam3TrackerModel,
     Sam3TrackerProcessor,
 )
-from ultralytics import YOLO
 
 from core.device import (
     empty_cache,
@@ -26,6 +25,11 @@ from core.device import (
     get_best_dtype,
     get_device_info,
     is_pre_ampere_cuda,
+)
+from core.ml.rfdetr_layout import (
+    RFDETR_COMIC_LAYOUT_REPO_ID,
+    RFDETR_COMIC_LAYOUT_WEIGHTS_FILENAME,
+    build_rfdetr_comic_layout_predictor,
 )
 from core.ml.rtdetr_adapter import RTDetrYOLOAdapter
 from core.ml.sdcpp_server import SDCppServerManager
@@ -122,11 +126,8 @@ class ModelType(Enum):
 
     UPSCALE = "upscale"
     UPSCALE_LITE = "upscale_lite"
-    YOLO_SPEECH_BUBBLE = "yolo_speech_bubble"
-    YOLO_SPEECH_BUBBLE_2 = "yolo_speech_bubble_2"
+    RFDETR_COMIC_LAYOUT = "rfdetr_comic_layout"
     RTDETR_CONJOINED_BUBBLE = "rtdetr_conjoined_bubble"
-    YOLO_OSBTEXT = "yolo_osbtext"
-    YOLO_PANEL = "yolo_panel"
     SAM2 = "sam2"
     SAM3 = "sam3"
     MANGA_OCR = "manga_ocr"
@@ -160,7 +161,6 @@ _LEGACY_MODEL_DIRS = (
     ("flux/sdcpp", "inpainting/sdcpp"),
     ("flux", "inpainting/diffusers"),
     ("lama", "inpainting/lama"),
-    ("yolo", "detection/yolo"),
     ("rtdetr", "detection/rtdetr"),
     ("sam", "detection/sam"),
     ("manga-ocr-base", "ocr/manga-ocr-base"),
@@ -168,11 +168,24 @@ _LEGACY_MODEL_DIRS = (
     ("sdcpp", "runtime/sdcpp"),
 )
 
+# Known retired YOLO weight files and folders cleaned up on startup
+_RETIRED_YOLO_DIRS = (
+    "yolo",
+    "detection/yolo",
+)
+_RETIRED_YOLO_FILES = (
+    "yolov8m_seg-speech-bubble.pt",
+    "manga109-segmentation-bubble.pt",
+    "animetext_yolov12x.pt",
+    "manga109_v2023.12.07_l_yolov11.pt",
+)
+
 
 def migrate_model_dirs(models_dir: Path | str = "./models") -> None:
-    """Move downloads from the old flat models/ layout into the task-grouped one.
+    """Move downloads from the old flat models/ layout into the task-grouped one
+    and remove known retired model files (leaving unknown/custom files intact).
 
-    A folder is left where it is when its new location already exists.
+    A migrated folder is left where it is when its new location already exists.
     """
     models_dir = Path(models_dir)
     for old, new in _LEGACY_MODEL_DIRS:
@@ -190,6 +203,48 @@ def migrate_model_dirs(models_dir: Path | str = "./models") -> None:
             )
             continue
         log_message(f"Moved {src} to {dst}", always_print=True)
+
+    for rel in _RETIRED_YOLO_DIRS:
+        target = models_dir / rel
+        if not target.is_dir():
+            continue
+        removed_any = False
+        for filename in _RETIRED_YOLO_FILES:
+            retired_file = target / filename
+            if not retired_file.is_file():
+                continue
+            try:
+                retired_file.unlink()
+                removed_any = True
+            except OSError as e:
+                log_message(
+                    f"Could not remove retired model file {retired_file} ({e}).",
+                    always_print=True,
+                )
+        cache_dir = target / ".cache"
+        if cache_dir.is_dir():
+            try:
+                shutil.rmtree(cache_dir)
+                removed_any = True
+            except OSError as e:
+                log_message(
+                    f"Could not remove retired model cache {cache_dir} ({e}).",
+                    always_print=True,
+                )
+        try:
+            if not any(target.iterdir()):
+                target.rmdir()
+                log_message(f"Removed retired model folder {target}", always_print=True)
+            elif removed_any:
+                log_message(
+                    f"Removed retired model files from {target} (kept remaining files)",
+                    always_print=True,
+                )
+        except OSError as e:
+            log_message(
+                f"Could not remove retired model folder {target} ({e}).",
+                always_print=True,
+            )
 
 
 class ModelManager:
@@ -264,18 +319,11 @@ class ModelManager:
             ModelType.UPSCALE_LITE: (
                 model_dir / "upscale" / "2x-AnimeSharpV4_Fast_RCAN_PU.safetensors"
             ),
-            ModelType.YOLO_SPEECH_BUBBLE: (
-                detection_dir / "yolo" / "yolov8m_seg-speech-bubble.pt"
-            ),
-            ModelType.YOLO_SPEECH_BUBBLE_2: (
-                detection_dir / "yolo" / "manga109-segmentation-bubble.pt"
+            ModelType.RFDETR_COMIC_LAYOUT: (
+                detection_dir / "rfdetr" / "rfdetr-seg-2xlarge-comic-layout.safetensors"
             ),
             ModelType.RTDETR_CONJOINED_BUBBLE: (
                 detection_dir / "rtdetr" / "comic-text-and-bubble-detector"
-            ),
-            ModelType.YOLO_OSBTEXT: (detection_dir / "yolo" / "animetext_yolov12x.pt"),
-            ModelType.YOLO_PANEL: (
-                detection_dir / "yolo" / "manga109_v2023.12.07_l_yolov11.pt"
             ),
             ModelType.LAMA_MANGA: (
                 model_dir / "inpainting" / "lama" / "lama-manga.safetensors"
@@ -342,25 +390,13 @@ class ModelManager:
                 "repo_id": "Kim2091/2x-AnimeSharpV4",
                 "filename": "2x-AnimeSharpV4_Fast_RCAN_PU.safetensors",
             },
-            ModelType.YOLO_SPEECH_BUBBLE: {
-                "repo_id": "kitsumed/yolov8m_seg-speech-bubble",
-                "filename": "model.pt",
-            },
-            ModelType.YOLO_SPEECH_BUBBLE_2: {
-                "repo_id": "huyvux3005/manga109-segmentation-bubble",
-                "filename": "best.pt",
+            ModelType.RFDETR_COMIC_LAYOUT: {
+                "repo_id": RFDETR_COMIC_LAYOUT_REPO_ID,
+                "filename": RFDETR_COMIC_LAYOUT_WEIGHTS_FILENAME,
             },
             ModelType.RTDETR_CONJOINED_BUBBLE: {
                 "repo_id": "ogkalu/comic-text-and-bubble-detector",
                 "ignore_patterns": ["onnx/*", "*.onnx"],
-            },
-            ModelType.YOLO_OSBTEXT: {
-                "repo_id": "deepghs/AnimeText_yolo",
-                "filename": "yolo12x_animetext/model.pt",
-            },
-            ModelType.YOLO_PANEL: {
-                "repo_id": "deepghs/manga109_yolo",
-                "filename": "v2023.12.07_l_yv11/model.pt",
             },
             ModelType.SAM2: {
                 "repo_id": "facebook/sam2.1-hiera-large",
@@ -970,54 +1006,39 @@ class ModelManager:
             log_message("Upscale lite model loaded.", verbose=verbose)
             return model
 
-    def _resolve_speech_bubble_model_type(self, model_path: str | None) -> ModelType:
-        """Determine which speech bubble model type a path corresponds to."""
-        if model_path is None:
-            return ModelType.YOLO_SPEECH_BUBBLE
-        # Callers may pass a path relative to the working directory
-        p = Path(model_path).resolve()
-        if p == self.model_paths[ModelType.YOLO_SPEECH_BUBBLE_2]:
-            return ModelType.YOLO_SPEECH_BUBBLE_2
-        return ModelType.YOLO_SPEECH_BUBBLE
-
-    def load_yolo_speech_bubble(
-        self, model_path: str | None = None, verbose: bool = False
-    ):
-        """Load YOLO model for speech bubble detection.
-
-        Args:
-            model_path: Optional custom path to YOLO model. If None, uses default.
-            verbose: Whether to print verbose logging
-        """
+    def load_rfdetr_comic_layout(self, token: str | None = None, verbose: bool = False):
+        """Load RF-DETR-Seg 2XLarge comic layout model (speech bubbles, narration, SFX, frames)."""
         with self._lock:
-            model_type = self._resolve_speech_bubble_model_type(model_path)
-
-            if self.is_loaded(model_type):
-                return self.models[model_type]
+            if self.is_loaded(ModelType.RFDETR_COMIC_LAYOUT):
+                return self.models[ModelType.RFDETR_COMIC_LAYOUT]
 
             log_message(
-                "Loading YOLO speech bubble detection model...", verbose=verbose
+                "Loading RF-DETR-Seg 2XLarge comic layout detection model...",
+                verbose=verbose,
+            )
+            path = self.model_paths[ModelType.RFDETR_COMIC_LAYOUT]
+            hf_info = self.model_hf_repos[ModelType.RFDETR_COMIC_LAYOUT]
+            path = self._ensure_hf_file(
+                hf_info["repo_id"],
+                hf_info["filename"],
+                path,
+                token=token,
+                verbose=verbose,
             )
 
-            path = (
-                self.model_paths[model_type]
-                if model_path is None
-                else Path(model_path).resolve()
-            )
+            try:
+                detector = build_rfdetr_comic_layout_predictor(path, self.device)
+            except Exception as e:
+                raise ModelError(
+                    f"Failed to load RF-DETR comic layout model: {e}"
+                ) from e
 
-            if path == self.model_paths[model_type]:
-                hf_info = self.model_hf_repos[model_type]
-                path = self._ensure_hf_file(
-                    hf_info["repo_id"], hf_info["filename"], path, verbose=verbose
-                )
-
-            model = YOLO(str(path))
-            self.models[model_type] = model
-            log_message("YOLO model loaded.", verbose=verbose)
-            return model
+            self.models[ModelType.RFDETR_COMIC_LAYOUT] = detector
+            log_message("RF-DETR comic layout model loaded.", verbose=verbose)
+            return detector
 
     def load_rtdetr_conjoined_bubble(self, verbose: bool = False):
-        """Load RT-DETR-v2 model for conjoined/fallback bubble detection.
+        """Load RT-DETR-v2 model for conjoined bubble splitting and missed-bubble fallback.
 
         Returns a YOLO-compatible adapter exposing ``.names`` and a callable
         predict API used by the detection pipeline.
@@ -1040,9 +1061,15 @@ class ModelManager:
             )
 
             try:
+                # FP16 on accelerators avoids BF16 box quantization while halving VRAM; FP32 on CPU.
+                rtdetr_dtype = (
+                    torch.float16
+                    if self.device.type in ("cuda", "mps")
+                    else torch.float32
+                )
                 processor = RTDetrImageProcessor.from_pretrained(str(path))
                 model = RTDetrV2ForObjectDetection.from_pretrained(str(path))
-                model.to(self.device)
+                model.to(device=self.device, dtype=rtdetr_dtype)
                 model.eval()
                 adapter = RTDetrYOLOAdapter(
                     model=model,
@@ -1056,61 +1083,6 @@ class ModelManager:
             self.models[ModelType.RTDETR_CONJOINED_BUBBLE] = adapter
             log_message("RT-DETR conjoined bubble model loaded.", verbose=verbose)
             return adapter
-
-    def load_yolo_osbtext(self, token: str | None = None, verbose: bool = False):
-        """Load YOLO model for outside text detection.
-
-        Args:
-            token: Hugging Face token for gated repo access.
-            verbose: Whether to print verbose logging
-        """
-        with self._lock:
-            if self.is_loaded(ModelType.YOLO_OSBTEXT):
-                return self.models[ModelType.YOLO_OSBTEXT]
-
-            log_message("Loading YOLO OSB Text detection model...", verbose=verbose)
-
-            path = self.model_paths[ModelType.YOLO_OSBTEXT]
-            hf_info = self.model_hf_repos[ModelType.YOLO_OSBTEXT]
-
-            path = self._ensure_hf_file(
-                hf_info["repo_id"],
-                hf_info["filename"],
-                path,
-                token=token,
-                verbose=verbose,
-            )
-
-            model = YOLO(str(path))
-            self.models[ModelType.YOLO_OSBTEXT] = model
-            log_message("YOLO OSB Text model loaded.", verbose=verbose)
-            return model
-
-    def load_yolo_panel(self, verbose: bool = False):
-        """Load YOLO model for panel detection.
-
-        Args:
-            verbose: Whether to print verbose logging
-        """
-        with self._lock:
-            if self.is_loaded(ModelType.YOLO_PANEL):
-                return self.models[ModelType.YOLO_PANEL]
-
-            log_message("Loading YOLO panel detection model...", verbose=verbose)
-            path = self.model_paths[ModelType.YOLO_PANEL]
-            hf_info = self.model_hf_repos[ModelType.YOLO_PANEL]
-
-            path = self._ensure_hf_file(
-                hf_info["repo_id"],
-                hf_info["filename"],
-                path,
-                verbose=verbose,
-            )
-
-            model = YOLO(str(path))
-            self.models[ModelType.YOLO_PANEL] = model
-            log_message("YOLO panel model loaded.", verbose=verbose)
-            return model
 
     def load_manga_ocr(self, verbose: bool = False) -> Path:
         """Ensure manga-ocr model repository is downloaded.
@@ -2604,15 +2576,12 @@ class ModelManager:
         log_message("Upscale models unloaded.", verbose=verbose)
 
     def unload_ocr_models(self, verbose: bool = False):
-        """Unload OCR-related models (YOLO, SAM2/SAM3, and local OCR models)."""
+        """Unload OCR and layout detection models (RF-DETR, RT-DETR, SAM2/SAM3, local OCR)."""
         ocr_models = (
-            ModelType.YOLO_SPEECH_BUBBLE,
-            ModelType.YOLO_SPEECH_BUBBLE_2,
+            ModelType.RFDETR_COMIC_LAYOUT,
             ModelType.RTDETR_CONJOINED_BUBBLE,
             ModelType.SAM2,
             ModelType.SAM3,
-            ModelType.YOLO_OSBTEXT,
-            ModelType.YOLO_PANEL,
             ModelType.MANGA_OCR,
             ModelType.HAYAI_OCR,
             ModelType.BABERU_OCR,

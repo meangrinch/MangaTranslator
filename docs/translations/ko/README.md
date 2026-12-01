@@ -54,7 +54,6 @@ ML 모델을 활용하여 일본 만화, 웹툰(Manhwa), 중국 만화(Manhua), 
 ### 2. 설정
 
 - **제공자:** Web UI의 Config → Translation 탭에서 LLM 제공자(예: Google, OpenAI, Anthropic, DeepSeek...)를 선택하고 API 키를 입력하거나 로컬 OpenAI 호환 엔드포인트(예: llama.cpp)를 사용합니다. 설정을 저장하면 세션 간에 API 키 및 설정이 유지됩니다.
-- **말풍선 외부 텍스트 (선택 사항):** Config → OSB Text 탭으로 이동하여 [deepghs/AnimeText_yolo](https://huggingface.co/deepghs/AnimeText_yolo)에 접근할 수 있는 Hugging Face 토큰을 설정합니다.
 - **환경 변수:** 또는 시스템 환경 변수(예: `GEMINI_API_KEY`, `HF_TOKEN`)에 자격 증명을 구성하여 Web UI 및 CLI 모두에서 사용할 수 있습니다.
 
 *자세한 내용은 [설정](CONFIGURATION.md)을 참조하세요.*
@@ -79,7 +78,7 @@ ML 모델을 활용하여 일본 만화, 웹툰(Manhwa), 중국 만화(Manhua), 
 - **자동화**: 원클릭 번역, 수동 개입 불필요
 - **인터페이스**: Web UI (Gradio) 및 CLI
 - **처리**: 단일 이미지, 폴더 및 ZIP/CBZ 압축 파일 배치 처리 (디렉터리 구조 보존)
-- **감지**: 말풍선 및 말풍선 외부 텍스트 감지 (YOLO, SAM 2.1/3)
+- **감지**: 말풍선, 패널 및 말풍선 외부 텍스트 감지 (RF-DETR-Seg, RT-DETR-v2, SAM 2.1/3)
 - **클리닝**: 말풍선 및 배경 텍스트 인페인팅 (Fibo 2.0, FLUX.3 Image Klein, Qwen-Image 2.1, FLUX.2 Klein, FLUX.1 Kontext, LaMa 또는 OpenCV)
 - **번역**: 60개 이상의 언어를 지원하는 OCR 및 번역 (클라우드 API 또는 로컬 LLM)
 - **렌더링**: 텍스트 정렬, 자동 줄바꿈 및 커스텀 폰트 팩을 지원하는 커스텀 텍스트 렌더링
@@ -119,10 +118,7 @@ MangaTranslator는 오픈 소스이며 무료입니다. 이 프로젝트가 시�
 <details>
 <summary><b>ML 모델 및 라이브러리</b></summary>
 
-- YOLOv8m Speech Bubble Detector: [kitsumed](https://huggingface.co/kitsumed/yolov8m_seg-speech-bubble)
-- Manga109 Speech Bubble Detector: [huyvux3005](https://huggingface.co/huyvux3005/manga109-segmentation-bubble)
-- Manga109 YOLO: [deepghs](https://huggingface.co/deepghs/manga109_yolo)
-- AnimeText YOLO: [deepghs](https://huggingface.co/deepghs/AnimeText_yolo)
+- RF-DETR-Seg 2XLarge Comic Layout: [meangrinch](https://huggingface.co/meangrinch/rfdetr-seg-2xlarge-comic-layout)
 - Comic Text and Bubble Detector RT-DETR-v2: [ogkalu](https://huggingface.co/ogkalu/comic-text-and-bubble-detector)
 - SAM 2.1: [Meta AI](https://huggingface.co/facebook/sam2.1-hiera-large)
 - SAM 3: [Meta AI](https://huggingface.co/facebook/sam3)

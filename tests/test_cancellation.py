@@ -28,9 +28,7 @@ def test_cancel_before_work_raises_cancellation_not_translation_error(tmp_path):
     Image.new("RGB", (8, 8)).save(image_path)
     cancelled = CancellationManager()
     cancelled.cancel()
-    config = MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu")
-    )
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
 
     with pytest.raises(CancellationError):
         pipeline.translate_and_render(
@@ -45,9 +43,7 @@ def test_batch_cancelled_before_any_page_leaves_no_output_folder(tmp_path):
     output_dir = tmp_path / "out" / "run"
     cancelled = CancellationManager()
     cancelled.cancel()
-    config = MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu")
-    )
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
 
     with pytest.raises(CancellationError):
         pipeline.batch_translate_images(
@@ -70,9 +66,7 @@ def test_batch_interrupted_by_ctrl_c_leaves_no_output_folder(monkeypatch, tmp_pa
         raise KeyboardInterrupt
 
     monkeypatch.setattr(pipeline, "translate_and_render", interrupted)
-    config = MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu")
-    )
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
 
     with pytest.raises(KeyboardInterrupt):
         pipeline.batch_translate_images(
@@ -142,9 +136,7 @@ def test_page_cleaning_lets_a_cancel_through_instead_of_falling_back(monkeypatch
         raise CancellationError("Process cancelled by user.")
 
     monkeypatch.setattr(pipeline, "clean_speech_bubbles", cancelled_clean)
-    config = MangaTranslatorConfig(
-        yolo_model_path="model.pt", device=torch.device("cpu")
-    )
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
 
     with pytest.raises(CancellationError):
         pipeline._clean_speech_bubbles_for_page(

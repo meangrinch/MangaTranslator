@@ -42,15 +42,14 @@
 
 ---
 
-## 吹き出し外テキスト設定（任意）
+## Hugging Faceトークン設定（任意）
 
-OSB（吹き出し外）テキスト処理パイプラインを使用するには、ゲート付きリポジトリへの読み取りアクセス権を持つHugging Faceトークンを作成してください：
+ゲート付きモデル（Nunchakuバックエンド経由のFLUX.1 KontextまたはSAM 3）を使用する場合にのみ必要です。ゲート付きリポジトリへの読み取りアクセス権を持つHugging Faceトークンを作成してください：
 
 1. [Hugging Face](https://huggingface.co/) にログイン
 2. 以下のリポジトリで利用規約に同意：
-   - [AnimeText_yolo](https://huggingface.co/deepghs/AnimeText_yolo)
-   - [FLUX.1 Kontext (dev)](https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev)（任意、Nunchakuバックエンド経由でFLUX.1 Kontextを使用する場合）
-   - [SAM 3](https://huggingface.co/facebook/sam3)（任意、SAM 3を使用する場合）
+   - [FLUX.1 Kontext (dev)](https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev)（Nunchakuバックエンド経由でFLUX.1 Kontextを使用する場合）
+   - [SAM 3](https://huggingface.co/facebook/sam3)（SAM 3を使用する場合）
 3. Hugging FaceのSettingsで、「Read access to contents of public gated repos」権限を持つアクセストークンを作成
 4. MangaTranslatorにトークンを追加：
    - Web UI：Configで `hf_token` を設定し、「Save Config」をクリック

@@ -2,7 +2,7 @@
 MangaTranslator Core Package
 
 This package contains the core functionality for translating manga/comic speech bubbles.
-It uses YOLO for speech bubble detection and LLMs for text translation.
+It uses RF-DETR-Seg for comic layout detection and LLMs for text translation.
 """
 
 from ._version import __version__, __version_info__
