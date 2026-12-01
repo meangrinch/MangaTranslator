@@ -1684,16 +1684,14 @@ def create_layout(
                                 ),
                             )
                             outside_text_enabled = gr.Checkbox(
-                                value=saved_settings.get("outside_text_enabled", False),
+                                value=saved_settings.get("outside_text_enabled", True),
                                 label="Enable OSB Text Detection",
                                 info="Detect, inpaint, and translate text outside speech bubbles.",
                             )
 
                             # Wrap all settings except the enable checkbox and token in a Column with visibility control
                             with gr.Column(
-                                visible=saved_settings.get(
-                                    "outside_text_enabled", False
-                                )
+                                visible=saved_settings.get("outside_text_enabled", True)
                             ) as outside_text_settings_wrapper:
                                 gr.Markdown("### Detection")
                                 outside_text_osb_confidence = gr.Slider(

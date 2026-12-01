@@ -128,7 +128,7 @@ class UIOutputSettings:
 class UIOutsideTextSettings:
     """UI state for outside speech bubble text removal settings."""
 
-    enabled: bool = False
+    enabled: bool = True
     enable_page_number_filtering: bool = False
     page_filter_margin_threshold: float = 0.1
     page_filter_min_area_ratio: float = 0.05
@@ -471,7 +471,10 @@ class UIConfigState:
                 ),
             ),
             outside_text=UIOutsideTextSettings(
-                enabled=data.get("outside_text_enabled", False),
+                enabled=data.get(
+                    "outside_text_enabled",
+                    defaults.get("outside_text_enabled", True),
+                ),
                 enable_page_number_filtering=data.get(
                     "outside_text_enable_page_number_filtering",
                     defaults.get("outside_text_enable_page_number_filtering", False),

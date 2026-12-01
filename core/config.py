@@ -161,7 +161,7 @@ class RenderingConfig:
 class OutsideTextConfig:
     """Configuration for outside speech bubble text detection and removal."""
 
-    enabled: bool = False
+    enabled: bool = True
     enable_page_number_filtering: bool = False
     page_filter_margin_threshold: float = 0.1
     page_filter_min_area_ratio: float = 0.05

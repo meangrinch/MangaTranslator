@@ -384,7 +384,7 @@ def main():
         help=(
             "Don't use the OSB inpainting model for colored/grayscale bubbles; clean "
             "them with the same flat fill as white/black bubbles. Colored bubbles are "
-            "only inpainted with --osb-enable"
+            "only inpainted while OSB text detection is enabled"
         ),
     )
     # The default since 1.27.0; kept so existing scripts still run
@@ -752,10 +752,12 @@ def main():
     )
 
     parser.add_argument(
-        "--osb-enable",
-        action="store_true",
-        help="Enable outside speech bubble text detection and removal",
+        "--no-osb",
+        dest="osb_enable",
+        action="store_false",
+        help="Disable outside speech bubble text detection and removal",
     )
+    parser.set_defaults(osb_enable=True)
     parser.add_argument(
         "--osb-hf-token",
         type=str,

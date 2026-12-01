@@ -63,7 +63,7 @@ One-click app that translates manga, manhwa, manhua, and comics using ML models.
 - **Web UI:** Upload images to the Translator/Batch tab and click Translate.
 - **CLI:**
   ```bash
-  python main.py --input "path/to/page.jpg" --input-language "Japanese" --output-language "English" --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> --osb-enable --osb-font-dir "fonts/Comicka" --osb-hf-token <...>
+  python main.py --input "path/to/page.jpg" --input-language "Japanese" --output-language "English" --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> --osb-font-dir "fonts/Comicka" --osb-hf-token <...>
   ```
 
 *For additional examples, see [CLI](docs/CLI.md).*

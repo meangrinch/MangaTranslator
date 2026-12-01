@@ -214,3 +214,62 @@ def test_saturated_paper_inside_the_text_map_does_not_tint_black_letters():
     prob = _letter_prob(page, "PUNCH", (60, 110), 70, 0, grow=2)
 
     assert _colored_text_color(page, box, prob) == (0, 0, 0)
+
+
+def test_osb_text_detection_defaults_to_enabled_across_config_ui_and_cli(
+    monkeypatch, tmp_path
+):
+    import argparse
+
+    import gradio as gr
+    import torch
+
+    import main
+    from core.config import MangaTranslatorConfig, OutsideTextConfig
+    from ui import layout, settings_manager
+    from ui.ui_models import UIConfigState, UIOutsideTextSettings
+
+    assert OutsideTextConfig().enabled is True
+    assert MangaTranslatorConfig().outside_text.enabled is True
+    assert UIOutsideTextSettings().enabled is True
+    assert settings_manager.DEFAULT_SETTINGS["outside_text_enabled"] is True
+    assert UIConfigState.from_dict({}).outside_text.enabled is True
+    assert (
+        UIConfigState.from_dict({"outside_text_enabled": False}).outside_text.enabled
+        is False
+    )
+
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", tmp_path / "config.json")
+    app = layout.create_layout(
+        models_dir=tmp_path, fonts_base_dir=tmp_path, target_device=torch.device("cpu")
+    )
+    osb_checkbox = next(
+        block
+        for block in app.blocks.values()
+        if isinstance(block, gr.Checkbox) and block.label == "Enable OSB Text Detection"
+    )
+    assert osb_checkbox.value is True
+    wrapper_dep = next(
+        dep
+        for dep in app.fns.values()
+        if dep.inputs == [osb_checkbox] and len(dep.outputs) == 1
+    )
+    assert wrapper_dep.outputs[0].visible is True
+
+    captured = {}
+    real_parse_args = argparse.ArgumentParser.parse_args
+
+    def capture_parser(self, *args, **kwargs):
+        captured["parser"] = self
+        raise SystemExit(0)
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", capture_parser)
+    with pytest.raises(SystemExit):
+        main.main()
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", real_parse_args)
+
+    parser = captured["parser"]
+    assert parser.parse_args(["--input", "page.png"]).osb_enable is True
+    assert parser.parse_args(["--input", "page.png", "--no-osb"]).osb_enable is False
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--input", "page.png", "--osb-enable"])
