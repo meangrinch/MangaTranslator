@@ -7,6 +7,7 @@ from PIL import Image
 
 from core.config import MangaTranslatorConfig
 from core.image.glyph_mask import (
+    LAMA_LOW_THRESHOLD,
     UpscaledGlyphMap,
     composite_glyphs,
     glyph_dilation_radius,
@@ -110,19 +111,40 @@ class PageGlyphMap:
                 )
                 return None
 
-    def lama_mask(self, box_mask: np.ndarray) -> np.ndarray:
+    def lama_mask(
+        self, box_mask: np.ndarray, spill_mask: np.ndarray | None = None
+    ) -> np.ndarray:
         """`box_mask` shrunk to its dilated glyphs, including those found inside its
         bounds at twice the text scale; `box_mask` itself without a map."""
         glyph_prob = self.get()
         if glyph_prob is None:
             return box_mask
         radius = glyph_dilation_radius(self.image.size)
-        x, y, w, h = cv2.boundingRect(np.asarray(box_mask, np.uint8))
+        bounds_mask = (
+            box_mask
+            if spill_mask is None
+            else (np.asarray(box_mask, bool) | np.asarray(spill_mask, bool))
+        )
+        x, y, w, h = cv2.boundingRect(np.asarray(bounds_mask, np.uint8))
         box = (x, y, x + w, y + h)
         box_prob = self.box_probability(box) if w and h else None
         if box_prob is None:
-            return refine_mask_to_glyphs(box_mask, glyph_prob, radius)
-        return refine_box_mask_to_glyphs(box_mask, glyph_prob, box, box_prob, radius)
+            return refine_mask_to_glyphs(
+                box_mask,
+                glyph_prob,
+                radius,
+                low_threshold=LAMA_LOW_THRESHOLD,
+                spill_mask=spill_mask,
+            )
+        return refine_box_mask_to_glyphs(
+            box_mask,
+            glyph_prob,
+            box,
+            box_prob,
+            radius,
+            low_threshold=LAMA_LOW_THRESHOLD,
+            spill_mask=spill_mask,
+        )
 
     def composite(
         self, before: Image.Image, after: Image.Image, box_mask: np.ndarray

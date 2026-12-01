@@ -273,6 +273,41 @@ def test_refine_low_threshold_adds_faint_parts_connected_to_glyphs():
     assert not loose[202, 75]
 
 
+def test_box_refine_low_threshold_adds_connected_faint_strokes():
+    prob = np.zeros((300, 300), np.float32)
+    prob[100:104, 50:100] = 0.9
+    box_prob = np.zeros((150, 220), np.float32)  # for box (30, 80, 250, 230)
+    box_prob[20:24, 70:110] = 0.25  # connected faint tail at (100-140, 100-104)
+    box_prob[120:124, 20:70] = 0.25  # disconnected faint noise at (50-100, 200-204)
+    box = _box(prob.shape, 30, 80, 250, 230)
+
+    strict = refine_box_mask_to_glyphs(box, prob, (30, 80, 250, 230), box_prob, 3)
+    loose = refine_box_mask_to_glyphs(
+        box, prob, (30, 80, 250, 230), box_prob, 3, low_threshold=0.2
+    )
+
+    assert not strict[102, 130] and loose[102, 130]
+    assert not loose[202, 75]
+
+
+def test_refine_spill_mask_clears_edge_glyph_outline_without_taking_outside_art():
+    prob = np.zeros((300, 300), np.float32)
+    prob[100:106, 50:100] = 0.9  # glyph touching the top edge (y=100) of the tight box
+    prob[97:99, 180:200] = 0.9  # unrelated mark 1 px outside the box, inside spill_mask
+    box = _box(prob.shape, 40, 100, 220, 160)
+    spill = _box(prob.shape, 36, 96, 224, 164)
+
+    mask = refine_mask_to_glyphs(box, prob, radius=7, spill_mask=spill)
+
+    assert mask[97, 75]  # edge glyph dilates 3 px past box into spill_mask
+    assert not mask[95, 75]  # capped to spill_mask
+    assert not mask[98, 190]  # unrelated outside mark is not selected
+
+    # Whole-box fallback (no glyphs inside box) stays strictly inside box, ignoring spill
+    empty = refine_mask_to_glyphs(box, np.zeros_like(prob), radius=7, spill_mask=spill)
+    np.testing.assert_array_equal(empty, box)
+
+
 def _letters(shape=(830, 830)):
     glyph = np.zeros(shape, bool)
     glyph[100:140, 100:130] = True  # three 30x40 letters with 10 px gaps

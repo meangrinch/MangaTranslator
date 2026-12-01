@@ -1327,6 +1327,28 @@ class _CropInpainter:
         """Quantize dimension to be a multiple of RESOLUTION_MULTIPLE within allowed range."""
         return self._snap_dimension(min(self.MAX_RESOLUTION, dim))
 
+    def _snap_axis_bounds(
+        self, lo: int, hi: int, mask_lo: int, mask_hi: int, limit: int
+    ) -> tuple[int, int]:
+        """Snap [lo, hi) to RESOLUTION_MULTIPLE without ever dropping [mask_lo, mask_hi)."""
+        m = self.RESOLUTION_MULTIPLE
+        if m <= 1:
+            return lo, hi
+        span = hi - lo
+        ceil_span = ((span + m - 1) // m) * m
+        if ceil_span <= limit:
+            extra = ceil_span - span
+            lo = max(0, lo - extra // 2)
+            hi = min(limit, lo + ceil_span)
+            lo = max(0, hi - ceil_span)
+            return lo, hi
+        floor_span = min(self._snap_dimension(span), limit)
+        if floor_span >= mask_hi - mask_lo:
+            lo = max(0, min(lo, mask_lo, limit - floor_span))
+            lo = max(lo, mask_hi - floor_span)
+            return lo, lo + floor_span
+        return 0, limit
+
     def _expand_bounds_to_min_size(
         self,
         x1: int,
@@ -1521,15 +1543,8 @@ class _CropInpainter:
         x1, y1, x2, y2 = self._expand_bounds_to_min_size(x1, y1, x2, y2, img_w, img_h)
 
         # Only snap to the patch grid here; _prepare_image_for_inference caps the size
-        width = min(self._snap_dimension(x2 - x1), img_w)
-        height = min(self._snap_dimension(y2 - y1), img_h)
-
-        if x1 + width > img_w:
-            x1 = max(0, img_w - width)
-        if y1 + height > img_h:
-            y1 = max(0, img_h - height)
-        x2 = x1 + width
-        y2 = y1 + height
+        x1, x2 = self._snap_axis_bounds(x1, x2, x_min, x_max + 1, img_w)
+        y1, y2 = self._snap_axis_bounds(y1, y2, y_min, y_max + 1, img_h)
         width = x2 - x1
         height = y2 - y1
 
@@ -2070,6 +2085,9 @@ class LamaInpainter(_CropInpainter):
     label = "LaMa Manga"
     # Small enough to share the device with the text segmentation model
     PARKS_TEXT_SAM = False
+    # LaMa reflect-pads to mod-8 inside _generate_patch, so crops stay exact
+    RESOLUTION_MULTIPLE = 1
+    LAMA_MODULO = 8
 
     def __init__(
         self,
@@ -2092,6 +2110,7 @@ class LamaInpainter(_CropInpainter):
         image_pil: Image.Image,
         mask_np: np.ndarray,
         *args,
+        strict_mask_clipping: bool = False,
         composite_clip_bbox: tuple[int, int, int, int] | None = None,
         **kwargs,
     ) -> Image.Image:
@@ -2103,10 +2122,13 @@ class LamaInpainter(_CropInpainter):
             clipped = np.zeros(np.shape(mask_np), dtype=bool)
             clipped[y1:y2, x1:x2] = np.asarray(mask_np, dtype=bool)[y1:y2, x1:x2]
             mask_np = clipped
+        # Raw generator output is returned so _match_luminance can read the boundary
+        # band; strict clipping keeps compositing strictly inside mask_np
         return super().inpaint_mask(
             image_pil,
             mask_np,
             *args,
+            strict_mask_clipping=True,
             composite_clip_bbox=composite_clip_bbox,
             **kwargs,
         )
@@ -2129,15 +2151,40 @@ class LamaInpainter(_CropInpainter):
         verbose: bool,
     ) -> Image.Image:
         if mask.shape != (height, width):
-            mask = cv2.resize(
-                mask.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST
-            ).astype(bool)
+            interp = (
+                cv2.INTER_AREA
+                if height < mask.shape[0] or width < mask.shape[1]
+                else cv2.INTER_NEAREST
+            )
+            mask = (
+                cv2.resize(
+                    mask.astype(np.float32), (width, height), interpolation=interp
+                )
+                > 0
+            )
         device = self.pipeline.device
         image_np = np.asarray(image.convert("RGB"), dtype=np.float32) / 255.0
         image_t = torch.from_numpy(image_np).permute(2, 0, 1)[None].to(device)
         mask_t = torch.from_numpy(mask.astype(np.float32))[None, None].to(device)
+        pad_h = (-height) % self.LAMA_MODULO
+        pad_w = (-width) % self.LAMA_MODULO
+        if pad_h or pad_w:
+            pad_mode = "reflect" if height > pad_h and width > pad_w else "replicate"
+            image_t = torch.nn.functional.pad(
+                image_t, (0, pad_w, 0, pad_h), mode=pad_mode
+            )
+            mask_t = torch.nn.functional.pad(
+                mask_t, (0, pad_w, 0, pad_h), mode=pad_mode
+            )
+        # Spandrel's LaMa.forward composites (1 - mask) * img outside the mask, which
+        # hides LaMa's tone shift from _match_luminance; call the raw generator instead
+        generator = getattr(getattr(self.pipeline, "model", None), "model", None)
         with torch.inference_mode():
-            output = self.pipeline(image_t, mask_t)
+            if callable(generator):
+                output = generator(image_t * (1.0 - mask_t), mask_t)
+            else:
+                output = self.pipeline(image_t, mask_t)
+        output = output[:, :, :height, :width]
         output_np = output[0].permute(1, 2, 0).clamp(0, 1).cpu().numpy()
         return Image.fromarray((output_np * 255).round().astype(np.uint8))
 

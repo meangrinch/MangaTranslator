@@ -23,6 +23,7 @@ from core.image.glyph_mask import THRESHOLD as GLYPH_THRESHOLD
 from core.image.glyph_mask import (
     glyph_dilation_radius,
     group_glyphs,
+    lama_box_margin,
     texts_sharing_detections,
     verified_glyph_box,
 )
@@ -1816,12 +1817,27 @@ def _glyph_inpaint_mask(
     work: OutsideTextWork,
     combined_mask: np.ndarray,
     composite_clip_bbox: tuple[int, int, int, int] | None,
-) -> np.ndarray:
+) -> tuple[np.ndarray, tuple[int, int, int, int] | None]:
     """The region's mask clipped to its text box, then shrunk to the dilated glyphs,
-    including those found in the box at twice the text scale."""
-    return work.glyph_map.lama_mask(
-        _clip_mask_to_bbox(combined_mask, composite_clip_bbox)
+    allowing edge glyphs up to `lama_box_margin` past a tight box to clear outlines."""
+    box_mask = _clip_mask_to_bbox(combined_mask, composite_clip_bbox)
+    if composite_clip_bbox is None:
+        return work.glyph_map.lama_mask(box_mask), None
+    margin = lama_box_margin((work.img_w, work.img_h))
+    x1, y1, x2, y2 = composite_clip_bbox
+    expanded_bbox = (
+        max(0, x1 - margin),
+        max(0, y1 - margin),
+        min(work.img_w, x2 + margin),
+        min(work.img_h, y2 + margin),
     )
+    spill_mask = np.zeros_like(box_mask, dtype=bool)
+    spill_mask[
+        expanded_bbox[1] : expanded_bbox[3], expanded_bbox[0] : expanded_bbox[2]
+    ] = True
+    if work.total_bubble_mask is not None:
+        spill_mask &= ~work.total_bubble_mask
+    return work.glyph_map.lama_mask(box_mask, spill_mask=spill_mask), expanded_bbox
 
 
 def _composite_to_glyphs(
@@ -2194,9 +2210,10 @@ def finish_outside_text_work(
                 # models still see the box; when they are composited through the
                 # glyphs, the map is built here, before their weights load.
                 inpaint_mask = combined_mask
+                inpaint_clip_bbox = composite_clip_bbox
                 box_mask = _clip_mask_to_bbox(combined_mask, composite_clip_bbox)
                 if inpainting_method == "lama_manga" and inpainter is not None:
-                    inpaint_mask = _glyph_inpaint_mask(
+                    inpaint_mask, inpaint_clip_bbox = _glyph_inpaint_mask(
                         work, combined_mask, composite_clip_bbox
                     )
                 elif inpainter is not None and _composites_glyphs(config):
@@ -2204,7 +2221,7 @@ def finish_outside_text_work(
 
                 if group_flux_regions and inpainter is not None:
                     flush_pending_flux_candidates()
-                    grouped_mask = _clip_mask_to_bbox(inpaint_mask, composite_clip_bbox)
+                    grouped_mask = _clip_mask_to_bbox(inpaint_mask, inpaint_clip_bbox)
 
                     if not np.any(grouped_mask):
                         log_message(
@@ -2242,7 +2259,7 @@ def finish_outside_text_work(
                             "fill_mask": combined_mask.copy(),
                             "box_mask": box_mask,
                             "seed": region_seed,
-                            "composite_clip_bbox": composite_clip_bbox,
+                            "composite_clip_bbox": inpaint_clip_bbox,
                             "fallback_color": fallback_color_to_use,
                             "group": group,
                             "original_bbox_dict": original_bbox_dict,
@@ -2263,7 +2280,7 @@ def finish_outside_text_work(
                     current_image,
                     inpaint_mask,
                     region_seed,
-                    composite_clip_bbox,
+                    inpaint_clip_bbox,
                     verbose,
                 )
 

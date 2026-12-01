@@ -27,6 +27,13 @@ UPSCALED_FACTOR = 2
 # Composites also take fainter glyph parts connected to confident ones: a missed
 # outline tail would survive the paste, while extra coverage only costs a little art
 COMPOSITE_LOW_THRESHOLD = 0.15
+# LaMa smears unmasked outline/shadow fragments back into the hole, so its glyph
+# masks also keep connected fainter strokes above this floor
+LAMA_LOW_THRESHOLD = 0.2
+# Tight OSB boxes often touch or clip a letter's white outline or JPEG ringing;
+# allowing edge glyphs to dilate up to 4 px past the box (at reference scale) clears
+# that halo without chewing into surrounding art away from the letters
+REFERENCE_LAMA_BOX_MARGIN = 4
 # Tone matching of edit-model redraws samples flat pixels (level range within the
 # window) where the redraw is within the tolerance of the original, and smooths the
 # offset over a scale in dilation radii
@@ -64,6 +71,11 @@ def glyph_dilation_radius(size: tuple[int, int]) -> int:
     return max(
         MIN_DILATION, round(REFERENCE_DILATION * min(size) / REFERENCE_SHORT_SIDE)
     )
+
+
+def lama_box_margin(size: tuple[int, int]) -> int:
+    """Allowed glyph-dilation spillover past a tight OSB box, in page pixels."""
+    return max(1, round(REFERENCE_LAMA_BOX_MARGIN * min(size) / REFERENCE_SHORT_SIDE))
 
 
 def _area_scale(size: tuple[int, int]) -> float:
@@ -187,14 +199,18 @@ def refine_mask_to_glyphs(
     glyph_prob: np.ndarray,
     radius: int,
     low_threshold: float | None = None,
+    spill_mask: np.ndarray | None = None,
 ) -> np.ndarray:
     """Shrink each region of `box_mask` to its dilated glyphs.
 
     With `low_threshold`, faint glyph parts connected to confident ones count too.
-    A region where the model finds no text keeps its whole box, so text the model
-    misses is still erased.
+    With `spill_mask`, glyphs overlapping a region may dilate into `spill_mask` to
+    clear outlines clipped by a tight box, without selecting outside marks or expanding
+    whole-box fallbacks. A region where the model finds no text keeps its whole box,
+    so text the model misses is still erased.
     """
     box_mask = np.asarray(box_mask, dtype=bool)
+    spill_bool = None if spill_mask is None else np.asarray(spill_mask, dtype=bool)
     img_h, img_w = box_mask.shape
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         box_mask.astype(np.uint8), connectivity=8
@@ -210,9 +226,19 @@ def refine_mask_to_glyphs(
         x1, y1 = min(img_w, x + w + radius), min(img_h, y + h + radius)
         region = labels[y0:y1, x0:x1] == label
         glyphs = _glyph_pixels(glyph_prob[y0:y1, x0:x1], low_threshold)
-        glyphs = glyphs.astype(np.uint8)
-        glyphs = cv2.dilate(glyphs, kernel).astype(bool) & region
-        refined[y0:y1, x0:x1] |= glyphs if glyphs.any() else region
+        if spill_bool is not None:
+            _, cc = cv2.connectedComponents(glyphs.astype(np.uint8), connectivity=8)
+            hit = np.unique(cc[glyphs & region])
+            hit = hit[hit > 0]
+            if hit.size == 0:
+                refined[y0:y1, x0:x1] |= region
+                continue
+            selected = np.isin(cc, hit).astype(np.uint8)
+            clip = region | spill_bool[y0:y1, x0:x1]
+            refined[y0:y1, x0:x1] |= cv2.dilate(selected, kernel).astype(bool) & clip
+        else:
+            glyphs = cv2.dilate(glyphs.astype(np.uint8), kernel).astype(bool) & region
+            refined[y0:y1, x0:x1] |= glyphs if glyphs.any() else region
     return refined
 
 
@@ -222,6 +248,8 @@ def refine_box_mask_to_glyphs(
     box: Box,
     box_prob: np.ndarray,
     radius: int,
+    low_threshold: float | None = None,
+    spill_mask: np.ndarray | None = None,
 ) -> np.ndarray:
     """refine_mask_to_glyphs for a mask inside `box`, where `box_prob` (another pass's
     probability over the box) raises the page map. `glyph_prob` is not changed."""
@@ -233,9 +261,14 @@ def refine_box_mask_to_glyphs(
     prob = glyph_prob[cy0:cy1, cx0:cx1].copy()
     inside = prob[y0 - cy0 : y1 - cy0, x0 - cx0 : x1 - cx0]
     np.maximum(inside, box_prob, out=inside)
+    spill_crop = None if spill_mask is None else spill_mask[cy0:cy1, cx0:cx1]
     refined = np.zeros_like(box_mask, dtype=bool)
     refined[cy0:cy1, cx0:cx1] = refine_mask_to_glyphs(
-        box_mask[cy0:cy1, cx0:cx1], prob, radius
+        box_mask[cy0:cy1, cx0:cx1],
+        prob,
+        radius,
+        low_threshold=low_threshold,
+        spill_mask=spill_crop,
     )
     return refined
 

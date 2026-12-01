@@ -933,6 +933,135 @@ def test_lama_only_erases_inside_the_composite_clip_box(monkeypatch):
     assert seen["mask_sum"] == 40 * 60
 
 
+@pytest.mark.parametrize("method", ["lama_manga", "flux_klein_4b"])
+def test_crop_inpainters_do_not_drop_edge_mask_pixels_on_non_multiple_pages(
+    monkeypatch, method
+):
+    inpainter = _make(method, luminance_correction=False)
+    if method == "lama_manga":
+
+        def fake_model(image, mask):
+            return torch.ones_like(image)
+
+        fake_model.device = torch.device("cpu")
+        monkeypatch.setattr(
+            inpainter, "load_models", lambda: setattr(inpainter, "pipeline", fake_model)
+        )
+    else:
+        inpainter.pipeline = inpainter.sdcpp_assets = {}
+        monkeypatch.setattr(inpainter, "load_models", lambda: None)
+        monkeypatch.setattr(
+            inpainter,
+            "_run_sdcpp_inference",
+            lambda image, width, height, seed, verbose=False: Image.new(
+                "RGB", (width, height), "white"
+            ),
+        )
+
+    # 764x308 is not divisible by 16 on either axis; masks touch right and bottom edges
+    page = Image.new("RGB", (764, 308), "black")
+    for mask in (
+        np.pad(np.ones((38, 74), dtype=bool), ((120, 150), (680, 10))),
+        np.pad(np.ones((40, 80), dtype=bool), ((268, 0), (300, 384))),
+        np.pad(np.ones((40, 764), dtype=bool), ((100, 168), (0, 0))),
+    ):
+        result = np.asarray(
+            inpainter.inpaint_mask(page, mask, seed=-1, strict_mask_clipping=True)
+        )
+        assert result[mask].min() > 200
+
+
+def test_lama_pads_non_mod8_crops_to_mod8_without_resizing(monkeypatch):
+    inpainter = _make("lama_manga", luminance_correction=False)
+    seen = {}
+
+    def fake_model(image, mask):
+        seen["shape"] = tuple(image.shape)
+        return torch.ones_like(image)
+
+    fake_model.device = torch.device("cpu")
+    monkeypatch.setattr(
+        inpainter, "load_models", lambda: setattr(inpainter, "pipeline", fake_model)
+    )
+    # Full-width mask on a 301x203 page: neither side is a multiple of 8
+    page = Image.new("RGB", (301, 203), "black")
+    mask = np.zeros((203, 301), dtype=bool)
+    mask[80:120, :] = True
+
+    result = np.asarray(inpainter.inpaint_mask(page, mask, seed=-1))
+
+    _, _, h, w = seen["shape"]
+    assert (h % 8, w % 8) == (0, 0)
+    assert h >= 203 and w >= 301
+    assert result[mask].min() > 200
+    assert result[~mask].max() == 0
+
+
+def test_lama_uses_raw_generator_for_luminance_matching_without_bleeding_outside_mask(
+    monkeypatch,
+):
+    import types
+
+    inpainter = _make("lama_manga", luminance_correction=True)
+    raw_calls = []
+
+    class FakeGenerator:
+        def __call__(self, masked_img, mask):
+            raw_calls.append(tuple(masked_img.shape))
+            # Uniform +0.16 brightness shift across the whole crop (both inside & outside mask)
+            return torch.full_like(masked_img, 128 / 255.0 + 0.16)
+
+    class FakeSpandrelLama:
+        device = torch.device("cpu")
+        model = types.SimpleNamespace(model=FakeGenerator())
+
+        def __call__(self, image, mask):
+            # Mirrors spandrel's LaMa.forward: hides raw shift outside mask
+            pred = self.model.model(image * (1.0 - mask), mask)
+            return mask * pred + (1.0 - mask) * image
+
+    monkeypatch.setattr(
+        inpainter,
+        "load_models",
+        lambda: setattr(inpainter, "pipeline", FakeSpandrelLama()),
+    )
+    page = Image.new("RGB", (300, 300), (128, 128, 128))
+    mask = np.zeros((300, 300), dtype=bool)
+    mask[100:150, 100:180] = True
+
+    # Call with strict_mask_clipping=False (colored-bubble path)
+    result = np.asarray(
+        inpainter.inpaint_mask(page, mask, seed=-1, strict_mask_clipping=False)
+    )
+
+    assert raw_calls
+    # Raw shift (+41 levels) is measured outside the mask and cancelled inside it
+    assert abs(int(result[125, 140].mean()) - 128) <= 3
+    # Pixels outside the mask stay untouched even when strict_mask_clipping=False
+    assert np.array_equal(result[~mask], np.full(((~mask).sum(), 3), 128, np.uint8))
+
+
+def test_lama_downscales_thin_masks_conservatively():
+    inpainter = _make("lama_manga", luminance_correction=False)
+    seen = {}
+
+    def fake_model(image, mask):
+        seen["mask"] = mask.clone()
+        return torch.ones_like(image)
+
+    fake_model.device = torch.device("cpu")
+    inpainter.pipeline = fake_model
+
+    # 1 px horizontal stroke on odd row 51: INTER_NEAREST at 0.5x drops it completely
+    mask = np.zeros((200, 200), dtype=bool)
+    mask[51, 40:160] = True
+    inpainter._generate_patch(
+        Image.new("RGB", (100, 100), "black"), mask, 100, 100, seed=1, verbose=False
+    )
+
+    assert seen["mask"][0, 0, 25, 20:80].min() == 1.0
+
+
 def test_lama_checkpoint_loads_through_spandrel(tmp_path, monkeypatch):
     from safetensors.torch import save_file
     from spandrel.architectures.LaMa import LaMa

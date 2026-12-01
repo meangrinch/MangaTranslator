@@ -219,6 +219,42 @@ def test_lama_keeps_the_page_map_when_the_upscaled_pass_fails(patched, monkeypat
     assert mask[128, 180] and not mask[147, 265]
 
 
+def test_lama_mask_keeps_faint_outline_connected_to_confident_glyphs():
+    prob = np.zeros((300, 400), np.float32)
+    prob[125:131, 140:200] = 0.9  # confident letter stroke
+    prob[125:131, 200:240] = 0.25  # connected faint shadow/outline tail
+    prob[145:149, 140:200] = 0.25  # disconnected faint noise
+    glyph_map = PageGlyphMap(
+        Image.new("RGB", (400, 300), "white"), upscale_boxes=False, prob=prob
+    )
+
+    mask = glyph_map.lama_mask(_box_mask())
+
+    assert mask[128, 230]  # faint tail connected to confident stroke is kept
+    assert not mask[147, 170]  # disconnected faint mark is ignored
+
+
+@pytest.mark.parametrize("mode", ["direct", "grouped", "waves"])
+def test_lama_allows_tight_box_glyph_dilation_to_clear_edge_outlines(patched, mode):
+    inpainter, manager = _FakeInpainter(), _FakeManager()
+    patched(inpainter, manager)
+    work = _work("lama_manga", mode)
+    # Paint a letter touching the top edge (y=100) of BOX=(100, 100, 300, 160),
+    # plus a speech bubble immediately above its right half so spillover stays out of it
+    arr = np.asarray(work.pil_image).copy()
+    arr[100:108, 120:200] = 0
+    work.pil_image = Image.fromarray(arr)
+    work.glyph_map = PageGlyphMap.for_page(work.pil_image, work.config, verbose=False)
+    work.total_bubble_mask[90:100, 170:220] = True
+
+    result, _ = otp.finish_outside_text_work(work)
+
+    out = np.asarray(result)
+    assert (out[99, 140] == 255).all()  # 1 px above tight box edge is erased
+    assert not (out[99, 185] == 255).all()  # speech bubble stays untouched
+    assert not (out[95, 140] == 255).all()  # capped to the small spillover margin
+
+
 def test_edit_model_composites_skip_the_upscaled_pass(patched):
     windows = patched(_FakeInpainter(), _FakeManager())
 
