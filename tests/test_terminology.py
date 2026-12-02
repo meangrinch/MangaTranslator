@@ -9,7 +9,6 @@ from PIL import Image
 from core import pipeline
 from core.config import MangaTranslatorConfig
 from core.terminology import (
-    format_glossary_section,
     load_terms,
     normalize_source,
     record_new_terms,
@@ -18,29 +17,71 @@ from core.terminology import (
 
 
 @pytest.mark.parametrize(
-    ("response", "head"),
+    ("response", "head", "pairs"),
     [
-        ("1: a || b\n2: c || d", "1: a || b\n2: c || d"),
-        ("1: a || b\nNEW TERMS:\n猫猫 -> Maomao", "1: a || b"),
-        ("1: a || b\n\nNEW TERMS:\n猫猫 -> Maomao\n", "1: a || b"),
-        ("1: a || b\n**NEW TERMS:**\n猫猫 -> Maomao", "1: a || b"),
-        ("```\n1: a || b\nNEW TERMS:\n猫猫 -> Maomao\n```", "```\n1: a || b"),
-        ("1: a || b\n```\nNEW TERMS:\n猫猫 -> Maomao\n```", "1: a || b"),
+        ("1: a || b\n2: c || d", "1: a || b\n2: c || d", []),
+        ("1: a || b\nNEW TERMS:\n猫猫 -> Maomao", "1: a || b", [("猫猫", "Maomao")]),
+        (
+            "1: a || b\n\nNEW TERMS:\n猫猫 -> Maomao\n",
+            "1: a || b",
+            [("猫猫", "Maomao")],
+        ),
+        (
+            "1: a || b\n**NEW TERMS:**\n猫猫 -> Maomao",
+            "1: a || b",
+            [("猫猫", "Maomao")],
+        ),
+        (
+            "```\n1: a || b\nNEW TERMS:\n猫猫 -> Maomao\n```",
+            "```\n1: a || b",
+            [("猫猫", "Maomao")],
+        ),
+        (
+            "1: a || b\n```\nNEW TERMS:\n猫猫 -> Maomao\n```",
+            "1: a || b",
+            [("猫猫", "Maomao")],
+        ),
+        (
+            "1: a || b\n```text\nNEW TERMS:\n猫猫 -> Maomao\n```",
+            "1: a || b",
+            [("猫猫", "Maomao")],
+        ),
+        ("1: a || b\nNew terms:\n猫猫 -> Maomao", "1: a || b", [("猫猫", "Maomao")]),
+        ("1: a || b\nNEW TERMS\n猫猫 -> Maomao", "1: a || b", [("猫猫", "Maomao")]),
+        (
+            "1: a || b\n### NEW TERMS\n猫猫 -> Maomao",
+            "1: a || b",
+            [("猫猫", "Maomao")],
+        ),
+        (
+            "1: a || b\n**New Terms:**\n猫猫 -> Maomao",
+            "1: a || b",
+            [("猫猫", "Maomao")],
+        ),
+        (
+            "1: a || b\n`NEW TERMS:`\n猫猫 -> Maomao",
+            "1: a || b",
+            [("猫猫", "Maomao")],
+        ),
     ],
 )
-def test_split_new_terms_leaves_numbered_part(response, head):
-    assert split_new_terms(response)[0] == head
+def test_split_new_terms_leaves_numbered_part(response, head, pairs):
+    assert split_new_terms(response) == (head, pairs)
 
 
 def test_split_new_terms_parses_pairs():
     response = (
         "1: a || b\nNEW TERMS:\n猫猫 -> Maomao\n- 壬氏 -> Jinshi\n`小蘭 -> Xiaolan`\n"
+        "* 梨花 → Lihua\n1. **玉葉** -> **Gyokuyou**\n+ 高順 -> Gaoshun\n"
         "not a pair\n -> missing source\n```"
     )
     assert split_new_terms(response)[1] == [
         ("猫猫", "Maomao"),
         ("壬氏", "Jinshi"),
         ("小蘭", "Xiaolan"),
+        ("梨花", "Lihua"),
+        ("玉葉", "Gyokuyou"),
+        ("高順", "Gaoshun"),
     ]
 
 
@@ -73,13 +114,6 @@ def test_load_terms_ignores_junk_and_keeps_first(tmp_path):
     assert load_terms(path) == {"猫猫": "Maomao"}
 
 
-def test_format_glossary_section():
-    assert format_glossary_section({}) == ""
-    assert format_glossary_section({"猫猫": "Maomao", "妃": "Consort"}) == (
-        "\n## GLOSSARY\n猫猫 -> Maomao\n妃 -> Consort\n"
-    )
-
-
 def test_record_creates_file_and_parent(tmp_path):
     path = tmp_path / "new" / "g.txt"
     added, rejected = record_new_terms(
@@ -92,10 +126,12 @@ def test_record_creates_file_and_parent(tmp_path):
 
 def test_record_first_saved_wins(tmp_path):
     path = tmp_path / "g.txt"
-    path.write_text("梨花 -> Lihua\n", encoding="utf-8")
-    added, rejected = record_new_terms(path, [("梨花", "Lifa")], ["梨花妃"])
+    path.write_text("梨花 -> Lihua\n猫猫(マオマオ) -> Maomao\n", encoding="utf-8")
+    added, rejected = record_new_terms(
+        path, [("梨花", "Lifa"), ("猫猫", "Mao")], ["梨花妃", "猫猫"]
+    )
     assert (added, rejected) == ([], [])
-    assert load_terms(path) == {"梨花": "Lihua"}
+    assert load_terms(path) == {"梨花": "Lihua", "猫猫(マオマオ)": "Maomao"}
 
 
 def test_record_rejects_source_not_on_page(tmp_path):
@@ -252,11 +288,11 @@ def test_two_step_records_terms_against_ocr_text(monkeypatch, tmp_path):
 def test_ui_maps_terminology_memory_for_batch_only(tmp_path):
     from ui.ui_models import UIConfigState, map_ui_to_backend_config
 
-    state = UIConfigState(batch_glossary_file="series.txt")
+    state = UIConfigState(batch_glossary_file='"D:\\manga\\series.txt"')
     batch = map_ui_to_backend_config(state, tmp_path, None, is_batch=True)
     single = map_ui_to_backend_config(state, tmp_path, None)
     assert batch.translation.terminology_memory is True
-    assert batch.translation.terminology_memory_path == "series.txt"
+    assert batch.translation.terminology_memory_path == "D:\\manga\\series.txt"
     assert single.translation.terminology_memory is False
     assert single.translation.terminology_memory_path is None
 
@@ -307,16 +343,6 @@ def test_cache_hit_rebuilds_glossary_without_llm_call(monkeypatch, tmp_path):
     assert second.read_text(encoding="utf-8") == "小蘭 -> Xiaolan\n"
 
 
-@pytest.mark.parametrize(
-    "marker",
-    ["New terms:", "NEW TERMS", "### NEW TERMS", "**New Terms:**", "`NEW TERMS:`"],
-)
-def test_split_new_terms_accepts_marker_variants(marker):
-    head, pairs = split_new_terms(f"1: a || b\n{marker}\n猫猫 -> Maomao")
-    assert head == "1: a || b"
-    assert pairs == [("猫猫", "Maomao")]
-
-
 def test_split_new_terms_reads_inline_pair_after_marker():
     assert split_new_terms("1: a || b\nNEW TERMS: 猫猫 -> Maomao") == (
         "1: a || b",
@@ -332,30 +358,6 @@ def test_split_new_terms_ignores_marker_inside_an_item():
 def test_split_new_terms_ignores_item_line_starting_with_new_terms():
     response = "1: a || The contract is void.\nNew terms will apply.\n2: c || d"
     assert split_new_terms(response) == (response, [])
-
-
-def test_split_new_terms_drops_tagged_fence_before_block():
-    head, _ = split_new_terms("1: a || b\n```text\nNEW TERMS:\n猫猫 -> Maomao\n```")
-    assert head == "1: a || b"
-
-
-def test_split_new_terms_parses_bullet_and_arrow_variants():
-    response = (
-        "1: a || b\nNEW TERMS:\n* 猫猫 -> Maomao\n1. 小蘭 → Xiaolan\n"
-        "**梨花** -> **Lihua**\n+ 玉葉 -> Gyokuyou"
-    )
-    assert split_new_terms(response)[1] == [
-        ("猫猫", "Maomao"),
-        ("小蘭", "Xiaolan"),
-        ("梨花", "Lihua"),
-        ("玉葉", "Gyokuyou"),
-    ]
-
-
-def test_record_treats_reading_keyed_entry_as_known(tmp_path):
-    path = tmp_path / "g.txt"
-    path.write_text("猫猫(マオマオ) -> Maomao\n", encoding="utf-8")
-    assert record_new_terms(path, [("猫猫", "Mao")], ["猫猫"]) == ([], [])
 
 
 def test_load_terms_ignores_utf8_bom(tmp_path):
@@ -414,11 +416,3 @@ def test_batch_rejects_unreadable_glossary(monkeypatch, tmp_path):
             tmp_path,
             {"terminology_memory": True, "terminology_memory_path": str(bad)},
         )
-
-
-def test_ui_strips_quotes_from_glossary_path(tmp_path):
-    from ui.ui_models import UIConfigState, map_ui_to_backend_config
-
-    state = UIConfigState(batch_glossary_file='"D:\\manga\\series.txt"')
-    config = map_ui_to_backend_config(state, tmp_path, None, is_batch=True)
-    assert config.translation.terminology_memory_path == "D:\\manga\\series.txt"

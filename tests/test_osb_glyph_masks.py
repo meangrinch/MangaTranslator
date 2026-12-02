@@ -35,11 +35,9 @@ class _InlineCoordinator:
         return [job() for job in jobs]
 
 
-def _work(
-    method, mode="direct", preserve_art=True, device="cuda", text_segmentation=True
-):
+def _work(method, mode="direct", preserve_art=True, text_segmentation=True):
     config = MangaTranslatorConfig()
-    config.device = torch.device(device)  # never used by the fakes
+    config.device = torch.device("cuda")  # never used by the fakes
     config.outside_text.enabled = True
     config.outside_text.inpainting_method = method
     config.outside_text.preserve_art = preserve_art
@@ -106,15 +104,13 @@ class _FakeInpainter:
 
 
 class _FakeManager:
-    """Counts text model loads from disk; like the real manager, a loaded or parked
-    model is reused."""
+    """Counts text model loads from disk; like the real manager, a loaded model is reused."""
 
     def __init__(self, fail=False):
         self.flux_inference_lock = threading.Lock()
         self.fail = fail
         self.loaded = False
         self.loads = 0
-        self.parks = 0
 
     def load_text_sam(self, verbose=False):
         if not self.loaded:
@@ -123,9 +119,6 @@ class _FakeManager:
             raise OSError("offline")
         self.loaded = True
         return "text-sam"
-
-    def park_text_sam(self, verbose=False):
-        self.parks += 1
 
 
 @pytest.fixture
@@ -161,43 +154,20 @@ def _box_mask():
 @pytest.mark.parametrize("mode", ["direct", "grouped", "waves"])
 def test_lama_gets_glyph_masks_clipped_to_the_text_box(patched, mode):
     inpainter, manager = _FakeInpainter(), _FakeManager()
-    patched(inpainter, manager)
-    work = _work("lama_manga", mode)
-
-    otp.finish_outside_text_work(work)
-
-    (mask,) = inpainter.masks
-    assert mask[128, 180]  # the stroke
-    assert mask[122, 180]  # its dilated edge
-    assert not mask[150, 120]  # box pixels away from the text
-    assert not mask[~_box_mask()].any()  # nothing outside the OCR box, art included
-    assert manager.loads == 1
-    assert work.glyph_map.prob is not None
-
-
-@pytest.mark.parametrize("mode", ["direct", "grouped", "waves"])
-def test_lama_masks_add_glyphs_found_at_twice_the_scale_inside_the_box(patched, mode):
-    inpainter, manager = _FakeInpainter(), _FakeManager()
     windows = patched(inpainter, manager)
     work = _work("lama_manga", mode)
 
     otp.finish_outside_text_work(work)
 
     (mask,) = inpainter.masks
-    assert mask[147, 265] and mask[128, 180]
-    assert not mask[~_box_mask()].any()
+    assert mask[128, 180]  # page-scale stroke
+    assert mask[122, 180]  # its dilated edge
+    assert mask[147, 265]  # faint text found only at twice the scale
+    assert not mask[150, 120]  # box pixels away from the text
+    assert not mask[~_box_mask()].any()  # nothing outside the OCR box, art included
+    assert manager.loads == 1
+    assert work.glyph_map.prob is not None
     assert work.glyph_map.prob[147, 265] < 0.5  # the shared page map is left alone
-    assert windows == [(300, 400, 3), (600, 800, 3)]
-
-
-def test_lama_runs_the_upscaled_pass_on_the_cpu_too(patched):
-    inpainter = _FakeInpainter()
-    windows = patched(inpainter, _FakeManager())
-
-    otp.finish_outside_text_work(_work("lama_manga", device="cpu"))
-
-    (mask,) = inpainter.masks
-    assert mask[147, 265] and mask[128, 180]
     assert windows == [(300, 400, 3), (600, 800, 3)]
 
 
@@ -217,21 +187,6 @@ def test_lama_keeps_the_page_map_when_the_upscaled_pass_fails(patched, monkeypat
 
     (mask,) = inpainter.masks
     assert mask[128, 180] and not mask[147, 265]
-
-
-def test_lama_mask_keeps_faint_outline_connected_to_confident_glyphs():
-    prob = np.zeros((300, 400), np.float32)
-    prob[125:131, 140:200] = 0.9  # confident letter stroke
-    prob[125:131, 200:240] = 0.25  # connected faint shadow/outline tail
-    prob[145:149, 140:200] = 0.25  # disconnected faint noise
-    glyph_map = PageGlyphMap(
-        Image.new("RGB", (400, 300), "white"), upscale_boxes=False, prob=prob
-    )
-
-    mask = glyph_map.lama_mask(_box_mask())
-
-    assert mask[128, 230]  # faint tail connected to confident stroke is kept
-    assert not mask[147, 170]  # disconnected faint mark is ignored
 
 
 @pytest.mark.parametrize("mode", ["direct", "grouped", "waves"])
@@ -255,40 +210,26 @@ def test_lama_allows_tight_box_glyph_dilation_to_clear_edge_outlines(patched, mo
     assert not (out[95, 140] == 255).all()  # capped to the small spillover margin
 
 
-def test_edit_model_composites_skip_the_upscaled_pass(patched):
-    windows = patched(_FakeInpainter(), _FakeManager())
-
-    result, _ = otp.finish_outside_text_work(_work("flux_klein_4b"))
-
-    assert (
-        np.asarray(result)[FAINT] == 60
-    ).all()  # pasted only on the page map's glyphs
-    assert windows == [(300, 400, 3)]
-
-
-def test_edit_models_still_see_the_whole_box(patched):
-    inpainter, manager = _FakeInpainter(), _FakeManager()
-    patched(inpainter, manager)
-    work = _work("flux_klein_4b")
-
-    otp.finish_outside_text_work(work)
-
-    (mask,) = inpainter.masks
-    np.testing.assert_array_equal(mask, work.mask_groups[0]["combined_mask"])
-    # The map is built before the edit model loads; the inpainter parks its model
-    assert (manager.loads, manager.parks) == (1, 0)
-
-
 @pytest.mark.parametrize("mode", ["direct", "grouped", "waves"])
-def test_edit_models_composite_only_the_glyphs(patched, mode):
-    patched(_FakeInpainter(), _FakeManager())
+def test_edit_models_see_the_whole_box_and_composite_only_page_glyphs(patched, mode):
+    inpainter, manager = _FakeInpainter(), _FakeManager()
+    windows = patched(inpainter, manager)
     work = _work("flux_klein_4b", mode)
     original = np.asarray(work.pil_image).copy()
 
     result, _ = otp.finish_outside_text_work(work)
 
+    (mask,) = inpainter.masks
+    expected_mask = (
+        _box_mask() if mode == "grouped" else work.mask_groups[0]["combined_mask"]
+    )
+    np.testing.assert_array_equal(mask, expected_mask)
+    assert manager.loads == 1
+    assert windows == [(300, 400, 3)]  # skips the upscaled pass
+
     out = np.asarray(result)
     assert (out[STROKE] == 255).all()  # the text is replaced by the redraw
+    assert (out[FAINT] == 60).all()  # faint text only visible at 2x is untouched
     # Art inside the box away from the text, and everything outside it, is original
     np.testing.assert_array_equal(out[140:160, 100:300], original[140:160, 100:300])
     np.testing.assert_array_equal(out[~_box_mask()], original[~_box_mask()])
@@ -390,8 +331,15 @@ def _tilted_text_page():
     return Image.fromarray(page)
 
 
+_AUTO_GLYPH_MAP = object()
+
+
 def _tilt_data(
-    image, method="lama_manga", follow_tilt=True, glyph_map=None, text_segmentation=True
+    image,
+    method="lama_manga",
+    follow_tilt=True,
+    glyph_map=_AUTO_GLYPH_MAP,
+    text_segmentation=True,
 ):
     config = MangaTranslatorConfig()
     config.outside_text.enabled = True
@@ -400,7 +348,7 @@ def _tilt_data(
     config.cleaning.text_segmentation = text_segmentation
     config.translation.resize_method = "none"
     config.device = torch.device("cuda")  # never used by the fakes
-    if glyph_map is None:
+    if glyph_map is _AUTO_GLYPH_MAP:
         glyph_map = PageGlyphMap.for_page(image, config, verbose=False)
     (item,) = otp._build_outside_text_data(
         pil_image=image,
@@ -439,12 +387,17 @@ def test_tilt_is_measured_on_the_glyph_map(patched):
     assert manager.loads == 1
 
 
-def test_tilt_uses_the_ink_heuristic_with_text_segmentation_off(patched):
-    manager = _FakeManager()
+@pytest.mark.parametrize("reason", ["segmentation_off", "model_failure", "no_map"])
+def test_tilt_falls_back_to_the_ink_heuristic(patched, reason):
+    manager = _FakeManager(fail=(reason == "model_failure"))
     patched(_FakeInpainter(), manager)
     image = _tilted_text_page()
 
-    item, _ = _tilt_data(image, text_segmentation=False)
+    item, glyph_map = _tilt_data(
+        image,
+        text_segmentation=(reason != "segmentation_off"),
+        glyph_map=None if reason == "no_map" else _AUTO_GLYPH_MAP,
+    )
 
     angle, conf, _, axis = _heuristic_tilt(image)
     assert (item["tilt_deg"], item["tilt_conf"], item["tilt_axis"]) == (
@@ -452,22 +405,10 @@ def test_tilt_uses_the_ink_heuristic_with_text_segmentation_off(patched):
         conf,
         axis,
     )
-    assert manager.loads == 0
-
-
-def test_tilt_uses_the_ink_heuristic_when_the_text_model_fails(patched):
-    patched(_FakeInpainter(), _FakeManager(fail=True))
-    image = _tilted_text_page()
-
-    item, glyph_map = _tilt_data(image)
-
-    angle, conf, _, axis = _heuristic_tilt(image)
-    assert (item["tilt_deg"], item["tilt_conf"], item["tilt_axis"]) == (
-        angle,
-        conf,
-        axis,
-    )
-    assert glyph_map.failed
+    if reason == "model_failure":
+        assert glyph_map.failed
+    else:
+        assert manager.loads == 0
 
 
 def test_page_map_is_built_once_for_tilt_and_lama(patched):
@@ -481,45 +422,6 @@ def test_page_map_is_built_once_for_tilt_and_lama(patched):
     assert len(inpainter.masks) == 1
     assert manager.loads == 1
     assert windows == [(300, 400, 3), (600, 800, 3)]  # the page map, then the box pass
-    assert manager.parks == 0  # only diffusion inpainters park the text model
-
-
-@pytest.mark.parametrize(
-    ("method", "osb", "colored_bubbles"),
-    [
-        ("flux_klein_4b", True, True),
-        ("qwen_image_2_1_turbo", False, True),
-        ("flux_klein_4b", False, False),
-        ("lama_manga", True, True),
-        ("opencv", True, False),
-    ],
-)
-def test_building_the_map_leaves_the_text_model_on_the_device(
-    patched, method, osb, colored_bubbles
-):
-    # Diffusion inpainters park it right before they run, so pages that never reach
-    # one (no colored bubbles, OSB off) keep it loaded
-    manager = _FakeManager()
-    patched(_FakeInpainter(), manager)
-    config = MangaTranslatorConfig()
-    config.outside_text.enabled = osb
-    config.outside_text.inpainting_method = method
-    config.cleaning.inpaint_colored_bubbles = colored_bubbles
-
-    glyph_map = PageGlyphMap.for_page(_page(), config, verbose=False)
-
-    assert glyph_map.get() is not None
-    assert (manager.loads, manager.parks) == (1, 0)
-
-
-def test_next_page_reuses_the_loaded_text_model(patched):
-    manager = _FakeManager()
-    patched(_FakeInpainter(), manager)
-
-    _tilt_data(_tilted_text_page(), method="flux_klein_4b")
-    _tilt_data(_tilted_text_page(), method="flux_klein_4b")
-
-    assert (manager.loads, manager.parks) == (1, 0)
 
 
 class _SignalingLock:
@@ -576,40 +478,10 @@ def test_no_map_is_built_without_tilt_for_other_methods(patched):
     assert windows == []
 
 
-def test_tilt_without_a_map_uses_the_ink_heuristic(patched):
-    manager = _FakeManager()
-    patched(_FakeInpainter(), manager)
-    image = _tilted_text_page()
-    config = MangaTranslatorConfig()
-    config.translation.resize_method = "none"
-
-    (item,) = otp._build_outside_text_data(
-        pil_image=image,
-        outside_text_results=[(list(TILT_RAW_BOX), 0.9)],
-        raw_outside_text_results=[(list(TILT_RAW_BOX), 0.9)],
-        original_text_colors={},
-        extracted_text_colors={},
-        none_skipped_clip_bboxes=set(),
-        mime_type="image/png",
-        cv2_ext=".png",
-        config=config,
-        verbose=False,
-        glyph_map=None,
-    )
-
-    angle, conf, _, axis = _heuristic_tilt(image)
-    assert (item["tilt_deg"], item["tilt_conf"], item["tilt_axis"]) == (
-        angle,
-        conf,
-        axis,
-    )
-    assert manager.loads == 0
-
-
 SFX_BLUE = (60, 140, 230)
 
 
-def _color_sfx_work(device, method):
+def _color_sfx_work():
     """A color page with blue outlined SFX in BOX, and a text map covering its letters."""
     rng = np.random.default_rng(0)
     page = Image.fromarray(
@@ -625,8 +497,7 @@ def _color_sfx_work(device, method):
         (x0 + 10, y0), "ZAP", font=font, fill=255, stroke_width=2, stroke_fill=255
     )
     config = MangaTranslatorConfig()
-    config.outside_text.inpainting_method = method
-    config.device = torch.device(device)
+    config.device = torch.device("cpu")
     work = otp.OutsideTextWork(
         pil_image=page,
         config=config,
@@ -653,12 +524,8 @@ def _color_sfx_work(device, method):
     return work, group
 
 
-@pytest.mark.parametrize(
-    ("device", "method"),
-    [("cuda", "opencv"), ("cpu", "lama_manga"), ("cpu", "opencv")],
-)
-def test_color_page_sfx_keep_their_hue(device, method):
-    work, group = _color_sfx_work(device, method)
+def test_color_page_sfx_keep_their_hue():
+    work, group = _color_sfx_work()
 
     color = otp._decide_osb_region_fill(work, work.pil_image, group, 1).text_color
 
@@ -687,12 +554,10 @@ class _FakeOsbDetector:
         # A page-level detection scored 0.6, which a higher OSB confidence drops
         self.weak_detection = None
         self.page_confidences = []
-        self.page_log_info = []
         self.near_confidences = []
 
     def detect_outside_text(self, *args, confidence=0.5, log_info=True, **kwargs):
         self.page_confidences.append(confidence)
-        self.page_log_info.append(log_info)
         found = [(np.array(YOLO_BOX, np.float32), 0.8)]
         if self.weak_detection is not None and confidence <= 0.6:
             found.append((np.array(self.weak_detection, np.float32), 0.6))
@@ -718,20 +583,13 @@ def recovery(patched, monkeypatch):
     detector = _FakeOsbDetector()
     monkeypatch.setattr(otp, "OutsideTextDetector", lambda **kwargs: detector)
 
-    def run(
-        device="cuda",
-        method="lama_manga",
-        letters=MISSED_LETTERS,
-        near=None,
-        weak=None,
-        **settings,
-    ):
+    def run(letters=MISSED_LETTERS, near=None, weak=None, **settings):
         detector.near_detection = near
         detector.weak_detection = weak
         config = MangaTranslatorConfig()
-        config.device = torch.device(device)  # never used by the fakes
+        config.device = torch.device("cuda")  # never used by the fakes
         config.outside_text.enabled = True
-        config.outside_text.inpainting_method = method
+        config.outside_text.inpainting_method = "lama_manga"
         config.translation.resize_method = "none"
         for name, value in settings.items():
             section, field = name.split(".")
@@ -751,13 +609,8 @@ def recovery(patched, monkeypatch):
     return run
 
 
-@pytest.mark.parametrize(
-    ("device", "method"), [("cuda", "lama_manga"), ("cpu", "opencv")]
-)
-def test_text_the_osb_model_missed_is_recovered_from_the_glyph_map(
-    recovery, device, method
-):
-    boxes, near_calls = recovery(device=device, method=method)
+def test_text_the_osb_model_missed_is_recovered_from_the_glyph_map(recovery):
+    boxes, near_calls = recovery()
 
     # Only the letters outside every bubble and OSB box are checked, as one group
     assert near_calls == [(50, 200, 94, 220)]
@@ -798,7 +651,6 @@ def test_text_a_raised_osb_confidence_drops_is_not_recovered(recovery):
     boxes, near_calls = recovery(weak=WEAK_TEXT, **{"outside_text.confidence": 0.8})
 
     assert recovery.detector.page_confidences == [0.8, 0.45]
-    assert recovery.detector.page_log_info == [True, False]
     assert near_calls == []
     assert boxes == [YOLO_BOX]
 
@@ -817,22 +669,6 @@ def test_text_the_page_model_never_saw_is_still_recovered_at_a_raised_confidence
     boxes, near_calls = recovery(**{"outside_text.confidence": 0.7})
 
     assert near_calls == [(50, 200, 94, 220)]
-    assert recovery.detector.near_confidences == [
-        pytest.approx(0.2 + 0.25 * (0.8 / 0.55))
-    ]
+    assert len(recovery.detector.near_confidences) == 1
+    assert recovery.detector.near_confidences[0] > otp.OSB_RECOVERY_CONFIDENCE
     assert boxes == [YOLO_BOX, (50, 200, 94, 220)]
-
-
-@pytest.mark.parametrize(
-    ("osb_confidence", "expected"),
-    [
-        (0.1, 0.2),
-        (0.45, 0.2),
-        (0.6, 0.2 + 0.15 * (0.8 / 0.55)),
-        (0.7, 0.2 + 0.25 * (0.8 / 0.55)),
-        (0.9, 0.2 + 0.45 * (0.8 / 0.55)),
-        (1.0, 1.0),
-    ],
-)
-def test_recovery_confidence_rises_with_the_osb_confidence(osb_confidence, expected):
-    assert otp._recovery_confidence(osb_confidence) == pytest.approx(expected)

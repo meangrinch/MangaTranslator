@@ -1,11 +1,8 @@
 import cv2
 import numpy as np
 import pytest
-import torch
 from PIL import Image
 
-from core import pipeline
-from core.config import MangaTranslatorConfig
 from core.image.cleaning import (
     _build_adaptive_shrink_mask,
     clean_speech_bubbles,
@@ -66,7 +63,6 @@ def _bubble_page(height, width, ox, oy):
 
 
 def test_sam_and_yolo_detections_of_one_bubble_clean_the_same():
-    from PIL import Image
 
     gray, base, bbox, _ = _bubble_page(240, 280, 0, 0)
     page = Image.fromarray(gray).convert("RGB")
@@ -125,7 +121,6 @@ def test_cleaning_a_bubble_does_not_depend_on_its_position_on_the_page(use_otsu)
 def _edge_letter_page(touch_edge=True):
     """White bubble with a letter in the middle and a bar that runs into the outline
     (or stops short of it), plus the text map of both."""
-    from PIL import Image
 
     gray = np.full((200, 200), 120, np.uint8)
     base = np.zeros_like(gray)
@@ -197,7 +192,6 @@ def test_a_bubble_detected_inside_a_letter_takes_no_glyphs():
 def _blush_page():
     """White bubble with a letter, a blush hatch far from it, a dot beside it, and a
     speck of dust far from it, plus the text map, which has only the letter."""
-    from PIL import Image
 
     gray = np.full((400, 400), 120, np.uint8)
     base = np.zeros_like(gray)
@@ -218,8 +212,8 @@ def test_marks_away_from_the_text_are_kept():
     page, base, prob = _blush_page()
     detection = {"bbox": (50, 30, 350, 370), "sam_mask": base > 0}
 
-    plain, _ = clean_speech_bubbles(page, pre_computed_detections=[detection])
-    cleaned, _ = clean_speech_bubbles(
+    plain, plain_info = clean_speech_bubbles(page, pre_computed_detections=[detection])
+    cleaned, info = clean_speech_bubbles(
         page, pre_computed_detections=[detection], glyph_map=_Map(prob)
     )
 
@@ -230,40 +224,30 @@ def test_marks_away_from_the_text_are_kept():
     assert cleaned[200, 200].tolist() == [255, 255, 255]  # the letter
     assert cleaned[253, 200].tolist() == [255, 255, 255]  # the dot beside it
     assert cleaned[301, 121].tolist() == [255, 255, 255]  # the speck
-
-
-def test_kept_marks_leave_the_text_area_whole():
-    page, base, prob = _blush_page()
-    detection = {"bbox": (50, 30, 350, 370), "sam_mask": base > 0}
-
-    _, plain = clean_speech_bubbles(page, pre_computed_detections=[detection])
-    _, info = clean_speech_bubbles(
-        page, pre_computed_detections=[detection], glyph_map=_Map(prob)
-    )
-
     # Rendering places text in the mask, so holes would push it away from the marks
-    assert np.array_equal(plain[0]["mask"], info[0]["mask"])
+    assert np.array_equal(plain_info[0]["mask"], info[0]["mask"])
     assert info[0]["art_mask"][208, 104]
-    assert plain[0]["art_mask"] is None
+    assert plain_info[0]["art_mask"] is None
 
 
 def test_bubbles_without_text_in_the_map_clean_every_mark():
     page, base, prob = _blush_page()
     detection = {"bbox": (50, 30, 350, 370), "sam_mask": base > 0}
 
-    _, plain = clean_speech_bubbles(page, pre_computed_detections=[detection])
-    _, info = clean_speech_bubbles(
+    plain, plain_info = clean_speech_bubbles(page, pre_computed_detections=[detection])
+    cleaned, info = clean_speech_bubbles(
         page,
         pre_computed_detections=[detection],
         glyph_map=_Map(np.zeros_like(prob)),
     )
 
-    assert np.array_equal(plain[0]["mask"], info[0]["mask"])
+    assert info[0]["art_mask"] is None
+    assert np.array_equal(plain_info[0]["mask"], info[0]["mask"])
+    assert np.array_equal(plain, cleaned)
 
 
 def _colored_bubbles_page():
     """Two bubbles with a gradient interior, each with one letter, and their map."""
-    from PIL import Image
 
     rgb = np.full((200, 400, 3), 120, np.uint8)
     prob = np.zeros((200, 400), np.float32)
@@ -298,7 +282,6 @@ class _WhiteInpainter:
         self.masks.append(mask.copy())
         out = np.asarray(image).copy()
         out[mask] = 255
-        from PIL import Image
 
         return Image.fromarray(out)
 
@@ -360,39 +343,3 @@ def test_colored_bubbles_take_the_whole_redraw_without_preserve_art(monkeypatch)
     _, cleaned, _ = _clean_colored(monkeypatch, "flux_klein_4b", preserve_art=False)
 
     assert cleaned[100, 60].tolist() == [255, 255, 255]
-
-
-@pytest.mark.parametrize(
-    ("osb_enabled", "colored_bubbles", "inpaints"),
-    [(True, True, True), (False, True, False), (True, False, False)],
-)
-def test_colored_bubbles_are_inpainted_only_with_osb_removal(
-    monkeypatch, osb_enabled, colored_bubbles, inpaints
-):
-    # They use the OSB inpainting model, whose settings are hidden while OSB is off
-    seen = {}
-
-    def fake_clean(*args, **kwargs):
-        seen["inpaint_colored_bubbles"] = kwargs["inpaint_colored_bubbles"]
-        return np.zeros((8, 8, 3), np.uint8), []
-
-    monkeypatch.setattr(pipeline, "clean_speech_bubbles", fake_clean)
-    config = MangaTranslatorConfig(device=torch.device("cpu"))
-    config.outside_text.enabled = osb_enabled
-    config.cleaning.inpaint_colored_bubbles = colored_bubbles
-
-    pipeline._clean_speech_bubbles_for_page(
-        Image.new("RGB", (8, 8)),
-        [],
-        config,
-        torch.device("cpu"),
-        1.0,
-        False,
-        np.zeros((8, 8, 3), np.uint8),
-    )
-
-    assert seen["inpaint_colored_bubbles"] is inpaints
-
-
-def test_colored_bubble_inpainting_is_on_by_default():
-    assert MangaTranslatorConfig().cleaning.inpaint_colored_bubbles

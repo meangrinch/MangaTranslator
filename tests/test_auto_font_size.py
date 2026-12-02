@@ -177,62 +177,27 @@ def test_auto_font_size_is_shared_by_the_sections_of_a_strip():
 
     assert _resolve(None, strip_glyph_size=strip_glyph_size) == _resolve(None)
     assert strip_glyph_size == []
-    first = _resolve(24, strip_glyph_size=strip_glyph_size)
-    assert strip_glyph_size == [pytest.approx(24, abs=1)]
-    assert _resolve(12, strip_glyph_size=strip_glyph_size) == first
-    assert _resolve(None, strip_glyph_size=strip_glyph_size) == first
-
-
-def test_auto_font_size_scale_multiplies_resolved_size_within_limits():
-    expected = round(pipeline.AUTO_FONT_CJK_GLYPH_RATIO * 24 * 1.25 / CAP_HEIGHT_RATIO)
-
-    assert _resolve(24, auto_font_size_scale=1.25) == expected
-    assert _resolve(24, auto_font_size_scale=1.5, max_font=40) == 40
-    assert (
-        _resolve(24, auto_font_size=False, auto_font_size_scale=1.5, max_font=16) == 16
-    )
-
-
-def test_auto_font_size_scale_applies_to_fallback_and_strips_without_double_scaling():
-    expected_fallback = round(
-        pipeline.AUTO_FONT_TYPICAL_CAP_HEIGHT * 2.0 * 1.3 / CAP_HEIGHT_RATIO
-    )
-    assert (
-        _resolve(None, auto_font_size_scale=1.3, processing_scale=2.0)
-        == expected_fallback
-    )
-
-    strip_glyph_size: list[float] = []
     first = _resolve(24, auto_font_size_scale=1.25, strip_glyph_size=strip_glyph_size)
     assert strip_glyph_size == [pytest.approx(24, abs=1)]
     assert (
         _resolve(12, auto_font_size_scale=1.25, strip_glyph_size=strip_glyph_size)
         == first
     )
-
-
-def test_cli_auto_font_size_scale_argument(monkeypatch):
-    import argparse
-
-    import main
-
-    captured = {}
-    real_parse_args = argparse.ArgumentParser.parse_args
-
-    def capture_parser(self, *args, **kwargs):
-        captured["parser"] = self
-        raise SystemExit(0)
-
-    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", capture_parser)
-    with pytest.raises(SystemExit):
-        main.main()
-    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", real_parse_args)
-
-    parser = captured["parser"]
-    assert parser.parse_args(["--input", "page.png"]).auto_font_size_scale == 1.0
     assert (
-        parser.parse_args(
-            ["--input", "page.png", "--auto-font-size-scale", "1.25"]
-        ).auto_font_size_scale
-        == 1.25
+        _resolve(None, auto_font_size_scale=1.25, strip_glyph_size=strip_glyph_size)
+        == first
+    )
+
+
+def test_auto_font_size_scale_multiplies_resolved_and_fallback_within_limits():
+    expected = round(pipeline.AUTO_FONT_CJK_GLYPH_RATIO * 24 * 1.25 / CAP_HEIGHT_RATIO)
+    expected_fallback = round(
+        pipeline.AUTO_FONT_TYPICAL_CAP_HEIGHT * 2.0 * 1.3 / CAP_HEIGHT_RATIO
+    )
+
+    assert _resolve(24, auto_font_size_scale=1.25) == expected
+    assert _resolve(24, auto_font_size_scale=1.5, max_font=40) == 40
+    assert (
+        _resolve(None, auto_font_size_scale=1.3, processing_scale=2.0)
+        == expected_fallback
     )

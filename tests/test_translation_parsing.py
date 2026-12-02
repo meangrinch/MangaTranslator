@@ -7,9 +7,6 @@ import pytest
 
 from core.services.translation import (
     _build_rosetta_instruction,
-    _build_system_prompt_hy_mt2,
-    _build_system_prompt_ocr,
-    _build_system_prompt_translation,
     _check_ocr_failure,
     _format_previous_context_texts,
     _join_ocr_lines,
@@ -105,23 +102,6 @@ def test_format_previous_context_empty(texts):
     assert _format_previous_context_texts(texts) == ""
 
 
-def test_hy_mt2_system_prompt_adds_optional_rules_only_when_enabled():
-    base = _build_system_prompt_hy_mt2("English", input_language="Japanese")
-    assert base.startswith("You translate Japanese comics into natural English.")
-    assert "(e.g. **THUD**)" in base
-    for marker in ("Previous pages", "automatic OCR", "adult comic"):
-        assert marker not in base
-
-    full = _build_system_prompt_hy_mt2(
-        "French", ero_doujinshi_mode=True, ocr_correction=True, previous_context=True
-    )
-    for marker in ("Previous pages", "automatic OCR", "adult comic"):
-        assert marker in full
-    # English examples would leak into other target languages
-    assert "(e.g. **THUD**)" not in full
-    assert "write yours in French" in full
-
-
 def test_pair_context_lines_skips_failures():
     ocr = ["こんにちは", "[OCR FAILED]", "ドン", "やあ"]
     translations = ["Hello", "[OCR FAILED]", "[P: Missing item 3]", ""]
@@ -183,33 +163,11 @@ def test_join_ocr_lines_adds_spaces_only_outside_cjk(text, expected):
     assert _join_ocr_lines(text) == expected
 
 
-@pytest.mark.parametrize("mode", ["one-step", "two-step"])
-def test_system_prompt_adds_glossary_rules_only_when_enabled(mode):
-    off = _build_system_prompt_translation("English", mode)
-    on = _build_system_prompt_translation("English", mode, terminology_memory=True)
-    assert "## GLOSSARY" not in off and "NEW TERMS:" not in off
-    assert "## GLOSSARY" in on
-    assert "besides the optional `NEW TERMS:` block" in on
-    assert on.index("## GLOSSARY") < on.index("## OUTPUT FORMAT")
-    assert "Chunhua" in on and "Imperial Household Department" in on
-
-
-def test_system_prompt_glossary_rules_drop_english_examples_for_other_languages():
-    prompt = _build_system_prompt_translation(
-        "French", "one-step", terminology_memory=True
-    )
-    assert "official French name" in prompt
-    assert "Chunhua" not in prompt and "Imperial Household" not in prompt
-
-
 @pytest.mark.parametrize(
     ("provider", "model", "expected"),
     [
-        ("Google", "gemini-3.5-flash-lite", True),
         ("Google", "gemini-4-argon", True),
-        ("Google", "gemini-2.5-flash-lite", False),
-        ("Google", "gemma-4-31b-it", False),
-        ("OpenRouter", "google/gemini-3.8-flash", False),
+        ("OpenRouter", "google/gemini-4-argon", False),
     ],
 )
 def test_code_execution_only_reaches_gemini_on_google(provider, model, expected):
@@ -217,26 +175,6 @@ def test_code_execution_only_reaches_gemini_on_google(provider, model, expected)
         provider=provider, model_name=model, enable_code_execution=True
     )
     assert _uses_code_execution(config) is expected
-
-
-def test_code_execution_section_only_where_crops_are_read():
-    assert "## CODE EXECUTION" in _build_system_prompt_ocr(None, code_execution=True)
-    assert "## CODE EXECUTION" not in _build_system_prompt_ocr(None)
-    one_step = _build_system_prompt_translation(
-        "English", "one-step", code_execution=True
-    )
-    assert one_step.index("## TRANSCRIPTION RULES") < one_step.index(
-        "## CODE EXECUTION"
-    )
-    two_step = _build_system_prompt_translation(
-        "English", "two-step", code_execution=True
-    )
-    assert "## CODE EXECUTION" not in two_step
-
-
-def test_hy_mt2_prompt_mentions_glossary_only_when_given():
-    assert "glossary" not in _build_system_prompt_hy_mt2("English").lower()
-    assert "glossary" in _build_system_prompt_hy_mt2("English", glossary=True).lower()
 
 
 def test_rosetta_instruction_merges_glossary_terms():

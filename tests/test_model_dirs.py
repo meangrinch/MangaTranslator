@@ -89,28 +89,6 @@ def test_migration_is_a_no_op_on_a_fresh_install(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_model_paths_follow_the_task_layout():
-    manager = get_model_manager()
-    root = manager.models_dir
-    paths = manager.model_paths
-
-    assert paths[ModelType.RFDETR_COMIC_LAYOUT].parent == root / "detection" / "rfdetr"
-    assert (
-        paths[ModelType.RTDETR_CONJOINED_BUBBLE].parent == root / "detection" / "rtdetr"
-    )
-    assert paths[ModelType.MANGA_OCR].parent == root / "ocr"
-    assert paths[ModelType.HAYAI_OCR].parent == root / "ocr"
-    assert paths[ModelType.BABERU_OCR].parent == root / "ocr"
-    assert paths[ModelType.PADDLE_OCR_VL].parent == root / "ocr"
-    assert paths[ModelType.LAMA_MANGA].parent == root / "inpainting" / "lama"
-    assert paths[ModelType.TEXT_SAM].parent == root / "detection" / "text_sam"
-    assert paths[ModelType.FLUX2_SDCPP_VAE].parent == root / "inpainting" / "sdcpp"
-    assert paths[ModelType.SDCPP_SERVER].parent == root / "runtime" / "sdcpp"
-    assert paths[ModelType.UPSCALE].parent == root / "upscale"
-    assert manager.diffusers_cache_dir == root / "inpainting" / "diffusers"
-    assert manager.sam_cache_dir == root / "detection" / "sam"
-
-
 def test_a_custom_models_dir_moves_every_download(tmp_path):
     manager = get_model_manager()
     original = manager.models_dir

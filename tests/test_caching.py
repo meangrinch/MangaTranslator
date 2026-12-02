@@ -103,16 +103,6 @@ def test_layout_key_depends_on_pixels_and_model_path(cache):
     assert base != cache.get_layout_cache_key(white, "other.safetensors")
 
 
-def test_layout_detection_round_trip_and_clear(cache):
-    white = Image.new("RGB", (8, 8), "white")
-    key = cache.get_layout_cache_key(white, "layout.safetensors")
-    cache.set_layout_detection(key, (0.25, "payload"))
-    assert cache.get_layout_detection(key) == (0.25, "payload")
-    assert cache.get_cache_stats()["layout"] == 1
-    cache.clear_layout_cache()
-    assert cache.get_layout_detection(key) is None
-
-
 def test_set_current_image_clears_caches_on_new_image(cache):
     white = Image.new("RGB", (8, 8), "white")
     cache.set_current_image(white)

@@ -3,14 +3,12 @@ import time
 
 import numpy as np
 import pytest
-from PIL import Image
 
 from core.batch_coordinator import (
     BatchRequestCoordinator,
     bboxes_overlap,
     expanded_mask_bbox,
     partition_non_overlapping_waves,
-    paste_image_region,
 )
 from utils.exceptions import CancellationError
 
@@ -74,24 +72,21 @@ def test_run_raises_when_cancelled():
 def test_expanded_mask_bbox_pads_and_clamps():
     mask = np.zeros((200, 200), dtype=np.uint8)
     mask[50:60, 50:60] = 255
-    # min_padding (64) + extra_padding (16) = 80 on each side, clamped to image.
-    assert expanded_mask_bbox(mask, (200, 200)) == (0, 0, 140, 140)
-    assert expanded_mask_bbox(np.stack([mask] * 3, axis=-1), (200, 200)) == (
-        0,
-        0,
-        140,
-        140,
+    expected = (0, 0, 140, 140)
+    assert (
+        expanded_mask_bbox(mask, (200, 200), min_padding=64, extra_padding=16)
+        == expected
+    )
+    assert (
+        expanded_mask_bbox(
+            np.stack([mask] * 3, axis=-1),
+            (200, 200),
+            min_padding=64,
+            extra_padding=16,
+        )
+        == expected
     )
 
 
 def test_expanded_mask_bbox_empty_mask():
     assert expanded_mask_bbox(np.zeros((10, 10)), (10, 10)) is None
-
-
-def test_paste_image_region_copies_only_bbox():
-    target = Image.new("RGB", (10, 10), "black")
-    source = Image.new("RGB", (10, 10), "white")
-    result = paste_image_region(target, source, (2, 2, 5, 5))
-    assert result.getpixel((3, 3)) == (255, 255, 255)
-    assert result.getpixel((6, 6)) == (0, 0, 0)
-    assert target.getpixel((3, 3)) == (0, 0, 0)

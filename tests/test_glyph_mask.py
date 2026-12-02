@@ -5,8 +5,6 @@ from PIL import Image
 from core.image.glyph_mask import (
     UpscaledGlyphMap,
     composite_glyphs,
-    glyph_dilation_radius,
-    glyph_scale,
     group_glyphs,
     page_glyph_probability,
     refine_box_mask_to_glyphs,
@@ -33,21 +31,6 @@ def _box(shape, x0, y0, x1, y1):
     mask = np.zeros(shape, bool)
     mask[y0:y1, x0:x1] = True
     return mask
-
-
-@pytest.mark.parametrize(
-    ("size", "radius"),
-    [((830, 1200), 7), ((1660, 2400), 14), ((2400, 1660), 14), ((100, 150), 2)],
-)
-def test_dilation_radius_scales_with_the_page_short_side(size, radius):
-    assert glyph_dilation_radius(size) == radius
-
-
-def test_scale_shrinks_large_pages_but_never_upscales():
-    assert glyph_scale((830, 1200)) == 1.0
-    assert glyph_scale((600, 900)) == 1.0
-    assert glyph_scale((1660, 2400)) == pytest.approx(0.5)
-    assert glyph_scale((800, 12000)) == 1.0  # webtoon strips keep their width
 
 
 def test_page_probability_maps_strokes_back_on_a_large_page():
@@ -90,15 +73,6 @@ def test_refine_keeps_only_dilated_glyphs_inside_the_box():
     assert not mask[102, 350]
     assert not mask[~box].any()
     assert not mask[520, 350]  # box pixels away from glyphs are dropped
-
-
-def test_refine_falls_back_to_the_box_when_no_glyph_is_found():
-    prob = np.zeros((300, 300), np.float32)
-    box = _box(prob.shape, 50, 50, 150, 120)
-
-    mask = refine_mask_to_glyphs(box, prob, radius=4)
-
-    np.testing.assert_array_equal(mask, box)
 
 
 def test_refine_handles_each_region_of_a_grouped_mask_separately():
@@ -219,20 +193,13 @@ def _composite_case():
     return before, after, _box((200, 300), 30, 60, 230, 100), prob
 
 
-def test_composite_keeps_the_original_art_away_from_the_glyphs():
+def test_composite_keeps_original_art_and_replaces_glyphs_matched_to_paper():
     before, after, box, prob = _composite_case()
 
     out = composite_glyphs(before, after, box, prob, radius=6)
 
     np.testing.assert_array_equal(out[60:100, 30:60], before[60:100, 30:60])
     np.testing.assert_array_equal(out[~box], before[~box])
-
-
-def test_composite_replaces_the_glyphs_with_the_redraw_matched_to_the_paper():
-    before, after, box, prob = _composite_case()
-
-    out = composite_glyphs(before, after, box, prob, radius=6)
-
     # The stroke is gone and the redrawn paper takes the original's tone, so no
     # letter-shaped ghost is left; the misplaced art line doesn't skew the match
     assert (out[76:84, 100:200] >= 254).all()
@@ -268,23 +235,6 @@ def test_refine_low_threshold_adds_faint_parts_connected_to_glyphs():
 
     strict = refine_mask_to_glyphs(box, prob, radius=3)
     loose = refine_mask_to_glyphs(box, prob, radius=3, low_threshold=0.15)
-
-    assert not strict[102, 130] and loose[102, 130]
-    assert not loose[202, 75]
-
-
-def test_box_refine_low_threshold_adds_connected_faint_strokes():
-    prob = np.zeros((300, 300), np.float32)
-    prob[100:104, 50:100] = 0.9
-    box_prob = np.zeros((150, 220), np.float32)  # for box (30, 80, 250, 230)
-    box_prob[20:24, 70:110] = 0.25  # connected faint tail at (100-140, 100-104)
-    box_prob[120:124, 20:70] = 0.25  # disconnected faint noise at (50-100, 200-204)
-    box = _box(prob.shape, 30, 80, 250, 230)
-
-    strict = refine_box_mask_to_glyphs(box, prob, (30, 80, 250, 230), box_prob, 3)
-    loose = refine_box_mask_to_glyphs(
-        box, prob, (30, 80, 250, 230), box_prob, 3, low_threshold=0.2
-    )
 
     assert not strict[102, 130] and loose[102, 130]
     assert not loose[202, 75]

@@ -10,14 +10,28 @@ def _config() -> MangaTranslatorConfig:
     return MangaTranslatorConfig(device=torch.device("cpu"))
 
 
-def test_non_critical_translation_error_surfaces_root_cause():
+@pytest.mark.parametrize(
+    ("exc", "expected_match"),
+    [
+        (
+            TranslationError("Google API HTTP Error: 500 Internal Server Error"),
+            r"^All bubbles failed\. Last error: Google API HTTP Error: 500 Internal Server Error$",
+        ),
+        (
+            RuntimeError("socket reset by peer"),
+            r"^All bubbles failed\. Last error: RuntimeError: socket reset by peer$",
+        ),
+        (
+            TimeoutError(),
+            r"^All bubbles failed\. Last error: TimeoutError$",
+        ),
+    ],
+)
+def test_non_critical_exception_surfaces_root_cause(exc, expected_match):
     def fail():
-        raise TranslationError("Google API HTTP Error: 500 Internal Server Error")
+        raise exc
 
-    with pytest.raises(
-        TranslationError,
-        match=r"^All bubbles failed\. Last error: Google API HTTP Error: 500 Internal Server Error$",
-    ) as exc_info:
+    with pytest.raises(TranslationError, match=expected_match) as exc_info:
         pipeline._translate_or_error_texts(
             fail,
             sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}],
@@ -25,75 +39,44 @@ def test_non_critical_translation_error_surfaces_root_cause():
             config=_config(),
             ocr_texts_out=None,
         )
-    assert isinstance(exc_info.value.__cause__, TranslationError)
+    assert exc_info.value.__cause__ is exc
 
 
-def test_generic_exception_surfaces_type_and_message():
-    def fail():
-        raise RuntimeError("socket reset by peer")
-
-    with pytest.raises(
-        TranslationError,
-        match=r"^All bubbles failed\. Last error: RuntimeError: socket reset by peer$",
-    ) as exc_info:
+@pytest.mark.parametrize(
+    ("returned_texts", "expected_match"),
+    [
+        (
+            ["[Google: Missing item 1]", "[Google: Missing item 2]"],
+            r"^All bubbles failed\. Last error: \[Google: Missing item 2\]$",
+        ),
+        (["", ""], r"^All bubbles failed\.$"),
+        (
+            ["[Google-Translate: Missing item 1]"],
+            r"^All bubbles failed\. Last error: \[Google-Translate: Missing item 1\]$",
+        ),
+        (
+            ["[Google-Translate: Parse error]"],
+            r"^All bubbles failed\. Last error: \[Google-Translate: Parse error\]$",
+        ),
+        (
+            ["[Google-OCR: Missing item 1]"],
+            r"^All bubbles failed\. Last error: \[Google-OCR: Missing item 1\]$",
+        ),
+    ],
+)
+def test_returned_error_or_empty_texts_fail_all_bubbles(returned_texts, expected_match):
+    bubbles = [
+        {"bbox": (i * 10, 0, (i + 1) * 10, 10)} for i in range(len(returned_texts))
+    ]
+    with pytest.raises(TranslationError, match=expected_match) as exc_info:
         pipeline._translate_or_error_texts(
-            fail,
-            sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}],
-            image_count=1,
-            config=_config(),
-            ocr_texts_out=None,
-        )
-    assert isinstance(exc_info.value.__cause__, RuntimeError)
-
-
-def test_empty_message_exception_falls_back_to_type_name():
-    def fail():
-        raise TimeoutError()
-
-    with pytest.raises(
-        TranslationError,
-        match=r"^All bubbles failed\. Last error: TimeoutError$",
-    ) as exc_info:
-        pipeline._translate_or_error_texts(
-            fail,
-            sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}],
-            image_count=1,
-            config=_config(),
-            ocr_texts_out=None,
-        )
-    assert isinstance(exc_info.value.__cause__, TimeoutError)
-
-
-def test_returned_error_texts_surface_last_non_empty_error():
-    def all_invalid():
-        return ["[Google: Missing item 1]", "[Google: Missing item 2]"], []
-
-    with pytest.raises(
-        TranslationError,
-        match=r"^All bubbles failed\. Last error: \[Google: Missing item 2\]$",
-    ) as exc_info:
-        pipeline._translate_or_error_texts(
-            all_invalid,
-            sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}, {"bbox": (10, 0, 20, 10)}],
-            image_count=2,
+            lambda: (returned_texts, []),
+            sorted_bubble_data=bubbles,
+            image_count=len(returned_texts),
             config=_config(),
             ocr_texts_out=None,
         )
     assert exc_info.value.__cause__ is None
-
-
-def test_empty_returned_texts_keep_plain_all_bubbles_failed():
-    def all_empty():
-        return ["", ""], []
-
-    with pytest.raises(TranslationError, match=r"^All bubbles failed\.$"):
-        pipeline._translate_or_error_texts(
-            all_empty,
-            sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}, {"bbox": (10, 0, 20, 10)}],
-            image_count=2,
-            config=_config(),
-            ocr_texts_out=None,
-        )
 
 
 def test_critical_translation_error_and_cancellation_still_reraise_directly():
@@ -117,28 +100,6 @@ def test_critical_translation_error_and_cancellation_still_reraise_directly():
     with pytest.raises(CancellationError):
         pipeline._translate_or_error_texts(
             cancelled,
-            sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}],
-            image_count=1,
-            config=_config(),
-            ocr_texts_out=None,
-        )
-
-
-@pytest.mark.parametrize(
-    "placeholder",
-    [
-        "[Google-Translate: Missing item 1]",
-        "[Google-Translate: Parse error]",
-        "[Google-OCR: Missing item 1]",
-    ],
-)
-def test_two_step_provider_error_placeholders_fail_all_bubbles(placeholder):
-    with pytest.raises(
-        TranslationError,
-        match=r"^All bubbles failed\. Last error: \[Google-(Translate|OCR): ",
-    ):
-        pipeline._translate_or_error_texts(
-            lambda: ([placeholder], []),
             sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}],
             image_count=1,
             config=_config(),
@@ -172,50 +133,27 @@ def test_all_ocr_failed_returns_for_crop_restore_instead_of_raising():
     assert ocr_texts == ["[OCR FAILED]", "[OCR FAILED]"]
 
 
-def test_all_ocr_failed_from_provider_ocr_error_still_raises_with_ocr_error():
-    with pytest.raises(
-        TranslationError,
-        match=r"^All bubbles failed\. Last error: \[Google-OCR: Missing item 2\]$",
-    ):
+@pytest.mark.parametrize(
+    ("texts", "ocr_texts", "expected_match"),
+    [
+        (
+            ["[OCR FAILED]", "[Google: Missing item 2]"],
+            ["[OCR FAILED]", "こんにちは"],
+            r"^All bubbles failed\. Last error: \[Google: Missing item 2\]$",
+        ),
+        (
+            ["[Google-Translate: Missing item 1]", "[OCR FAILED]"],
+            ["こんにちは", "[OCR FAILED]"],
+            r"^All bubbles failed\. Last error: \[Google-Translate: Missing item 1\]$",
+        ),
+    ],
+)
+def test_mixed_ocr_failed_and_provider_error_surfaces_provider_error(
+    texts, ocr_texts, expected_match
+):
+    with pytest.raises(TranslationError, match=expected_match):
         pipeline._translate_or_error_texts(
-            lambda: (
-                ["[OCR FAILED]", "[OCR FAILED]"],
-                ["[Google-OCR: Missing item 1]", "[Google-OCR: Missing item 2]"],
-            ),
-            sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}, {"bbox": (10, 0, 20, 10)}],
-            image_count=2,
-            config=_config(),
-            ocr_texts_out=None,
-        )
-
-
-def test_mixed_ocr_failed_and_provider_error_still_raises():
-    with pytest.raises(
-        TranslationError,
-        match=r"^All bubbles failed\. Last error: \[Google: Missing item 2\]$",
-    ):
-        pipeline._translate_or_error_texts(
-            lambda: (
-                ["[OCR FAILED]", "[Google: Missing item 2]"],
-                ["[OCR FAILED]", "こんにちは"],
-            ),
-            sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}, {"bbox": (10, 0, 20, 10)}],
-            image_count=2,
-            config=_config(),
-            ocr_texts_out=None,
-        )
-
-
-def test_mixed_provider_error_before_trailing_ocr_failed_surfaces_provider_error():
-    with pytest.raises(
-        TranslationError,
-        match=r"^All bubbles failed\. Last error: \[Google-Translate: Missing item 1\]$",
-    ):
-        pipeline._translate_or_error_texts(
-            lambda: (
-                ["[Google-Translate: Missing item 1]", "[OCR FAILED]"],
-                ["こんにちは", "[OCR FAILED]"],
-            ),
+            lambda: (texts, ocr_texts),
             sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}, {"bbox": (10, 0, 20, 10)}],
             image_count=2,
             config=_config(),
@@ -227,12 +165,12 @@ def test_all_failed_page_does_not_leak_provider_ocr_errors_into_context_out():
     ocr_texts_out: list[str] = []
     with pytest.raises(
         TranslationError,
-        match=r"^All bubbles failed\. Last error: \[Google-OCR: Empty response\]$",
+        match=r"^All bubbles failed\. Last error: \[Google-OCR: Missing item 2\]$",
     ):
         pipeline._translate_or_error_texts(
             lambda: (
                 ["[OCR FAILED]", "[OCR FAILED]"],
-                ["[Google-OCR: Empty response]", "[Google-OCR: Empty response]"],
+                ["[Google-OCR: Missing item 1]", "[Google-OCR: Missing item 2]"],
             ),
             sorted_bubble_data=[{"bbox": (0, 0, 10, 10)}, {"bbox": (10, 0, 20, 10)}],
             image_count=2,

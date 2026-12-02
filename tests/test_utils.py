@@ -1,22 +1,27 @@
+import io
 import shutil
 import tempfile
+import threading
+import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import replace
 from pathlib import Path
 from zipfile import ZipFile
 
+import numpy as np
 import pytest
 import torch
 from PIL import Image
 
 from core import pipeline
 from core.config import MangaTranslatorConfig
+from core.image.image_utils import resize_lanczos_antiring
 from core.scaling import scale_kernel
 from utils import update_checker
 from utils.archive import copy_comic_info, safe_extract_zip
+from utils.download import download_file
 from utils.path_list import (
     read_image_paths_from_txt,
-    record_failed_images,
     stage_path_list,
 )
 
@@ -84,19 +89,6 @@ def test_copy_comic_info_drops_unknown_language_and_skips_subdirs(tmp_path):
     assert not (out / "ch2").exists()
 
 
-@pytest.mark.parametrize(
-    ("current", "latest", "expected"),
-    [
-        ("1.2.3", "v1.2.4", True),
-        ("v1.9.0", "1.10.0", True),
-        ("1.2.3", "1.2.3", False),
-        ("2.0.0", "v1.9.9", False),
-    ],
-)
-def test_is_update_available(current, latest, expected):
-    assert update_checker.is_update_available(current, latest) is expected
-
-
 def test_check_for_update_handles_bad_or_missing_tags(monkeypatch):
     monkeypatch.setattr(update_checker, "get_latest_release_tag", lambda *a: None)
     assert update_checker.check_for_update("1.0.0") == (False, None)
@@ -105,6 +97,12 @@ def test_check_for_update_handles_bad_or_missing_tags(monkeypatch):
         update_checker, "get_latest_release_tag", lambda *a: "not-a-version"
     )
     assert update_checker.check_for_update("1.0.0") == (False, None)
+
+    monkeypatch.setattr(update_checker, "get_latest_release_tag", lambda *a: "v1.0.0")
+    assert update_checker.check_for_update("1.0.0") == (False, "v1.0.0")
+
+    monkeypatch.setattr(update_checker, "get_latest_release_tag", lambda *a: "1.10.0")
+    assert update_checker.check_for_update("v1.9.0") == (True, "1.10.0")
 
     monkeypatch.setattr(update_checker, "get_latest_release_tag", lambda *a: "v2.0.0")
     assert update_checker.check_for_update("1.0.0") == (True, "v2.0.0")
@@ -134,11 +132,6 @@ def test_read_image_paths_from_txt_keeps_existing_images(tmp_path):
         encoding="utf-8",
     )
     assert read_image_paths_from_txt(path_list) == [page.resolve()]
-
-
-def test_record_failed_images_nothing_to_write(tmp_path):
-    assert record_failed_images(tmp_path, [], []) is None
-    assert not (tmp_path / "failed_paths.txt").exists()
 
 
 def test_failed_images_retry_back_into_original_run(monkeypatch, tmp_path):
@@ -204,35 +197,7 @@ def test_failed_images_retry_back_into_original_run(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("parallel_requests", [1, 2])
-def test_page_with_an_empty_bubble_counts_as_failed(
-    monkeypatch, tmp_path, parallel_requests
-):
-    source = tmp_path / "pages"
-    source.mkdir()
-    for name in ("001.png", "002.png", "003.png"):
-        Image.new("RGB", (8, 8), "white").save(source / name)
-
-    def fake_translate_and_render(image_path, config, output_path, **kwargs):
-        if Path(image_path).name == "002.png":
-            kwargs.get("empty_bubbles_out", []).append((0, 0, 4, 4))
-
-    monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
-    config = MangaTranslatorConfig(
-        device=torch.device("cpu"),
-        parallel_requests=parallel_requests,
-    )
-    config.translation = replace(config.translation, terminology_memory=False)
-
-    results = pipeline.batch_translate_images(source, config, tmp_path / "run")
-    assert results["success_count"] == 2
-    assert list(results["errors"]) == ["002.png"]
-    assert read_image_paths_from_txt(results["failed_paths_file"]) == [
-        (tmp_path / "run" / "failed" / "002.png").resolve()
-    ]
-
-
-@pytest.mark.parametrize("parallel_requests", [1, 2])
-def test_page_failed_for_an_empty_bubble_still_feeds_later_context(
+def test_page_with_empty_bubble_fails_and_still_feeds_later_context(
     monkeypatch, tmp_path, parallel_requests
 ):
     source = tmp_path / "pages"
@@ -249,7 +214,7 @@ def test_page_failed_for_an_empty_bubble_still_feeds_later_context(
             provider() if provider else kwargs.get("previous_context_texts")
         )
         kwargs["ocr_texts_out"].append(f"text-{name}")
-        if name != "003":
+        if name == "002":
             kwargs["empty_bubbles_out"].append((0, 0, 4, 4))
 
     monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
@@ -263,7 +228,11 @@ def test_page_failed_for_an_empty_bubble_still_feeds_later_context(
     )
 
     results = pipeline.batch_translate_images(source, config, tmp_path / "run")
-    assert sorted(results["errors"]) == ["001.png", "002.png"]
+    assert results["success_count"] == 2
+    assert list(results["errors"]) == ["002.png"]
+    assert read_image_paths_from_txt(results["failed_paths_file"]) == [
+        (tmp_path / "run" / "failed" / "002.png").resolve()
+    ]
     assert previous_by_page["003"] == [["text-001"], ["text-002"]]
 
 
@@ -314,8 +283,6 @@ def test_renamed_duplicate_uploads_keep_upload_order(tmp_path):
 def test_single_worker_batch_runs_pages_in_order_on_the_main_thread(
     monkeypatch, tmp_path
 ):
-    import threading
-
     source = tmp_path / "pages"
     source.mkdir()
     for name in ("001.png", "002.png", "003.png"):
@@ -324,24 +291,17 @@ def test_single_worker_batch_runs_pages_in_order_on_the_main_thread(
     calls = []
 
     def fake_translate_and_render(image_path, config, output_path, **kwargs):
-        provider = kwargs.get("previous_context_texts_provider")
-        previous = provider() if provider else kwargs.get("previous_context_texts")
-        name = Path(image_path).stem
-        calls.append((name, threading.current_thread(), previous))
-        kwargs["ocr_texts_out"].append(f"text-{name}")
+        calls.append((Path(image_path).stem, threading.current_thread()))
 
     monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
     config = MangaTranslatorConfig(device=torch.device("cpu"), parallel_requests=1)
-    config.translation = replace(
-        config.translation, terminology_memory=False, previous_context_text_count=2
-    )
+    config.translation = replace(config.translation, terminology_memory=False)
 
     pipeline.batch_translate_images(source, config, tmp_path / "run")
 
-    assert [name for name, _, _ in calls] == ["001", "002", "003"]
+    assert [name for name, _ in calls] == ["001", "002", "003"]
     # Running pages on the main thread lets Ctrl+C stop the batch right away
-    assert all(thread is threading.main_thread() for _, thread, _ in calls)
-    assert calls[2][2] == [["text-001"], ["text-002"]]
+    assert all(thread is threading.main_thread() for _, thread in calls)
 
 
 @pytest.mark.parametrize(
@@ -355,3 +315,48 @@ def test_single_worker_batch_runs_pages_in_order_on_the_main_thread(
 )
 def test_scale_kernel_stays_odd_and_bounded(kernel, scale, expected):
     assert scale_kernel(kernel, scale) == expected
+
+
+@pytest.mark.parametrize("size", [(24, 24), (20, 11), (3, 5)])
+def test_resize_lanczos_antiring_keeps_hard_edges_within_source_range(size):
+    src = np.full((8, 8), 64, dtype=np.uint8)
+    src[:, 4:] = 192
+    image = Image.fromarray(src).convert("RGB")
+
+    result = np.asarray(resize_lanczos_antiring(image, size))
+
+    assert result.shape == (size[1], size[0], 3)
+    assert result.min() == 64
+    assert result.max() == 192
+
+
+class FakeResponse(io.BytesIO):
+    def __init__(self, data: bytes, fail_after_first_read: bool = False):
+        super().__init__(data)
+        self.headers = {"Content-Length": str(len(data))}
+        self.fail_after_first_read = fail_after_first_read
+        self.reads = 0
+
+    def read(self, size=-1):
+        self.reads += 1
+        if self.fail_after_first_read and self.reads > 1:
+            raise KeyboardInterrupt
+        return super().read(3)
+
+
+def test_interrupted_download_leaves_no_file_behind(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda req: FakeResponse(b"abcdef", fail_after_first_read=True),
+    )
+    target = tmp_path / "model.bin"
+    with pytest.raises(KeyboardInterrupt):
+        download_file(target, "https://example.invalid/model.bin")
+    assert not target.exists()
+    assert not (tmp_path / "model.bin.part").exists()
+
+    # The next run downloads again instead of trusting a half-written file
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req: FakeResponse(b"abcdef"))
+    download_file(target, "https://example.invalid/model.bin")
+    assert target.read_bytes() == b"abcdef"

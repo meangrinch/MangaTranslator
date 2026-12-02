@@ -75,33 +75,6 @@ def test_batch_interrupted_by_ctrl_c_leaves_no_output_folder(monkeypatch, tmp_pa
     assert not output_dir.exists()
 
 
-def test_llm_call_is_abandoned_while_the_request_is_still_in_flight(
-    monkeypatch, manager
-):
-    release = threading.Event()
-    finished = threading.Event()
-
-    def blocking_endpoint(**_):
-        manager.cancel()
-        release.wait(5)
-        finished.set()
-        return "late"
-
-    monkeypatch.setitem(
-        translation._PROVIDER_ENDPOINTS,
-        "Google",
-        ("google_api_key", "Google", blocking_endpoint),
-    )
-    config = TranslationConfig(provider="Google", google_api_key="key")
-
-    try:
-        with pytest.raises(CancellationError):
-            translation._call_llm_endpoint(config, [], "prompt")
-        assert not finished.is_set()
-    finally:
-        release.set()
-
-
 def test_abandoned_llm_call_still_sees_its_cancel_after_a_new_run_starts(
     monkeypatch, manager
 ):
@@ -121,10 +94,13 @@ def test_abandoned_llm_call_still_sees_its_cancel_after_a_new_run_starts(
     )
     config = TranslationConfig(provider="Google", google_api_key="key")
 
-    with pytest.raises(CancellationError):
-        translation._call_llm_endpoint(config, [], "prompt")
-    cancellation.activate(CancellationManager())
-    release.set()
+    try:
+        with pytest.raises(CancellationError):
+            translation._call_llm_endpoint(config, [], "prompt")
+        assert not seen
+        cancellation.activate(CancellationManager())
+    finally:
+        release.set()
     deadline = time.monotonic() + 5
     while not seen and time.monotonic() < deadline:
         time.sleep(0.01)

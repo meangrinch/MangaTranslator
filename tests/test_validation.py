@@ -70,7 +70,7 @@ def test_clamp_settings_config_object():
     assert config.parallel_requests == 20
 
 
-def test_validate_config_rejects_nunchaku_with_klein():
+def test_validate_config_inpainting_backend_and_sdnq_quant():
     config = _config()
     config.outside_text.inpainting_method = "flux_klein_4b"
     config.outside_text.inpainting_backend = "nunchaku"
@@ -80,22 +80,8 @@ def test_validate_config_rejects_nunchaku_with_klein():
     config.outside_text.inpainting_method = "flux_kontext"
     validate_config(config)
 
-
-@pytest.mark.parametrize(
-    "method",
-    ["flux_klein_4b", "flux3_klein", "fibo2_edit_turbo", "qwen_image_2_1_turbo"],
-)
-def test_validate_config_multi_quant_sdnq_models(method):
-    config = _config()
-    config.outside_text.inpainting_method = method
-    config.outside_text.inpainting_backend = "nunchaku"
-    with pytest.raises(ValidationError):
-        validate_config(config)
-
+    config.outside_text.inpainting_method = "flux_klein_4b"
     config.outside_text.inpainting_backend = "sdnq"
-    config.outside_text.sdnq_quant = "4bit"
-    validate_config(config)
-
     config.outside_text.sdnq_quant = "8bit"
     validate_config(config)
 

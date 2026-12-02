@@ -48,7 +48,7 @@ def test_ink_mask_gives_the_angle_of_a_tilted_line_among_art():
 
     assert axis == "horizontal"
     assert angle == pytest.approx(12, abs=2)
-    assert conf >= 0.5
+    assert 0.5 <= conf <= 1.0
     assert length > 3 * thickness
 
 
@@ -63,7 +63,7 @@ def test_ink_mask_gives_the_angle_of_a_tilted_vertical_column():
 
     assert axis == "vertical"
     assert angle == pytest.approx(14, abs=2.5)
-    assert conf >= 0.5
+    assert 0.5 <= conf <= 1.0
 
 
 @pytest.mark.parametrize("ink_pixels", [0, 6])
@@ -94,7 +94,7 @@ def test_staggered_columns_keep_the_lean_of_each_column():
 
     assert axis == "vertical"
     assert angle == pytest.approx(-25, abs=3)
-    assert conf >= 0.5
+    assert 0.5 <= conf <= 1.0
 
 
 def test_italic_strokes_in_an_upright_column_are_not_a_tilt():
@@ -128,16 +128,6 @@ def test_small_kana_on_the_baseline_is_not_a_tilt():
 
     assert axis == "horizontal"
     assert angle == 0.0
-
-
-def test_confidence_stays_within_one():
-    text = _glyph_run((260, 110), (55, 130), 90 + 14, count=8, step=27, glyph_deg=14)
-    crop = np.full((260, 110, 3), 255, np.uint8)
-    crop[text] = 0
-
-    _, conf, _, _ = detect_crop_tilt_angle(crop, max_tilt_deg=20.0)
-
-    assert 0.0 <= conf <= 1.0
 
 
 def test_ink_mask_picks_the_column_axis_of_a_near_square_crop():

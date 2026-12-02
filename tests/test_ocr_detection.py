@@ -1,6 +1,21 @@
-import numpy as np
+from types import SimpleNamespace
 
-from core.image.ocr_detection import OutsideTextDetector
+import numpy as np
+import pytest
+import torch
+from PIL import Image
+
+import core.image.ocr_detection as ocr
+from core.caching import UnifiedCache
+from core.image.ocr_detection import OutsideTextDetector, _normalize_hayai_ocr_text
+from core.ml.model_manager import ModelType
+from core.ml.rfdetr_layout import (
+    CLASS_FRAME,
+    CLASS_NARRATION_BLOCK,
+    CLASS_SFX_TEXT,
+    CLASS_SPEECH_BUBBLE,
+    RFDETRComicLayoutDetector,
+)
 
 
 def _detector() -> OutsideTextDetector:
@@ -44,3 +59,367 @@ def test_text_in_a_plain_bubble_is_dropped():
     )
 
     assert kept == []
+
+
+class _FakeLayoutCropModel:
+    """Finds fixed page-space (box, conf, cls_id) detections translated into each crop."""
+
+    def __init__(self, page_detections):
+        self.page_detections = page_detections  # (box, conf, cls_id) triples
+        self.calls = []
+        self.crops = []
+
+    def predict(self, crop, threshold=0.45):
+        h, w = (
+            crop.shape[:2]
+            if isinstance(crop, np.ndarray)
+            else (crop.height, crop.width)
+        )
+        ox, oy = getattr(crop, "origin", (0, 0))
+        self.calls.append((h, w, threshold))
+        self.crops.append((ox, oy, ox + w, oy + h))
+        if not self.page_detections:
+            return RFDETRComicLayoutDetector._from_arrays(
+                None, None, None, None, orig_shape=(h, w), min_confidence=threshold
+            )
+        boxes = np.array(
+            [
+                [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy]
+                for b, _, _ in self.page_detections
+            ],
+            dtype=np.float32,
+        )
+        confs = np.array([c for _, c, _ in self.page_detections], dtype=np.float32)
+        cls_ids = np.array([cid for _, _, cid in self.page_detections], dtype=np.int64)
+        return RFDETRComicLayoutDetector._from_arrays(
+            boxes,
+            confs,
+            cls_ids,
+            None,
+            orig_shape=(h, w),
+            min_confidence=threshold,
+        )
+
+
+class _Page(np.ndarray):
+    """Image whose crops remember where they were cut from."""
+
+    def __getitem__(self, key):
+        crop = np.asarray(self)[key]
+        view = crop.view(_Page)
+        view.origin = (key[1].start, key[0].start)
+        return view
+
+
+def _detector_with(model, monkeypatch):
+    manager = SimpleNamespace(
+        model_paths={ModelType.RFDETR_COMIC_LAYOUT: "models/layout.safetensors"},
+        load_rfdetr_comic_layout=lambda token=None, verbose=False: model,
+    )
+    monkeypatch.setattr(ocr, "get_model_manager", lambda: manager)
+    monkeypatch.setattr(ocr, "get_cache", lambda: UnifiedCache())
+    return OutsideTextDetector(device=torch.device("cpu"))
+
+
+def test_text_near_boxes_reruns_rfdetr_on_padded_crops(monkeypatch):
+    image = np.zeros((1000, 1000, 3), np.uint8).view(_Page)
+    first_region = (400, 400, 500, 440)
+    small_edge_region = (970, 970, 990, 990)
+    near_first = (390, 395, 480, 450)
+    # Include a speech_bubble right on top of the second region — must be ignored
+    model = _FakeLayoutCropModel(
+        [
+            (near_first, 0.6, CLASS_SFX_TEXT),
+            ((300, 300, 340, 330), 0.9, CLASS_SFX_TEXT),
+            ((965, 965, 995, 995), 0.95, CLASS_SPEECH_BUBBLE),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+
+    found = detector.detect_text_near(
+        image, [first_region, small_edge_region], confidence=0.2
+    )
+
+    first_crops = [c for c in model.crops if c[0] < first_region[0] and c[2] <= 900]
+    second_crops = [c for c in model.crops if c[0] > 900]
+    # Larger region gets multiple distinct, growing padded crops strictly enclosing it
+    assert len(first_crops) > 1
+    assert len(set(first_crops)) == len(first_crops)
+    for cx0, cy0, cx1, cy1 in first_crops:
+        assert 0 <= cx0 < first_region[0] and 0 <= cy0 < first_region[1]
+        assert first_region[2] < cx1 <= 1000 and first_region[3] < cy1 <= 1000
+    # Small region near the page corner clamps all pads to the same single crop
+    assert len(second_crops) == 1
+    sx0, sy0, sx1, sy1 = second_crops[0]
+    assert 0 <= sx0 < small_edge_region[0] and 0 <= sy0 < small_edge_region[1]
+    assert sx1 == 1000 and sy1 == 1000
+    # Crop detections translate back to page coordinates and ignore speech bubbles
+    assert found == [
+        [((390.0, 395.0, 480.0, 450.0), pytest.approx(0.6))] * len(first_crops),
+        [],
+    ]
+
+
+def test_text_near_boxes_skips_degenerate_empty_regions(monkeypatch):
+    image = np.zeros((100, 100, 3), np.uint8).view(_Page)
+    model = _FakeLayoutCropModel([])
+    detector = _detector_with(model, monkeypatch)
+
+    found = detector.detect_text_near(image, [(200, 200, 210, 210)], confidence=0.2)
+
+    assert found == [[]]
+    assert model.calls == []
+
+
+def test_detect_outside_text_routes_narration_and_sfx_and_caption_only_mode(
+    monkeypatch,
+):
+    model = _FakeLayoutCropModel(
+        [
+            ((10, 10, 90, 90), 0.95, CLASS_SPEECH_BUBBLE),
+            ((120, 10, 220, 70), 0.85, CLASS_NARRATION_BLOCK),
+            ((10, 120, 80, 170), 0.75, CLASS_SFX_TEXT),
+            ((0, 0, 250, 250), 0.99, CLASS_FRAME),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (250, 250), "white")
+
+    all_osb = detector.detect_outside_text(
+        "page.png", confidence=0.45, image_override=page, caption_boxes_only=False
+    )
+    caption_only = detector.detect_outside_text(
+        "page.png", confidence=0.45, image_override=page, caption_boxes_only=True
+    )
+
+    assert len(model.calls) == 1  # shared layout cache reused between calls
+    assert [tuple(b.tolist()) for b, _ in all_osb] == [
+        (120.0, 10.0, 220.0, 70.0),
+        (10.0, 120.0, 80.0, 170.0),
+    ]
+    assert [tuple(b.tolist()) for b, _ in caption_only] == [
+        (120.0, 10.0, 220.0, 70.0),
+    ]
+
+
+def test_detect_outside_text_drops_narration_overlapping_existing_bubble(monkeypatch):
+    # RF-DETR predicts both speech_bubble and narration_block on the same caption box;
+    # once claimed as an existing bubble, OSB must drop it instead of double-processing.
+    model = _FakeLayoutCropModel(
+        [
+            ((10, 10, 110, 110), 0.75, CLASS_SPEECH_BUBBLE),
+            ((12, 12, 108, 108), 0.65, CLASS_NARRATION_BLOCK),
+            ((140, 20, 220, 80), 0.80, CLASS_NARRATION_BLOCK),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (250, 250), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[{"bbox": (10, 10, 110, 110)}],
+        text_free_boxes=[[12.0, 12.0, 108.0, 108.0], [140.0, 20.0, 220.0, 80.0]],
+    )
+
+    assert [tuple(b.tolist()) for b, _ in results] == [(140.0, 20.0, 220.0, 80.0)]
+
+
+def test_detect_outside_text_respects_empty_existing_bubbles(monkeypatch):
+    # An explicit empty existing_bubbles=[] means no bubbles were accepted upstream;
+    # OSB must not fall back to weak RF-DETR speech_bubble detections at osb_confidence.
+    model = _FakeLayoutCropModel(
+        [
+            ((10, 10, 110, 110), 0.50, CLASS_SPEECH_BUBBLE),
+            ((20, 20, 100, 100), 0.70, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (250, 250), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+    )
+
+    assert [tuple(b.tolist()) for b, _ in results] == [(20.0, 20.0, 100.0, 100.0)]
+
+
+def test_detect_outside_text_merges_split_sfx_with_spanning_detection(monkeypatch):
+    # Mirrors female_knight_raw_2.jpg: RF-DETR splits one SFX into two halves above
+    # threshold while also predicting the full SFX at lower confidence (>= 0.25).
+    model = _FakeLayoutCropModel(
+        [
+            ((334, 534, 843, 1198), 0.99, CLASS_FRAME),
+            ((782, 540, 826, 600), 0.71, CLASS_SFX_TEXT),
+            ((751, 576, 783, 630), 0.60, CLASS_SFX_TEXT),
+            ((778, 607, 812, 660), 0.51, CLASS_SFX_TEXT),
+            ((749, 575, 814, 661), 0.27, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (844, 1200), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.50,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(334, 534, 843, 1198)],
+    )
+
+    by_box = {tuple(b.tolist()): conf for b, conf in results}
+    assert len(by_box) == 2
+    assert (782.0, 540.0, 826.0, 600.0) in by_box
+    assert by_box[(751.0, 576.0, 812.0, 660.0)] == pytest.approx(0.60)
+
+
+def test_detect_outside_text_merges_three_way_split_sfx_transitively(monkeypatch):
+    # Three 40x40 boxes (max direct merge gap = 0.65 * 40 = 26 px): box 1 and box 3 are
+    # 60 px apart so they cannot merge directly, only transitively through box 2 (10 px gap each).
+    box1 = ((100, 650, 140, 690), 0.63, CLASS_SFX_TEXT)
+    box2 = ((150, 660, 190, 700), 0.48, CLASS_SFX_TEXT)
+    box3 = ((200, 670, 240, 710), 0.52, CLASS_SFX_TEXT)
+    span = ((98, 648, 242, 712), 0.34, CLASS_SFX_TEXT)
+    frame = ((50, 600, 350, 800), 0.99, CLASS_FRAME)
+    page = Image.new("RGB", (500, 900), "white")
+
+    without_bridge = _detector_with(
+        _FakeLayoutCropModel([frame, box1, box3, span]), monkeypatch
+    ).detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(50, 600, 350, 800)],
+    )
+    assert len(without_bridge) == 2
+
+    with_bridge = _detector_with(
+        _FakeLayoutCropModel([frame, box1, box2, box3, span]), monkeypatch
+    ).detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(50, 600, 350, 800)],
+    )
+    assert len(with_bridge) == 1
+    assert tuple(with_bridge[0][0].tolist()) == (100.0, 650.0, 240.0, 710.0)
+    assert with_bridge[0][1] == pytest.approx(0.63)
+
+
+def test_detect_outside_text_does_not_merge_distant_sfx_under_wide_spanning_box(
+    monkeypatch,
+):
+    # Two separate SFX far apart in the same panel wrapped by a noisy low-conf box.
+    model = _FakeLayoutCropModel(
+        [
+            ((0, 0, 500, 600), 0.99, CLASS_FRAME),
+            ((308, 28, 416, 165), 0.63, CLASS_SFX_TEXT),
+            ((182, 350, 315, 501), 0.67, CLASS_SFX_TEXT),
+            ((180, 25, 420, 505), 0.40, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (500, 600), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 500, 600)],
+    )
+
+    assert len(results) == 2
+
+
+def test_detect_outside_text_merges_overlapping_sfx_sharing_glyph_group(monkeypatch):
+    # No spanning RF-DETR box, but the two overlapping SFX boxes share one GlyphGroup;
+    # a third non-overlapping SFX nearby must stay separate even if letters are close.
+    model = _FakeLayoutCropModel(
+        [
+            ((0, 0, 400, 400), 0.99, CLASS_FRAME),
+            ((100, 100, 150, 150), 0.70, CLASS_SFX_TEXT),
+            ((145, 130, 195, 180), 0.60, CLASS_SFX_TEXT),
+            ((210, 130, 260, 180), 0.65, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (400, 400), "white")
+
+    glyph_prob = np.zeros((400, 400), dtype=np.float32)
+    # Tight chain of letters across box 1 and box 2 (gap <= 0.4 * letter_size)
+    glyph_prob[115:145, 115:145] = 1.0  # inside box 1
+    glyph_prob[135:165, 150:180] = 1.0  # inside box 2, 5 px right of letter 1
+    # Letter inside box 3, 15 px from box 2 (boxes do NOT overlap)
+    glyph_prob[140:170, 215:245] = 1.0
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 400, 400)],
+        get_glyph_prob=lambda: glyph_prob,
+    )
+
+    boxes = {tuple(b.tolist()) for b, _ in results}
+    assert boxes == {
+        (100.0, 100.0, 195.0, 180.0),
+        (210.0, 130.0, 260.0, 180.0),
+    }
+
+
+def test_detect_outside_text_does_not_merge_across_panels_or_narration_blocks(
+    monkeypatch,
+):
+    model = _FakeLayoutCropModel(
+        [
+            # Two overlapping SFX in different panels (e.g., SFX crossing panel border)
+            ((100, 10, 180, 120), 0.75, CLASS_SFX_TEXT),
+            ((120, 100, 240, 280), 0.85, CLASS_SFX_TEXT),
+            ((95, 8, 245, 285), 0.35, CLASS_SFX_TEXT),
+            # Narration block + SFX in the same panel under a spanning SFX box
+            ((310, 20, 380, 80), 0.80, CLASS_NARRATION_BLOCK),
+            ((370, 50, 430, 110), 0.70, CLASS_SFX_TEXT),
+            ((305, 15, 435, 115), 0.35, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (500, 400), "white")
+    glyph_prob = np.zeros((400, 500), dtype=np.float32)
+    glyph_prob[70:105, 130:165] = 1.0
+    glyph_prob[110:145, 135:170] = 1.0
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 290, 110), (0, 115, 290, 390), (300, 0, 490, 390)],
+        get_glyph_prob=lambda: glyph_prob,
+    )
+
+    boxes = {tuple(b.tolist()) for b, _ in results}
+    assert boxes == {
+        (100.0, 10.0, 180.0, 120.0),
+        (120.0, 100.0, 240.0, 280.0),
+        (310.0, 20.0, 380.0, 80.0),
+        (370.0, 50.0, 430.0, 110.0),
+    }
+
+
+def test_normalize_hayai_ocr_text_strips_inter_cjk_spaces_and_keeps_hangul_spaces():
+    assert (
+        _normalize_hayai_ocr_text("  お は よ う ！ 안녕 하세요  ")
+        == "おはよう! 안녕 하세요"
+    )
+    assert (
+        _normalize_hayai_ocr_text("漢 字 テスト Hello World")
+        == "漢字テスト Hello World"
+    )

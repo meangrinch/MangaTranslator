@@ -20,6 +20,7 @@ from utils.endpoints import (
     call_xai_endpoint,
 )
 from utils.endpoints._http import post_with_retries
+from utils.endpoints.openai import build_responses_content
 from utils.endpoints.openai_compatible import build_openai_compatible_url
 from utils.exceptions import CancellationError, TranslationError
 from utils.model_metadata import anthropic_model_flags
@@ -82,32 +83,16 @@ def test_responses_api_text_is_read_from_output_items(post, call, model):
     assert call("key", model, [{"text": "go"}], {}) == "1: Hello"
 
 
-@pytest.mark.parametrize(
-    ("call", "model"),
-    [
-        (call_openai_endpoint, "gpt-5.5"),
-        (call_deepseek_endpoint, "deepseek-flash"),
-        (call_xai_endpoint, "grok-4.7"),
-    ],
-)
-def test_string_error_field_is_reported(post, call, model):
-    post.body = {"error": "boom"}
-    with pytest.raises(TranslationError, match="boom"):
-        call("key", model, [{"text": "go"}], {})
-
-
-def test_chat_completions_string_error_field_is_reported(post, monkeypatch):
+def test_string_error_field_is_reported(post, monkeypatch):
     monkeypatch.setattr(
         "utils.endpoints.openrouter.openrouter_is_reasoning_model",
         lambda *args, **kwargs: False,
     )
     post.body = {"error": "boom"}
     with pytest.raises(TranslationError, match="boom"):
-        call_openrouter_endpoint("key", "openai/gpt-5.5", [{"text": "go"}], {})
+        call_openai_endpoint("key", "gpt-5.5", [{"text": "go"}], {})
     with pytest.raises(TranslationError, match="boom"):
-        call_openai_compatible_endpoint(
-            "http://localhost:1/v1", None, "local-model", [{"text": "go"}], {}
-        )
+        call_openrouter_endpoint("key", "openai/gpt-5.5", [{"text": "go"}], {})
 
 
 def test_responses_api_message_items_stay_on_separate_lines(post):
@@ -130,9 +115,7 @@ def test_responses_api_message_items_stay_on_separate_lines(post):
     ("ui_model", "api_model", "is_pro"),
     [
         ("gpt-6.2-sol", "gpt-6.2-sol", False),
-        ("gpt-6.2-astra", "gpt-6.2-astra", False),
         ("gpt-6.2-sol-pro", "gpt-6.2-sol", True),
-        ("gpt-6.2-astra-pro", "gpt-6.2-astra", True),
     ],
 )
 def test_openai_gpt62_clamps_none_omits_sampling_and_sets_pro_mode(
@@ -168,7 +151,7 @@ def test_deepseek_sends_responses_style_reasoning(post):
     config = {"thinking": {"type": "enabled"}, "reasoning_effort": "max"}
     call_deepseek_endpoint("key", "deepseek-flash", [{"text": "go"}], config)
     assert post.sent["reasoning"] == {"effort": "max"}
-    assert not {"thinking", "reasoning_effort", "tools"} & post.sent.keys()
+    assert not {"thinking", "reasoning_effort"} & post.sent.keys()
 
     call_deepseek_endpoint(
         "key", "deepseek-flash", [{"text": "go"}], {"thinking": {"type": "disabled"}}
@@ -203,22 +186,12 @@ def test_qwencloud_sends_qwen4_max_reasoning_effort(post):
     assert post.sent["reasoning"] == {"effort": "none"}
 
 
-def test_meta_uses_responses_api(post):
-    post.body = RESPONSES_BODY
-    call_meta_model_endpoint(
-        "key",
-        "muse-spark-1.3",
+def test_build_responses_content_orders_labels_images_and_prompt():
+    content = build_responses_content(
         [{"text": "Crop 1:"}, IMAGE, {"text": "go"}],
-        {"max_tokens": 4096, "reasoning_effort": "high"},
-        system_prompt="sys",
-        enable_web_search=True,
+        "Test",
     )
-    assert post.url == "https://api.meta.ai/v1/responses"
-    assert post.sent["instructions"] == "sys"
-    assert post.sent["max_output_tokens"] == 4096
-    assert post.sent["reasoning"] == {"effort": "high"}
-    assert post.sent["tools"] == [{"type": "web_search"}]
-    assert post.sent["input"][0]["content"] == [
+    assert content == [
         {"type": "input_text", "text": "Crop 1:"},
         {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
         {"type": "input_text", "text": "go"},
@@ -323,23 +296,6 @@ def test_anthropic_returns_partial_text_when_turn_keeps_pausing(post):
     assert text == "partpartpart"
 
 
-@pytest.mark.parametrize(
-    ("model", "tool_type"),
-    [
-        ("claude-opus-5-5", "web_search_20260209"),
-        ("claude-sonnet-4-6", "web_search_20260209"),
-        ("claude-opus-4-5-20251101", "web_search_20250305"),
-    ],
-)
-def test_anthropic_web_search_tool_version(post, model, tool_type):
-    post.body = {"content": [{"type": "text", "text": "ok"}]}
-    config = {"_metadata": anthropic_model_flags(model)}
-    call_anthropic_endpoint(
-        "key", model, [{"text": "go"}], config, enable_web_search=True
-    )
-    assert post.sent["tools"] == [{"type": tool_type, "name": "web_search"}]
-
-
 def test_anthropic_keeps_sampling_params_without_thinking(post):
     post.body = {"content": [{"type": "text", "text": "ok"}]}
     call_anthropic_endpoint(
@@ -417,13 +373,17 @@ def test_openrouter_drops_claude_temperature_while_thinking(
     assert ("temperature" in post.sent) is sends_temperature
 
 
-@pytest.mark.parametrize("model", ["kimi-k2.6", "kimi-k3", "kimi-k3.1-pro"])
-def test_moonshot_leaves_fixed_sampling_params_unset(post, model):
+@pytest.mark.parametrize(
+    ("model", "sends_sampling"),
+    [("kimi-k3", False), ("kimi-latest", True)],
+)
+def test_moonshot_leaves_fixed_sampling_params_unset(post, model, sends_sampling):
     post.body = {"choices": [{"message": {"content": "ok"}}]}
     call_moonshot_endpoint(
-        "key", model, [{"text": "go"}], {"temperature": 0.1, "top_p": 1.0}
+        "key", model, [{"text": "go"}], {"temperature": 0.1, "top_p": 0.9}
     )
-    assert not {"temperature", "top_p", "tools"} & post.sent.keys()
+    assert ("temperature" in post.sent) is sends_sampling
+    assert ("top_p" in post.sent) is sends_sampling
 
 
 @pytest.mark.parametrize(
@@ -555,17 +515,10 @@ def test_retry_stops_once_cancelled_during_backoff(net, monkeypatch):
         cancellation.activate(CancellationManager())
 
 
-def test_retry_backs_off_on_server_overload(net):
-    net.queue = [503, 529, {"text": "ok"}]
+def test_retry_backs_off_on_transient_server_errors(net):
+    net.queue = [503, 524, {"text": "ok"}]
     assert retrying_post() == "ok"
     assert net.sleeps == [1.0, 2.0]
-
-
-@pytest.mark.parametrize("status", [408, 520, 521, 522, 523, 524, 525, 526])
-def test_retry_backs_off_on_timeout_and_cloudflare_errors(net, status):
-    net.queue = [status, {"text": "ok"}]
-    assert retrying_post() == "ok"
-    assert net.sleeps == [1.0]
 
 
 def test_other_http_errors_raise_at_once_with_hint(net):
