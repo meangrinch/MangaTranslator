@@ -110,7 +110,7 @@ class UnifiedCache:
         primary_boxes: Any,
         seg_model: str = "rfdetr",
         conjoined_detection: bool = True,
-        conjoined_confidence: float = 0.35,
+        conjoined_confidence: float = 0.65,
     ) -> str:
         """Compute cache key for SAM segmentation.
 

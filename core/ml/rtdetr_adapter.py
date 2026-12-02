@@ -38,7 +38,7 @@ class RTDetrYOLOAdapter:
     """Callable wrapper that mimics YOLO's predict API for RT-DETR-v2.
 
     Usage matches ultralytics YOLO:
-        results = adapter(image_cv, conf=0.35, device=device, imgsz=640)[0]
+        results = adapter(image_cv, conf=0.65, device=device, imgsz=640)[0]
         results.boxes.xyxy / .conf / .cls
         adapter.names  # {id: class_name}
     """
@@ -62,7 +62,7 @@ class RTDetrYOLOAdapter:
     def __call__(
         self,
         source: np.ndarray | Image.Image | str,
-        conf: float = 0.35,
+        conf: float = 0.65,
         device: torch.device | str | None = None,
         verbose: bool = False,
         imgsz: int | None = None,

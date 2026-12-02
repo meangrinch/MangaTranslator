@@ -26,8 +26,8 @@ from utils.model_metadata import (
 class UIDetectionSettings:
     """UI state for detection settings."""
 
-    confidence: float = 0.45
-    conjoined_confidence: float = 0.35
+    confidence: float = 0.35
+    conjoined_confidence: float = 0.65
     panel_confidence: float = 0.45
     seg_model: str = "rfdetr"  # "sam3", "sam2", or "rfdetr"
     conjoined_detection: bool = True
@@ -152,7 +152,7 @@ class UIOutsideTextSettings:
     group_inpainting_regions: bool = False
     preserve_art: bool = True
     kontext_residual_diff_threshold: float = 0.15
-    confidence: float = 0.45
+    confidence: float = 0.35
     caption_boxes_only: bool = False
     recover_missed_text: bool = True
     font_dir: str = ""  # Empty = use main font
@@ -429,7 +429,7 @@ class UIConfigState:
             detection=UIDetectionSettings(
                 confidence=data.get("confidence", defaults["confidence"]),
                 conjoined_confidence=data.get(
-                    "conjoined_confidence", defaults.get("conjoined_confidence", 0.35)
+                    "conjoined_confidence", defaults.get("conjoined_confidence", 0.65)
                 ),
                 panel_confidence=data.get(
                     "panel_confidence", defaults.get("panel_confidence", 0.45)
@@ -525,7 +525,7 @@ class UIConfigState:
                 kontext_residual_diff_threshold=data.get(
                     "outside_text_kontext_residual_diff_threshold", 0.15
                 ),
-                confidence=data.get("outside_text_confidence", 0.45),
+                confidence=data.get("outside_text_confidence", 0.35),
                 caption_boxes_only=data.get("outside_text_caption_boxes_only", False),
                 recover_missed_text=data.get("outside_text_recover_missed_text", True),
                 font_dir=data.get(

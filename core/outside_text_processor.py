@@ -61,11 +61,10 @@ OSB_COLOR_PAGE_MIN_FRACTION = 0.05
 # keep that hue; colored SFX measured 0.79-0.99, black text whose glyph map spills onto
 # tinted paper, and mixed red and black captions, at most 0.36
 OSB_GLYPH_HUE_MIN_SHARE = 0.6
-# OSB model confidence on crops that confirms a text region the page-level pass missed;
-# on 63 sample pages it kept 31 of 44 missed texts and 2 of 60 non-text regions
-OSB_RECOVERY_CONFIDENCE = 0.2
+# OSB model confidence on crops that confirms a text region the page-level pass missed
+OSB_RECOVERY_CONFIDENCE = 0.35
 # The page-level OSB confidence (the default) that OSB_RECOVERY_CONFIDENCE was tuned at
-OSB_RECOVERY_REFERENCE_CONFIDENCE = 0.45
+OSB_RECOVERY_REFERENCE_CONFIDENCE = 0.35
 
 
 def _composites_glyphs(config: MangaTranslatorConfig) -> bool:

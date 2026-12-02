@@ -1322,12 +1322,12 @@ def _sam_masks_for_boxes(
 
 def detect_speech_bubbles(
     image_path: Path,
-    confidence: float = 0.45,
+    confidence: float = 0.35,
     verbose: bool = False,
     device=None,
     seg_model: str = "rfdetr",
     conjoined_detection: bool = True,
-    conjoined_confidence: float = 0.35,
+    conjoined_confidence: float = 0.65,
     image_override: Image.Image | None = None,
     hf_token: str = "",
 ):

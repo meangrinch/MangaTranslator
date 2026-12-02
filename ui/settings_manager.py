@@ -16,8 +16,9 @@ CONFIG_FILE = (
 )
 
 CURRENT_CONFIG_VERSION = 1
-_RFDETR_CONFIDENCE_KEYS = (
+_DETECTION_CONFIDENCE_KEYS = (
     "confidence",
+    "conjoined_confidence",
     "panel_confidence",
     "outside_text_confidence",
 )
@@ -198,8 +199,8 @@ DEFAULT_SETTINGS = {
     "reading_direction": "rtl",
     "translation_mode": "one-step",
     "ocr_method": "LLM",
-    "confidence": 0.45,
-    "conjoined_confidence": 0.35,
+    "confidence": 0.35,
+    "conjoined_confidence": 0.65,
     "panel_confidence": 0.45,
     "seg_model": "rfdetr",  # "sam3", "sam2", or "rfdetr"
     "conjoined_detection": True,
@@ -282,7 +283,7 @@ DEFAULT_SETTINGS = {
     "outside_text_group_inpainting_regions": False,
     "outside_text_preserve_art": True,
     "outside_text_kontext_residual_diff_threshold": 0.15,
-    "outside_text_confidence": 0.45,
+    "outside_text_confidence": 0.35,
     "outside_text_caption_boxes_only": False,
     "outside_text_recover_missed_text": True,
     "outside_text_enable_page_number_filtering": False,
@@ -608,7 +609,7 @@ def migrate_config() -> bool:
 
     if version < 1:
         reset_any = False
-        for key in ("confidence", "panel_confidence"):
+        for key in ("confidence", "conjoined_confidence", "panel_confidence"):
             default_val = DEFAULT_SETTINGS[key]
             if key in data:
                 if data[key] != default_val:
@@ -627,7 +628,11 @@ def migrate_config() -> bool:
 
         if reset_any:
             log_message(
-                "Reset detection confidence thresholds to 0.45 for the new RF-DETR layout model.",
+                "Reset detection confidence thresholds to tuned defaults "
+                f"(bubble={DEFAULT_SETTINGS['confidence']}, "
+                f"conjoined={DEFAULT_SETTINGS['conjoined_confidence']}, "
+                f"panel={DEFAULT_SETTINGS['panel_confidence']}, "
+                f"OSB={osb_default}).",
                 always_print=True,
             )
 
@@ -856,9 +861,9 @@ def get_saved_settings() -> dict[str, Any]:
                 if settings.get("seg_model") == "yolo":
                     settings["seg_model"] = "rfdetr"
 
-                # 7) One-time RF-DETR confidence threshold reset for pre-v1 configs
+                # 7) One-time detection confidence threshold reset for pre-v1 configs
                 if _get_config_version(saved_config) < 1:
-                    for key in _RFDETR_CONFIDENCE_KEYS:
+                    for key in _DETECTION_CONFIDENCE_KEYS:
                         settings[key] = DEFAULT_SETTINGS[key]
             except Exception:
                 pass

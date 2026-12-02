@@ -115,7 +115,7 @@ class RFDETRComicLayoutDetector:
     def predict(
         self,
         source: Image.Image | np.ndarray,
-        threshold: float = 0.45,
+        threshold: float = 0.35,
     ) -> LayoutDetections:
         """Run RF-DETR-Seg inference and return clipped, confidence-sorted detections."""
         image_pil, orig_h, orig_w = self._to_pil(source)

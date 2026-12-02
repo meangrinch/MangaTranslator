@@ -661,7 +661,7 @@ def process_single_bubble(
 
 def clean_speech_bubbles(
     image_input: str | Path | Image.Image,
-    confidence: float = 0.45,
+    confidence: float = 0.35,
     pre_computed_detections=None,
     device=None,
     thresholding_value: int = 200,
@@ -669,7 +669,7 @@ def clean_speech_bubbles(
     roi_shrink_px: int = 5,
     verbose: bool = False,
     processing_scale: float = 1.0,
-    conjoined_confidence: float = 0.35,
+    conjoined_confidence: float = 0.65,
     scale_threshold_to_background: bool = False,
     inpaint_colored_bubbles: bool = False,
     hf_token: str = "",

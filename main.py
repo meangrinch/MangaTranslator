@@ -279,13 +279,13 @@ def main():
     parser.add_argument(
         "--confidence",
         type=float,
-        default=0.45,
+        default=0.35,
         help="Confidence threshold for speech bubble detection (0.0-1.0)",
     )
     parser.add_argument(
         "--conjoined-confidence",
         type=float,
-        default=0.35,
+        default=0.65,
         help="Confidence threshold for conjoined bubble detection (0.0-1.0)",
     )
     parser.add_argument(
@@ -1013,7 +1013,7 @@ def main():
     parser.add_argument(
         "--osb-confidence",
         type=float,
-        default=0.45,
+        default=0.35,
         help="Confidence threshold for OSB text detection (0.0-1.0)",
     )
     parser.add_argument(

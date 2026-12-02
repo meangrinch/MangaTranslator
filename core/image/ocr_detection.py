@@ -418,7 +418,7 @@ class OutsideTextDetector:
     def detect_outside_text(
         self,
         image_path: str,
-        confidence: float = 0.45,
+        confidence: float = 0.35,
         verbose: bool = False,
         image_override: Image.Image | None = None,
         existing_bubbles: list | None = None,

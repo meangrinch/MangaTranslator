@@ -41,8 +41,8 @@ def env_api_key(provider: str) -> str:
 class DetectionConfig:
     """Configuration for speech bubble detection."""
 
-    confidence: float = 0.45
-    conjoined_confidence: float = 0.35
+    confidence: float = 0.35
+    conjoined_confidence: float = 0.65
     panel_confidence: float = 0.45
     seg_model: str = "rfdetr"  # "sam3", "sam2", or "rfdetr"
     conjoined_detection: bool = True
@@ -185,7 +185,7 @@ class OutsideTextConfig:
     # Paste edit-model redraws only over the letters, keeping the art around them
     preserve_art: bool = True
     kontext_residual_diff_threshold: float = 0.15
-    confidence: float = 0.45
+    confidence: float = 0.35
     caption_boxes_only: bool = False  # Target RF-DETR narration_block detections only
     # Add text the OSB model missed: letters the text segmentation model finds outside
     # bubbles and OSB boxes, kept where the OSB model confirms them on crops
