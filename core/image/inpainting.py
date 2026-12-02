@@ -328,19 +328,135 @@ def _paste_patch(
     return Image.fromarray((composited[0].cpu().numpy() * 255).astype("uint8"))
 
 
+# Reference-ring monochrome & drift estimation parameters (float32 CIE LAB: L in [0, 100])
+_MONO_MAX_MEAN_RGB_SPREAD = 1.5
+_MONO_MAX_P95_RGB_SPREAD = 3.0
+_RING_INLIER_DELTA_E = 15.0
+_RING_SIGMA = 16.0
+_RING_L_KNOTS = (10.0, 50.0, 90.0)
+_RING_L_SIGMA = 28.0
+
+# Flat-seam residual correction parameters (float32 CIE LAB)
+_SEAM_SIGMA = 10.0
+_SEAM_MAX_DELTA_E = 8.0
+_SEAM_MAX_SHIFT = 5.0
+_SEAM_DECAY_DIST = 20.0
+_SEAM_TONE_GATE = 20.0
+_SEAM_OUTER_L_STD_MAX = 3.0
+_SEAM_INNER_L_RANGE_MAX = 6.0
+
+
+def _is_monochrome_context(orig_rgb: np.ndarray, ref_mask: np.ndarray) -> bool:
+    """Return True only when the reference context has essentially zero chroma."""
+    ref_rgb = orig_rgb[ref_mask].astype(np.int16)
+    spread = np.maximum(
+        np.abs(ref_rgb[:, 0] - ref_rgb[:, 1]),
+        np.maximum(
+            np.abs(ref_rgb[:, 1] - ref_rgb[:, 2]),
+            np.abs(ref_rgb[:, 0] - ref_rgb[:, 2]),
+        ),
+    )
+    return (
+        float(np.mean(spread)) <= _MONO_MAX_MEAN_RGB_SPREAD
+        and float(np.percentile(spread, 95)) <= _MONO_MAX_P95_RGB_SPREAD
+    )
+
+
+def _apply_flat_seam_correction(
+    orig_lab: np.ndarray,
+    gen_lab: np.ndarray,
+    mask_bool: np.ndarray,
+    is_monochrome: bool,
+) -> np.ndarray:
+    """Smoothly close residual tone jumps across locally flat mask boundaries.
+
+    Only flat, modest-jump boundary pairs contribute, and the diffused shift decays
+    into the mask interior and across luminance differences so contrasting line art
+    is untouched.
+    """
+    mask_u8 = mask_bool.astype(np.uint8)
+    k3 = np.ones((3, 3), np.uint8)
+    inner = mask_bool & (cv2.erode(mask_u8, k3) == 0)
+    outer = (~mask_bool) & (cv2.dilate(mask_u8, k3) > 0)
+    if not np.any(inner) or not np.any(outer):
+        return gen_lab
+
+    k5 = np.ones((5, 5), np.float32)
+    outer_f = outer.astype(np.float32)
+    outer_count = cv2.filter2D(outer_f, -1, k5, borderType=cv2.BORDER_REPLICATE)
+    valid = inner & (outer_count >= 3.0)
+    if not np.any(valid):
+        return gen_lab
+
+    outer_mean = np.empty_like(orig_lab)
+    denom = np.maximum(outer_count, 1e-6)
+    for ch in range(3):
+        outer_mean[:, :, ch] = (
+            cv2.filter2D(
+                orig_lab[:, :, ch] * outer_f, -1, k5, borderType=cv2.BORDER_REPLICATE
+            )
+            / denom
+        )
+
+    outer_l_sq = (
+        cv2.filter2D(
+            (orig_lab[:, :, 0] ** 2) * outer_f, -1, k5, borderType=cv2.BORDER_REPLICATE
+        )
+        / denom
+    )
+    outer_l_std = np.sqrt(np.maximum(0.0, outer_l_sq - outer_mean[:, :, 0] ** 2))
+    inner_l_range = cv2.dilate(gen_lab[:, :, 0], k3) - cv2.erode(gen_lab[:, :, 0], k3)
+
+    seam_diff = outer_mean - gen_lab
+    seam_delta_e = np.linalg.norm(seam_diff, axis=2)
+
+    good_seam = (
+        valid
+        & (outer_l_std < _SEAM_OUTER_L_STD_MAX)
+        & (inner_l_range < _SEAM_INNER_L_RANGE_MAX)
+        & (seam_delta_e < _SEAM_MAX_DELTA_E)
+    )
+    if np.count_nonzero(good_seam) < 12:
+        return gen_lab
+
+    weights = good_seam.astype(np.float32)
+    density = cv2.GaussianBlur(weights, (0, 0), _SEAM_SIGMA)
+    density_safe = np.maximum(density, 1e-6)
+    dist_in = cv2.distanceTransform(mask_u8, cv2.DIST_L2, 5)
+    local_trust = np.clip(density / 0.02, 0.0, 1.0)
+    spatial_decay = np.exp(-0.5 * (dist_in / _SEAM_DECAY_DIST) ** 2)
+
+    loc_ref_l = (
+        cv2.GaussianBlur(outer_mean[:, :, 0] * weights, (0, 0), _SEAM_SIGMA)
+        / density_safe
+    )
+    tone_weight = np.exp(-0.5 * ((gen_lab[:, :, 0] - loc_ref_l) / _SEAM_TONE_GATE) ** 2)
+    blend_weight = local_trust * spatial_decay * tone_weight
+
+    channels = (0,) if is_monochrome else (0, 1, 2)
+    for ch in channels:
+        loc_shift = (
+            cv2.GaussianBlur(seam_diff[:, :, ch] * weights, (0, 0), _SEAM_SIGMA)
+            / density_safe
+        )
+        loc_shift = np.clip(loc_shift, -_SEAM_MAX_SHIFT, _SEAM_MAX_SHIFT)
+        gen_lab[:, :, ch][mask_bool] += (blend_weight * loc_shift)[mask_bool]
+    return gen_lab
+
+
 def _match_luminance(
     generated_pil: Image.Image,
     original_crop_pil: Image.Image,
     mask_crop_np: np.ndarray,
     verbose: bool = False,
-    boundary_width: int = 12,
+    boundary_width: int = 16,
 ) -> Image.Image:
     """Match patch luminance and color to surrounding context.
 
-    Uses a local boundary band around the mask to avoid distant margin/gutter
-    contamination, applies an additive luminance shift to preserve internal
-    contrast without false scaling artifacts, and forces true neutral chroma
-    on monochrome manga to eliminate diffusion color casts.
+    Estimates spatially- and luminance-varying drift from median-centered inlier
+    pixels in a local boundary ring (rejecting erased adjacent text and sharp edge
+    outliers), neutralizes chroma only on genuinely grayscale contexts, and closes
+    residual tone jumps across locally flat mask seams.
 
     Args:
         generated_pil: Generated patch (at crop size)
@@ -356,7 +472,6 @@ def _match_luminance(
     if not np.any(mask_bool):
         return generated_pil
 
-    # Prefer immediate boundary ring to avoid distant gutters/borders skewing statistics
     kernel = cv2.getStructuringElement(
         cv2.MORPH_RECT, (boundary_width * 2 + 1, boundary_width * 2 + 1)
     )
@@ -375,42 +490,84 @@ def _match_luminance(
     original_np = np.asarray(original_crop_pil)
     generated_np = np.asarray(generated_pil).copy()
 
-    orig_lab = cv2.cvtColor(original_np, cv2.COLOR_RGB2LAB).astype(np.float32)
-    gen_lab = cv2.cvtColor(generated_np, cv2.COLOR_RGB2LAB).astype(np.float32)
+    # Float32 CIE LAB (L in [0, 100], a/b in [-127, 127]) avoids 8-bit LAB quantization loss
+    orig_lab = cv2.cvtColor(original_np.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)
+    gen_lab = cv2.cvtColor(generated_np.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)
+    is_monochrome = _is_monochrome_context(original_np, ref_mask)
 
-    orig_l_mean = float(np.mean(orig_lab[:, :, 0][ref_mask]))
-    gen_l_mean = float(np.mean(gen_lab[:, :, 0][ref_mask]))
-    l_shift = orig_l_mean - gen_l_mean
+    diff = orig_lab - gen_lab
+    # Center outlier rejection on the median ring shift so large genuine shifts stay inliers
+    med_diff = np.median(diff[ref_mask], axis=0)
+    dev = np.linalg.norm(diff - med_diff, axis=2)
+    inliers = ref_mask & (dev < _RING_INLIER_DELTA_E)
+    if np.count_nonzero(inliers) < 24:
+        inliers = ref_mask
 
-    if abs(l_shift) >= 1.0:
-        log_message(
-            f"  - Luminance correction: L shift {l_shift:+.1f} (mean {gen_l_mean:.1f}->{orig_l_mean:.1f})",
-            verbose=verbose,
+    inlier_w = inliers.astype(np.float32)
+    gen_l = gen_lab[:, :, 0]
+    inlier_l_vals = gen_l[inliers]
+    inlier_l_diff = diff[:, :, 0][inliers]
+    global_l_shift = float(np.mean(inlier_l_diff))
+    orig_mask_l_mean = float(np.mean(gen_l[mask_bool]))
+
+    # Luminance-stratified spatial smoothing handles dark-vs-light contrast compression
+    num_acc = np.zeros_like(gen_l)
+    den_acc = np.zeros_like(gen_l)
+    for knot_l in _RING_L_KNOTS:
+        knot_w = np.exp(-0.5 * ((gen_l - knot_l) / _RING_L_SIGMA) ** 2)
+        weighted = knot_w * inlier_w
+        dens = cv2.GaussianBlur(weighted, (0, 0), _RING_SIGMA)
+        num = cv2.GaussianBlur(diff[:, :, 0] * weighted, (0, 0), _RING_SIGMA)
+        knot_w_ref = np.exp(-0.5 * ((inlier_l_vals - knot_l) / _RING_L_SIGMA) ** 2)
+        knot_w_sum = float(knot_w_ref.sum())
+        knot_global = (
+            float((inlier_l_diff * knot_w_ref).sum() / knot_w_sum)
+            if knot_w_sum >= 12.0
+            else global_l_shift
         )
-        gen_lab[:, :, 0][mask_bool] = np.clip(
-            gen_lab[:, :, 0][mask_bool] + l_shift, 0, 255
-        )
+        loc = num / np.maximum(dens, 1e-6)
+        trust = np.clip(dens / 0.04, 0.0, 1.0)
+        knot_shift = trust * loc + (1.0 - trust) * knot_global
+        num_acc += knot_w * knot_shift
+        den_acc += knot_w
 
-    # In OpenCV LAB, neutral gray is a=128, b=128
-    a_dev = float(np.mean(np.abs(orig_lab[:, :, 1][ref_mask] - 128.0)))
-    b_dev = float(np.mean(np.abs(orig_lab[:, :, 2][ref_mask] - 128.0)))
-    is_monochrome = (a_dev < 3.0) and (b_dev < 3.0)
+    shift_l = num_acc / np.maximum(den_acc, 1e-6)
+    gen_lab[:, :, 0][dilated_mask] += shift_l[dilated_mask]
 
     if is_monochrome:
-        gen_lab[:, :, 1][mask_bool] = 128.0
-        gen_lab[:, :, 2][mask_bool] = 128.0
+        gen_lab[:, :, 1][dilated_mask] = 0.0
+        gen_lab[:, :, 2][dilated_mask] = 0.0
     else:
+        density = cv2.GaussianBlur(inlier_w, (0, 0), _RING_SIGMA)
+        density_safe = np.maximum(density, 1e-6)
+        trust = np.clip(density / 0.05, 0.0, 1.0)
         for ch in (1, 2):
-            orig_ch_mean = float(np.mean(orig_lab[:, :, ch][ref_mask]))
-            gen_ch_mean = float(np.mean(gen_lab[:, :, ch][ref_mask]))
-            ch_shift = orig_ch_mean - gen_ch_mean
-            if abs(ch_shift) > 1.0:
-                gen_lab[:, :, ch][mask_bool] = np.clip(
-                    gen_lab[:, :, ch][mask_bool] + ch_shift, 0, 255
-                )
+            global_ch_shift = float(np.mean(diff[:, :, ch][inliers]))
+            loc_ch = (
+                cv2.GaussianBlur(diff[:, :, ch] * inlier_w, (0, 0), _RING_SIGMA)
+                / density_safe
+            )
+            shift_ch = trust * loc_ch + (1.0 - trust) * global_ch_shift
+            gen_lab[:, :, ch][dilated_mask] += shift_ch[dilated_mask]
 
-    corrected_np = cv2.cvtColor(gen_lab.astype(np.uint8), cv2.COLOR_LAB2RGB)
-    return Image.fromarray(corrected_np)
+    gen_lab = _apply_flat_seam_correction(orig_lab, gen_lab, mask_bool, is_monochrome)
+
+    applied_l_shift = float(np.mean(gen_lab[:, :, 0][mask_bool])) - orig_mask_l_mean
+    if abs(applied_l_shift) >= 0.4:
+        log_message(
+            f"  - Luminance correction: L* shift {applied_l_shift:+.1f} "
+            f"(mean {orig_mask_l_mean:.1f}->{orig_mask_l_mean + applied_l_shift:.1f})",
+            verbose=verbose,
+        )
+
+    gen_lab[:, :, 0] = np.clip(gen_lab[:, :, 0], 0.0, 100.0)
+    gen_lab[:, :, 1] = np.clip(gen_lab[:, :, 1], -127.0, 127.0)
+    gen_lab[:, :, 2] = np.clip(gen_lab[:, :, 2], -127.0, 127.0)
+    corrected_rgb = np.clip(
+        np.rint(cv2.cvtColor(gen_lab, cv2.COLOR_LAB2RGB) * 255.0), 0, 255
+    ).astype(np.uint8)
+    generated_np[dilated_mask] = corrected_rgb[dilated_mask]
+    return Image.fromarray(generated_np)
 
 
 class FluxKontextInpainter:
@@ -1384,26 +1541,6 @@ class _CropInpainter:
                     y1 = max(0, img_h - target_h)
 
         return x1, y1, x2, y2
-
-    def _compute_luminance_stats(
-        self, image_np: np.ndarray, mask_np: np.ndarray
-    ) -> tuple[float, float]:
-        """Compute mean and std of luminance (LAB L channel) for masked pixels.
-
-        Args:
-            image_np: RGB image array (H, W, 3), uint8
-            mask_np: Boolean mask where True = pixels to include
-
-        Returns:
-            (mean, std) of L channel values (0-255 scale, cv2 LAB)
-        """
-        if not np.any(mask_np):
-            return 127.5, 30.0  # Neutral fallback
-
-        lab = cv2.cvtColor(image_np, cv2.COLOR_RGB2LAB)
-        l_values = lab[:, :, 0][mask_np].astype(np.float32)
-
-        return float(np.mean(l_values)), float(np.std(l_values)) + 1e-6
 
     def _prepare_image_for_inference(
         self,

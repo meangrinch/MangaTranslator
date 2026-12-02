@@ -5,6 +5,7 @@ from PIL import Image
 
 from core.image.inpainting import (
     FluxKleinInpainter,
+    _match_luminance,
     make_flux_inpainter,
 )
 from core.image.ocr_detection import OutsideTextDetector
@@ -650,3 +651,95 @@ def test_inpaint_mask_raises_model_error_when_pipeline_unavailable(monkeypatch, 
 
     with pytest.raises(ModelError, match="pipeline"):
         inpainter.inpaint_mask(page, mask, seed=-1)
+
+
+def test_match_luminance_preserves_subtle_color_and_neutralizes_true_bw():
+    mask = np.zeros((100, 100), dtype=bool)
+    mask[30:70, 30:70] = True
+
+    # White background + brown corner art: mean LAB |a-128| and |b-128| stay < 3.0,
+    # yet the brown region is genuinely colored and must NOT be desaturated to gray
+    mixed_orig = np.full((100, 100, 3), 245, dtype=np.uint8)
+    mixed_orig[55:, 62:] = (105, 80, 68)
+    mixed_gen = mixed_orig.copy()
+    corrected_mixed = np.asarray(
+        _match_luminance(Image.fromarray(mixed_gen), Image.fromarray(mixed_orig), mask)
+    )
+    brown_mean = corrected_mixed[55:70, 62:70].mean(axis=(0, 1))
+    assert float(brown_mean[0] - brown_mean[2]) >= 30.0
+
+    # Pure grayscale B/W context with a tinted generated patch must neutralize to R == G == B
+    bw_orig = np.full((100, 100, 3), 200, dtype=np.uint8)
+    bw_gen = np.full((100, 100, 3), (196, 204, 194), dtype=np.uint8)
+    corrected_bw = np.asarray(
+        _match_luminance(Image.fromarray(bw_gen), Image.fromarray(bw_orig), mask)
+    )
+    spread = np.ptp(corrected_bw[mask], axis=1)
+    assert spread.max() <= 1
+
+
+def test_match_luminance_rejects_erased_adjacent_text_outliers_in_ring():
+    orig = np.full((120, 120, 3), 245, dtype=np.uint8)
+    # Dark adjacent text sitting in ~12% of the outer boundary ring
+    orig[28:38, 30:90] = 10
+    # Model erased the adjacent text and shifted white slightly to 240
+    gen = np.full((120, 120, 3), 240, dtype=np.uint8)
+    mask = np.zeros((120, 120), dtype=bool)
+    mask[40:80, 40:80] = True
+
+    corrected = np.asarray(
+        _match_luminance(Image.fromarray(gen), Image.fromarray(orig), mask)
+    )
+    # Should recover ~245 (true background), not get pulled dark by the erased ring text
+    assert abs(float(corrected[mask].mean()) - 245.0) <= 3.0
+
+
+def test_match_luminance_recovers_large_global_shift_despite_partial_outliers():
+    orig = np.full((120, 120, 3), 120, dtype=np.uint8)
+    orig[:35, :35] = 200  # 15% bright outlier patch in corner
+    gen = np.full((120, 120, 3), 185, dtype=np.uint8)
+    mask = np.zeros((120, 120), dtype=bool)
+    mask[40:80, 40:80] = True
+
+    corrected = np.asarray(
+        _match_luminance(Image.fromarray(gen), Image.fromarray(orig), mask)
+    )
+    assert abs(float(corrected[mask].mean()) - 120.0) <= 3.0
+
+
+def test_match_luminance_adapts_across_dark_and_light_split_regions():
+    orig = np.zeros((120, 160, 3), dtype=np.uint8)
+    orig[:, :80] = 30  # dark left half
+    orig[:, 80:] = 220  # light right half
+
+    # Typical LaMa-like contrast compression: darks lifted +10, lights darkened -10
+    gen = np.zeros_like(orig)
+    gen[:, :80] = 40
+    gen[:, 80:] = 210
+
+    mask = np.zeros((120, 160), dtype=bool)
+    mask[35:85, 40:120] = True
+
+    corrected = np.asarray(
+        _match_luminance(Image.fromarray(gen), Image.fromarray(orig), mask)
+    )
+    left_mean = float(corrected[35:85, 40:75].mean())
+    right_mean = float(corrected[35:85, 85:120].mean())
+    assert abs(left_mean - 30.0) <= 3.5
+    assert abs(right_mean - 220.0) <= 3.5
+
+
+def test_match_luminance_closes_flat_interior_seam_sag():
+    orig = np.full((120, 120, 3), 200, dtype=np.uint8)
+    gen = orig.copy()
+    mask = np.zeros((120, 120), dtype=bool)
+    mask[35:85, 35:85] = True
+    # Outside mask matches orig perfectly, but masked interior sags darker by 8 RGB levels
+    gen[mask] = 192
+
+    corrected = np.asarray(
+        _match_luminance(Image.fromarray(gen), Image.fromarray(orig), mask)
+    )
+    # Boundary ring inside mask should smoothly recover close to 200
+    inner_edge_mean = float(corrected[35:38, 40:80].mean())
+    assert inner_edge_mean >= 198.0
