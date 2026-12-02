@@ -272,7 +272,7 @@ KLEIN_PIPELINE_METHODS = (
 )
 
 # Providers whose API has no built-in web search tool this app can use
-NO_WEB_SEARCH_PROVIDERS = ("OpenAI-Compatible", "DeepSeek", "Moonshot AI", "OpenCode")
+NO_WEB_SEARCH_PROVIDERS = ("OpenAI-Compatible", "Moonshot AI", "OpenCode")
 
 
 def flux_sdcpp_text_encoder_asset_key(model_key: str) -> str | None:

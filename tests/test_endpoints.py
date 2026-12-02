@@ -159,6 +159,26 @@ def test_deepseek_sends_responses_style_reasoning(post):
     assert post.sent["reasoning"] == {"effort": "none"}
 
 
+def test_deepseek_web_search_tool_selection(post):
+    post.body = RESPONSES_BODY
+    call_deepseek_endpoint(
+        "key", "deepseek-flash", [{"text": "go"}], {}, enable_web_search=True
+    )
+    assert post.sent["tools"] == [
+        {"type": "deepseek_web_search", "name": "deepseek_web_search"}
+    ]
+
+    call_deepseek_endpoint(
+        "key", "deepseek-v4-pro", [{"text": "go"}], {}, enable_web_search=True
+    )
+    assert post.sent["tools"] == [{"type": "web_search"}]
+
+    call_deepseek_endpoint(
+        "key", "deepseek-flash", [{"text": "go"}], {}, enable_web_search=False
+    )
+    assert "tools" not in post.sent
+
+
 def test_qwencloud_sends_qwen4_max_reasoning_effort(post):
     post.body = RESPONSES_BODY
     call_qwencloud_endpoint(

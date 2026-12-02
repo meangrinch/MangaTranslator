@@ -404,6 +404,10 @@ def get_enable_web_search_label_and_info(provider: str) -> tuple[str, str]:
             "Use Meta Model's web search tool for up-to-date information. "
             "Might improve translation quality. Can be used with 'special instructions' to discover more information."
         ),
+        "DeepSeek": (
+            "Use DeepSeek's web search tool for up-to-date information. "
+            "Might improve translation quality. Can be used with 'special instructions' to discover more information."
+        ),
         "Z.ai": (
             "Use Z.ai's web search tool for up-to-date information. "
             "Might improve translation quality. Can be used with 'special instructions' to discover more information."

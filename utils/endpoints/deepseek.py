@@ -16,6 +16,7 @@ def call_deepseek_endpoint(
     timeout: int = 300,
     max_retries: int = 3,
     base_delay: float = 1.0,
+    enable_web_search: bool = False,
 ) -> str | None:
     """
     Calls the DeepSeek Responses API endpoint with the provided data and handles retries.
@@ -32,6 +33,7 @@ def call_deepseek_endpoint(
         timeout (int): Request timeout in seconds.
         max_retries (int): Maximum number of retries for rate limiting errors.
         base_delay (float): Initial delay for retries in seconds.
+        enable_web_search (bool): Enable DeepSeek's server-side web search tool.
 
     Returns:
         Optional[str]: The raw text content from the API response if successful,
@@ -84,6 +86,15 @@ def call_deepseek_endpoint(
         top_p = generation_config.get("top_p")
         if top_p is not None:
             payload["top_p"] = top_p
+
+    if enable_web_search:
+        # Responses API ignores plain `web_search` on flash and disallows declaring both together
+        if "flash" in (model_name or "").lower():
+            payload["tools"] = [
+                {"type": "deepseek_web_search", "name": "deepseek_web_search"}
+            ]
+        else:
+            payload["tools"] = [{"type": "web_search"}]
 
     payload = {k: v for k, v in payload.items() if v is not None}
 
