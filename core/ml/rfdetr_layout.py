@@ -231,7 +231,14 @@ def build_rfdetr_comic_layout_predictor(
     device: torch.device | str,
 ) -> RFDETRComicLayoutDetector:
     """Instantiate RF-DETR-Seg 2XLarge comic layout model with FP16 GPU inference."""
-    from rfdetr import RFDETRSeg2XLarge
+    # rfdetr eagerly scripts training losses with torch.jit.script at import time
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=r".*torch\.jit\.script.*deprecated.*",
+            category=FutureWarning,
+        )
+        from rfdetr import RFDETRSeg2XLarge
     from safetensors.torch import load_file
 
     dev = torch.device(device)

@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace
 
 import cv2
@@ -69,7 +70,6 @@ def test_rfdetr_inference_dtype_uses_fp16_on_accelerators_and_fp32_on_cpu():
 def test_build_rfdetr_predictor_enforces_resolution_1056_and_fp16(
     monkeypatch, tmp_path
 ):
-    import rfdetr
     import safetensors.torch as st
 
     captured = {}
@@ -93,7 +93,9 @@ def test_build_rfdetr_predictor_enforces_resolution_1056_and_fp16(
             captured["class_names"] = list(self.model.class_names)
             return SimpleNamespace(tag="predictor")
 
-    monkeypatch.setattr(rfdetr, "RFDETRSeg2XLarge", FakeBase)
+    monkeypatch.setitem(
+        sys.modules, "rfdetr", SimpleNamespace(RFDETRSeg2XLarge=FakeBase)
+    )
     monkeypatch.setattr(st, "load_file", lambda path, device="cpu": {"w": path})
 
     weights = tmp_path / "model.safetensors"
