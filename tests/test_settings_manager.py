@@ -40,7 +40,6 @@ def test_legacy_config_keys_migrate_on_load_and_new_keys_take_precedence(
                 "outside_text_flux_group_regions": True,
                 "outside_text_flux_preserve_art": False,
                 "outside_text_flux_residual_diff_threshold": 0.25,
-                "outside_text_osb_confidence": 0.65,
                 "outside_text_osb_text_free_only": True,
                 "outside_text_osb_recover_missed_text": False,
                 "outside_text_page_filter_min_area_ratio": 0.08,
@@ -70,7 +69,6 @@ def test_legacy_config_keys_migrate_on_load_and_new_keys_take_precedence(
     assert loaded["outside_text_group_inpainting_regions"] is True
     assert loaded["outside_text_preserve_art"] is False
     assert loaded["outside_text_kontext_residual_diff_threshold"] == 0.25
-    assert loaded["outside_text_confidence"] == 0.65
     assert loaded["outside_text_caption_boxes_only"] is True
     assert loaded["outside_text_recover_missed_text"] is False
     assert loaded["outside_text_page_filter_max_area_ratio"] == 0.08
@@ -197,3 +195,119 @@ def test_reading_direction_persists_independently_for_single_and_batch(
     )
     assert single_backend.translation.reading_direction == "ltr"
     assert batch_backend.translation.reading_direction == "rtl"
+
+
+def test_pre_v1_config_resets_rfdetr_confidence_thresholds_on_load(
+    tmp_path, monkeypatch
+):
+    config_file = tmp_path / "config.json"
+    raw = {
+        "confidence": 0.6,
+        "panel_confidence": 0.25,
+        "outside_text_osb_confidence": 0.5,
+        "conjoined_confidence": 0.4,
+        "outside_text_tilt_confidence_threshold": 0.65,
+    }
+    config_file.write_text(json.dumps(raw), encoding="utf-8")
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    loaded = settings_manager.get_saved_settings()
+
+    assert loaded["confidence"] == 0.45
+    assert loaded["panel_confidence"] == 0.45
+    assert loaded["outside_text_confidence"] == 0.45
+    assert loaded["conjoined_confidence"] == 0.4
+    assert loaded["outside_text_tilt_confidence_threshold"] == 0.65
+    # Read-only load does not rewrite the file on disk
+    assert json.loads(config_file.read_text(encoding="utf-8")) == raw
+
+
+def test_migrate_config_resets_thresholds_once_and_preserves_later_edits(
+    tmp_path, monkeypatch
+):
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "confidence": 0.6,
+                "panel_confidence": 0.25,
+                "outside_text_osb_confidence": 0.5,
+                "conjoined_confidence": 0.4,
+                "last_seen_version": "1.29.0",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    logged: list[str] = []
+    monkeypatch.setattr(
+        settings_manager,
+        "log_message",
+        lambda msg, **kwargs: logged.append(msg),
+    )
+
+    assert settings_manager.migrate_config() is True
+    on_disk = json.loads(config_file.read_text(encoding="utf-8"))
+    assert on_disk["config_version"] == settings_manager.CURRENT_CONFIG_VERSION
+    assert on_disk["confidence"] == 0.45
+    assert on_disk["panel_confidence"] == 0.45
+    assert on_disk["outside_text_confidence"] == 0.45
+    assert "outside_text_osb_confidence" not in on_disk
+    assert on_disk["conjoined_confidence"] == 0.4
+    assert on_disk["last_seen_version"] == "1.29.0"
+    assert len(logged) == 1
+
+    # Subsequent migration call is a no-op
+    assert settings_manager.migrate_config() is False
+    assert len(logged) == 1
+
+    # User customizes thresholds and saves; config_version stays stamped and values persist
+    save_msg = settings_manager.save_config(
+        {
+            **settings_manager.get_saved_settings(),
+            "confidence": 0.6,
+            "panel_confidence": 0.3,
+            "outside_text_confidence": 0.55,
+        }
+    )
+    assert "config_version" not in save_msg
+    saved_disk = json.loads(config_file.read_text(encoding="utf-8"))
+    assert saved_disk["config_version"] == settings_manager.CURRENT_CONFIG_VERSION
+
+    assert settings_manager.migrate_config() is False
+    reloaded = settings_manager.get_saved_settings()
+    assert reloaded["confidence"] == 0.6
+    assert reloaded["panel_confidence"] == 0.3
+    assert reloaded["outside_text_confidence"] == 0.55
+
+
+def test_migrate_config_handles_missing_and_minimal_configs_quietly(
+    tmp_path, monkeypatch
+):
+    config_file = tmp_path / "config.json"
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    logged: list[str] = []
+    monkeypatch.setattr(
+        settings_manager,
+        "log_message",
+        lambda msg, **kwargs: logged.append(msg),
+    )
+
+    # Fresh install: no config.json yet
+    assert settings_manager.migrate_config() is False
+    assert not config_file.exists()
+    assert logged == []
+
+    # Minimal config created by update_checker before user ever saved settings
+    config_file.write_text(
+        json.dumps({"last_seen_version": "1.30.0"}), encoding="utf-8"
+    )
+    assert settings_manager.migrate_config() is True
+    on_disk = json.loads(config_file.read_text(encoding="utf-8"))
+    assert on_disk == {
+        "last_seen_version": "1.30.0",
+        "config_version": settings_manager.CURRENT_CONFIG_VERSION,
+    }
+    assert logged == []

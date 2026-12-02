@@ -83,8 +83,10 @@ def main():
     os.makedirs(FONTS_BASE_DIR, exist_ok=True)
 
     from core.ml.model_manager import get_model_manager, migrate_model_dirs
+    from ui.settings_manager import migrate_config
 
     migrate_model_dirs(MODELS_DIR)
+    migrate_config()
     get_model_manager().set_models_dir(MODELS_DIR)
 
     target_device = torch.device("cpu") if args.cpu else get_best_device()

@@ -15,6 +15,13 @@ CONFIG_FILE = (
     / "config.json"
 )
 
+CURRENT_CONFIG_VERSION = 1
+_RFDETR_CONFIDENCE_KEYS = (
+    "confidence",
+    "panel_confidence",
+    "outside_text_confidence",
+)
+
 PROVIDER_MODELS: dict[str, list[str]] = {
     "Google": [
         "gemini-4-neon",
@@ -357,7 +364,6 @@ LEGACY_KEY_MIGRATIONS: dict[str, str] = {
     "outside_text_flux_residual_diff_threshold": (
         "outside_text_kontext_residual_diff_threshold"
     ),
-    "outside_text_osb_confidence": "outside_text_confidence",
     "outside_text_osb_text_free_only": "outside_text_caption_boxes_only",
     "outside_text_osb_recover_missed_text": "outside_text_recover_missed_text",
     "outside_text_page_filter_min_area_ratio": (
@@ -554,8 +560,87 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "batch_previous_context_text_count",
     "batch_terminology_memory",
     # Metadata
+    "config_version",
     "last_seen_version",
 ]
+
+
+def _get_config_version(data: dict[str, Any]) -> int:
+    raw = data.get("config_version", 0)
+    if isinstance(raw, bool):
+        return 0
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _write_config_atomic(data: dict[str, Any]) -> None:
+    os.makedirs(CONFIG_FILE.parent, exist_ok=True)
+    # Write then swap, so a failed write can't leave a truncated config behind
+    tmp_file = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+    try:
+        with open(tmp_file, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp_file, CONFIG_FILE)
+    finally:
+        tmp_file.unlink(missing_ok=True)
+
+
+def migrate_config() -> bool:
+    """Run one-time schema migrations on config.json in place.
+
+    Returns True if config.json was updated, False otherwise.
+    """
+    if not CONFIG_FILE.exists():
+        return False
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return False
+    if not isinstance(data, dict):
+        return False
+
+    version = _get_config_version(data)
+    if version >= CURRENT_CONFIG_VERSION:
+        return False
+
+    if version < 1:
+        reset_any = False
+        for key in ("confidence", "panel_confidence"):
+            default_val = DEFAULT_SETTINGS[key]
+            if key in data:
+                if data[key] != default_val:
+                    reset_any = True
+                data[key] = default_val
+
+        osb_default = DEFAULT_SETTINGS["outside_text_confidence"]
+        if "outside_text_confidence" in data or "outside_text_osb_confidence" in data:
+            prev_osb = data.get(
+                "outside_text_confidence", data.get("outside_text_osb_confidence")
+            )
+            if prev_osb != osb_default:
+                reset_any = True
+            data["outside_text_confidence"] = osb_default
+            data.pop("outside_text_osb_confidence", None)
+
+        if reset_any:
+            log_message(
+                "Reset detection confidence thresholds to 0.45 for the new RF-DETR layout model.",
+                always_print=True,
+            )
+
+    data["config_version"] = CURRENT_CONFIG_VERSION
+    try:
+        _write_config_atomic(data)
+        return True
+    except Exception as e:
+        log_message(
+            f"Warning: Failed to persist migrated config at {CONFIG_FILE}: {e}",
+            always_print=True,
+        )
+        return False
 
 
 def save_config(incoming_settings: dict[str, Any]):
@@ -635,12 +720,11 @@ def save_config(incoming_settings: dict[str, Any]):
 
         config_to_write = clamp_settings(config_to_write)
 
+        config_to_write["config_version"] = CURRENT_CONFIG_VERSION
         if "last_seen_version" in current_config_on_disk:
             config_to_write["last_seen_version"] = current_config_on_disk[
                 "last_seen_version"
             ]
-
-        os.makedirs(CONFIG_FILE.parent, exist_ok=True)
 
         known_in_order = [k for k in CANONICAL_CONFIG_KEY_ORDER if k in config_to_write]
         unknown_keys = sorted(
@@ -651,14 +735,7 @@ def save_config(incoming_settings: dict[str, Any]):
             (k, config_to_write[k]) for k in ordered_keys
         )
 
-        # Write then swap, so a failed write can't leave a truncated config behind
-        tmp_file = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-        try:
-            with open(tmp_file, "w", encoding="utf-8") as f:
-                json.dump(ordered_config, f, indent=2)
-            os.replace(tmp_file, CONFIG_FILE)
-        finally:
-            tmp_file.unlink(missing_ok=True)
+        _write_config_atomic(ordered_config)
 
         if changed_setting_keys:
             changed_setting_keys = [k for k in changed_setting_keys if k is not None]
@@ -751,6 +828,11 @@ def get_saved_settings() -> dict[str, Any]:
                 # 6) seg_model: yolo -> rfdetr
                 if settings.get("seg_model") == "yolo":
                     settings["seg_model"] = "rfdetr"
+
+                # 7) One-time RF-DETR confidence threshold reset for pre-v1 configs
+                if _get_config_version(saved_config) < 1:
+                    for key in _RFDETR_CONFIDENCE_KEYS:
+                        settings[key] = DEFAULT_SETTINGS[key]
             except Exception:
                 pass
 
@@ -850,6 +932,7 @@ def reset_to_defaults() -> dict[str, Any]:
             "openrouter_api_key",
             "openai_compatible_api_key",
             "huggingface_token",
+            "config_version",
             "last_seen_version",
         ]
         for key in preserved_keys:
