@@ -346,6 +346,73 @@ def test_colored_bubbles_take_the_whole_redraw_without_preserve_art(monkeypatch)
 
 
 @pytest.mark.parametrize("coordinator", [None, _InlineCoordinator()])
+def test_edit_model_colored_bubbles_use_upscaled_glyphs_prepared_before_inpaint(
+    monkeypatch, coordinator
+):
+    import threading
+
+    import core.image.page_glyph_map as pgm
+    from core.image import cleaning
+    from core.image.page_glyph_map import PageGlyphMap
+
+    page, detections, _ = _colored_bubbles_page()
+    arr = np.asarray(page).copy()
+    # Add a 2x-only faint stroke inside each colored bubble away from its main letter
+    arr[140:146, 80:120] = 60
+    arr[140:146, 280:320] = 60
+    page = Image.fromarray(arr)
+
+    events = []
+
+    class _FakeManager:
+        def __init__(self):
+            self.flux_inference_lock = threading.Lock()
+
+        def load_text_sam(self, verbose=False):
+            events.append("load_text_sam")
+            return "text-sam"
+
+    class _ParkingInpainter(_WhiteInpainter):
+        def inpaint_mask(self, image, mask, **kwargs):
+            events.append("inpaint_mask")
+            return super().inpaint_mask(image, mask, **kwargs)
+
+    def fake_predict(model, window):
+        events.append(("predict", window.shape[0]))
+        cutoff = 80 if window.shape[0] > 200 else 30
+        return (window.mean(axis=2) < cutoff).astype(np.float32)
+
+    manager = _FakeManager()
+    monkeypatch.setattr(pgm, "get_model_manager", lambda: manager)
+    monkeypatch.setattr(pgm, "predict_text_probability", fake_predict)
+    monkeypatch.setattr(
+        cleaning, "make_flux_inpainter", lambda *a, **k: _ParkingInpainter()
+    )
+
+    glyph_map = PageGlyphMap(page, upscale_boxes=True)
+    cleaned_bgr, info = clean_speech_bubbles(
+        page,
+        pre_computed_detections=detections,
+        inpaint_colored_bubbles=True,
+        inpaint_method="flux_klein_4b",
+        preserve_art=True,
+        glyph_map=glyph_map,
+        request_coordinator=coordinator,
+    )
+    cleaned = cleaned_bgr[..., ::-1]
+
+    assert all(b["is_colored"] and b["inpainted"] for b in info)
+    first_inpaint = events.index("inpaint_mask")
+    assert all(
+        e != "load_text_sam" and not (isinstance(e, tuple) and e[0] == "predict")
+        for e in events[first_inpaint:]
+    )
+    for cx in (100, 300):
+        assert (cleaned[142, cx] > 200).all()  # 2x-only faint stroke replaced
+        assert np.array_equal(cleaned[100, cx - 40], arr[100, cx - 40])  # art kept
+
+
+@pytest.mark.parametrize("coordinator", [None, _InlineCoordinator()])
 def test_colored_bubble_inpainting_failure_raises_instead_of_solid_fill(
     monkeypatch, coordinator
 ):

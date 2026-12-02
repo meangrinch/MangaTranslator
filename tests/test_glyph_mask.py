@@ -226,6 +226,54 @@ def test_composite_takes_the_whole_box_when_no_glyph_is_found():
     np.testing.assert_array_equal(out[~box], before[~box])
 
 
+def test_composite_uses_box_probability_per_component_without_mutating_page_prob():
+    before, after, box_a, prob = _composite_case()
+    # Second component far away with a stroke only the 2x box pass detects
+    before[150:154, 100:180] = 0
+    box_b = _box((200, 300), 80, 130, 200, 180)
+    combined = box_a | box_b
+    seen_boxes = []
+
+    def box_probability(box):
+        seen_boxes.append(box)
+        x0, y0, x1, y1 = box
+        bp = np.zeros((y1 - y0, x1 - x0), np.float32)
+        if y0 >= 120:
+            bp[150 - y0 : 154 - y0, 100 - x0 : 180 - x0] = 0.9
+        return bp
+
+    out = composite_glyphs(
+        before, after, combined, prob, radius=6, box_probability=box_probability
+    )
+
+    assert seen_boxes == [(30, 60, 230, 100), (80, 130, 200, 180)]
+    assert (out[76:84, 100:200] >= 254).all()
+    assert (out[148:156, 100:180] >= 254).all()
+    np.testing.assert_array_equal(out[60:100, 30:60], before[60:100, 30:60])
+    np.testing.assert_array_equal(out[130:142, 80:200], before[130:142, 80:200])
+    assert prob[152, 140] == 0.0  # page map untouched
+
+
+def test_composite_matches_page_composite_when_box_probability_finds_nothing():
+    before, after, box, prob = _composite_case()
+
+    base = composite_glyphs(before, after, box, prob, radius=6)
+    with_zeros = composite_glyphs(
+        before,
+        after,
+        box,
+        prob,
+        radius=6,
+        box_probability=lambda b: np.zeros((b[3] - b[1], b[2] - b[0]), np.float32),
+    )
+    with_none = composite_glyphs(
+        before, after, box, prob, radius=6, box_probability=lambda _b: None
+    )
+
+    np.testing.assert_array_equal(with_zeros, base)
+    np.testing.assert_array_equal(with_none, base)
+
+
 def test_refine_low_threshold_adds_faint_parts_connected_to_glyphs():
     prob = np.zeros((300, 300), np.float32)
     prob[100:104, 50:100] = 0.9  # confident stroke

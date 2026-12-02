@@ -1,3 +1,4 @@
+import threading
 from dataclasses import dataclass, field
 from functools import partial
 
@@ -33,22 +34,29 @@ class PageGlyphMap:
 
     image: Image.Image
     verbose: bool = False
-    # LaMa masks add text found in each box at twice the text scale
+    # LaMa masks and edit-model composites add text found in each box at twice the text scale
     upscale_boxes: bool = False
     # Off by the user's choice; consumers then get no map, as when the model fails
     enabled: bool = True
     prob: np.ndarray | None = None
     failed: bool = False
     _upscaled: UpscaledGlyphMap | None = field(default=None, init=False, repr=False)
+    _upscaled_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False
+    )
 
     @classmethod
     def for_page(
         cls, image: Image.Image, config: MangaTranslatorConfig, verbose: bool
     ) -> "PageGlyphMap":
+        method = config.outside_text.inpainting_method
+        upscale_boxes = method == "lama_manga" or (
+            method not in ("opencv", "none") and bool(config.outside_text.preserve_art)
+        )
         return cls(
             image,
             verbose=verbose,
-            upscale_boxes=config.outside_text.inpainting_method == "lama_manga",
+            upscale_boxes=upscale_boxes,
             enabled=config.cleaning.text_segmentation,
         )
 
@@ -77,16 +85,22 @@ class PageGlyphMap:
         pass doesn't run for this page."""
         if not self.upscale_boxes or self.get() is None:
             return None
+        # Cached reads skip flux_inference_lock and load_text_sam so post-diffusion
+        # composites never reload a parked text model
+        with self._upscaled_lock:
+            if self._upscaled is not None and self._upscaled.covers(box):
+                return self._upscaled.box_probability(box)
         manager = get_model_manager()
-        with manager.flux_inference_lock:
+        with manager.flux_inference_lock, self._upscaled_lock:
             try:
                 if self._upscaled is None:
                     self._upscaled = UpscaledGlyphMap(self.image)
+                if self._upscaled.covers(box):
+                    return self._upscaled.box_probability(box)
                 return self._upscaled.box_probability(
                     box,
-                    partial(
-                        predict_text_probability,
-                        manager.load_text_sam(verbose=self.verbose),
+                    lambda window: predict_text_probability(
+                        manager.load_text_sam(verbose=self.verbose), window
                     ),
                 )
             except CancellationError:
@@ -95,11 +109,24 @@ class PageGlyphMap:
                 self.upscale_boxes = False
                 self._upscaled = None
                 log_message(
-                    f"Upscaled text segmentation failed ({e}); LaMa masks use the "
+                    f"Upscaled text segmentation failed ({e}); masks use the "
                     "page map alone",
                     always_print=True,
                 )
                 return None
+
+    def prepare_composite(self, box_mask: np.ndarray) -> None:
+        """Build the page map and any 2x windows covering `box_mask` before an edit
+        model loads and parks the text model."""
+        if self.get() is None or not self.upscale_boxes:
+            return
+        count, _, stats, _ = cv2.connectedComponentsWithStats(
+            np.asarray(box_mask, dtype=np.uint8), connectivity=8
+        )
+        for label in range(1, count):
+            x, y, w, h = stats[label, :4]
+            if w and h:
+                self.box_probability((int(x), int(y), int(x + w), int(y + h)))
 
     def lama_mask(
         self, box_mask: np.ndarray, spill_mask: np.ndarray | None = None
@@ -150,5 +177,6 @@ class PageGlyphMap:
             box_mask,
             glyph_prob,
             glyph_dilation_radius(self.image.size),
+            box_probability=self.box_probability if self.upscale_boxes else None,
         )
         return Image.fromarray(out)

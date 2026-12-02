@@ -2249,17 +2249,34 @@ def finish_outside_text_work(
 
             candidates = list(pending_flux_candidates)
             pending_flux_candidates.clear()
-            current_image, flux_done = _run_flux_waves(
-                current_image,
-                candidates,
-                inpainter,
-                request_coordinator,
-                lambda before, after, candidate: _composite_to_glyphs(
-                    work, before, after, candidate["box_mask"]
-                ),
-                verbose,
-            )
-            flux_inpaints += flux_done
+            if request_coordinator is not None:
+                current_image, flux_done = _run_flux_waves(
+                    current_image,
+                    candidates,
+                    inpainter,
+                    request_coordinator,
+                    lambda before, after, candidate: _composite_to_glyphs(
+                        work, before, after, candidate["box_mask"]
+                    ),
+                    verbose,
+                )
+                flux_inpaints += flux_done
+                return
+
+            for candidate in candidates:
+                raise_if_cancelled()
+                inpainted_image = _try_flux_inpaint(
+                    inpainter,
+                    current_image,
+                    candidate["mask"],
+                    candidate["seed"],
+                    candidate["composite_clip_bbox"],
+                    verbose,
+                )
+                flux_inpaints += 1
+                current_image = _composite_to_glyphs(
+                    work, current_image, inpainted_image, candidate["box_mask"]
+                )
 
         for i, group in enumerate(mask_groups):
             raise_if_cancelled()
@@ -2326,7 +2343,8 @@ def finish_outside_text_work(
 
             # LaMa erases every masked pixel, so give it only the letters. The edit
             # models still see the box; when they are composited through the
-            # glyphs, the map is built here, before their weights load.
+            # glyphs, the page map and 2x box windows are built here, before their
+            # weights load and park SAM-TS-L.
             inpaint_mask = combined_mask
             inpaint_clip_bbox = composite_clip_bbox
             box_mask = _clip_mask_to_bbox(combined_mask, composite_clip_bbox)
@@ -2334,8 +2352,8 @@ def finish_outside_text_work(
                 inpaint_mask, inpaint_clip_bbox = _glyph_inpaint_mask(
                     work, combined_mask, composite_clip_bbox
                 )
-            elif _composites_glyphs(config):
-                work.glyph_map.get()
+            elif _composites_glyphs(config) and not group_flux_regions:
+                work.glyph_map.prepare_composite(box_mask)
 
             if group_flux_regions:
                 flush_pending_flux_candidates()
@@ -2361,46 +2379,36 @@ def finish_outside_text_work(
                 )
                 continue
 
+            pending_flux_candidates.append(
+                {
+                    "index": i + 1,
+                    "mask": inpaint_mask.copy(),
+                    "fill_mask": combined_mask.copy(),
+                    "box_mask": box_mask,
+                    "seed": region_seed,
+                    "composite_clip_bbox": inpaint_clip_bbox,
+                    "group": group,
+                    "original_bbox_dict": original_bbox_dict,
+                    "original_bounds": region.original_bounds,
+                    "context_bbox": expanded_mask_bbox(
+                        inpaint_mask, current_image.size
+                    ),
+                }
+            )
             if request_coordinator is not None:
-                pending_flux_candidates.append(
-                    {
-                        "index": i + 1,
-                        "mask": inpaint_mask.copy(),
-                        "fill_mask": combined_mask.copy(),
-                        "box_mask": box_mask,
-                        "seed": region_seed,
-                        "composite_clip_bbox": inpaint_clip_bbox,
-                        "group": group,
-                        "original_bbox_dict": original_bbox_dict,
-                        "original_bounds": region.original_bounds,
-                        "context_bbox": expanded_mask_bbox(
-                            inpaint_mask, current_image.size
-                        ),
-                    }
-                )
                 log_message(
                     f"Queued OSB region {i + 1} for intra-page Flux scheduling",
                     verbose=verbose,
                 )
-                continue
-
-            inpainted_image = _try_flux_inpaint(
-                inpainter,
-                current_image,
-                inpaint_mask,
-                region_seed,
-                inpaint_clip_bbox,
-                verbose,
-            )
-
-            flux_inpaints += 1
-            current_image = _composite_to_glyphs(
-                work, current_image, inpainted_image, box_mask
-            )
 
         flush_pending_flux_candidates()
 
         if grouped_flux_candidates:
+            grouped_box_mask = np.logical_or.reduce(
+                [c["fill_mask"] for c in grouped_flux_candidates]
+            )
+            if _composites_glyphs(config):
+                work.glyph_map.prepare_composite(grouped_box_mask)
             before_grouped = current_image
             current_image, grouped_flux, grouped_cv2 = _run_grouped_flux(
                 current_image,
@@ -2419,9 +2427,7 @@ def finish_outside_text_work(
                     work,
                     before_grouped,
                     current_image,
-                    np.logical_or.reduce(
-                        [c["fill_mask"] for c in grouped_flux_candidates]
-                    ),
+                    grouped_box_mask,
                 )
 
         log_message("Outside text inpainting completed", verbose=verbose)

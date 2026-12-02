@@ -919,6 +919,13 @@ def clean_speech_bubbles(
                     sdcpp_text_encoder_quant=sdcpp_text_encoder_quant,
                     verbose=verbose,
                 )
+                if (
+                    glyph_map is not None
+                    and inpaint_method != "lama_manga"
+                    and preserve_art
+                ):
+                    for bubble_info in colored_bubbles:
+                        glyph_map.prepare_composite(bubble_info["mask"].astype(bool))
                 if request_coordinator is not None and len(colored_bubbles) > 1:
                     pil_working = _inpaint_colored_bubbles_with_coordinator(
                         pil_working,

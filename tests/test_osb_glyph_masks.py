@@ -211,7 +211,9 @@ def test_lama_allows_tight_box_glyph_dilation_to_clear_edge_outlines(patched, mo
 
 
 @pytest.mark.parametrize("mode", ["direct", "grouped", "waves"])
-def test_edit_models_see_the_whole_box_and_composite_only_page_glyphs(patched, mode):
+def test_edit_models_see_the_whole_box_and_composite_page_and_upscaled_glyphs(
+    patched, mode
+):
     inpainter, manager = _FakeInpainter(), _FakeManager()
     windows = patched(inpainter, manager)
     work = _work("flux_klein_4b", mode)
@@ -225,14 +227,111 @@ def test_edit_models_see_the_whole_box_and_composite_only_page_glyphs(patched, m
     )
     np.testing.assert_array_equal(mask, expected_mask)
     assert manager.loads == 1
-    assert windows == [(300, 400, 3)]  # skips the upscaled pass
+    assert windows == [(300, 400, 3), (600, 800, 3)]
+    assert work.glyph_map.prob is not None
+    assert work.glyph_map.prob[147, 265] < 0.5  # the shared page map is left alone
 
     out = np.asarray(result)
-    assert (out[STROKE] == 255).all()  # the text is replaced by the redraw
-    assert (out[FAINT] == 60).all()  # faint text only visible at 2x is untouched
-    # Art inside the box away from the text, and everything outside it, is original
-    np.testing.assert_array_equal(out[140:160, 100:300], original[140:160, 100:300])
+    assert (out[STROKE] == 255).all()  # page-scale text is replaced by the redraw
+    assert (out[FAINT] == 255).all()  # 2x-only faint text is also replaced
+    # Art inside the box away from both texts, and everything outside it, is original
+    np.testing.assert_array_equal(out[145:160, 100:220], original[145:160, 100:220])
     np.testing.assert_array_equal(out[~_box_mask()], original[~_box_mask()])
+
+
+def test_edit_models_keep_the_page_map_when_the_upscaled_pass_fails(
+    patched, monkeypatch
+):
+    inpainter = _FakeInpainter()
+    patched(inpainter, _FakeManager())
+    page_predict = pgm.predict_text_probability
+
+    def predict(model, window):
+        if window.shape[0] > 300:
+            raise RuntimeError("CUDA out of memory")
+        return page_predict(model, window)
+
+    monkeypatch.setattr(pgm, "predict_text_probability", predict)
+    work = _work("flux_klein_4b")
+
+    result, _ = otp.finish_outside_text_work(work)
+
+    out = np.asarray(result)
+    assert (out[STROKE] == 255).all()
+    assert (out[FAINT] == 60).all()
+
+
+@pytest.mark.parametrize("mode", ["direct", "grouped", "waves"])
+def test_edit_models_prepare_upscaled_boxes_before_parking_and_inpainting(
+    patched, monkeypatch, mode
+):
+    events = []
+
+    class _ParkingManager(_FakeManager):
+        def load_text_sam(self, verbose=False):
+            events.append("load_text_sam")
+            return super().load_text_sam(verbose=verbose)
+
+        def park_text_sam(self, verbose=False):
+            events.append("park_text_sam")
+
+    class _ParkingInpainter(_FakeInpainter):
+        def __init__(self, mgr):
+            super().__init__()
+            self._mgr = mgr
+
+        def inpaint_mask(self, image, mask, composite_clip_bbox=None, **kwargs):
+            self._mgr.park_text_sam()
+            events.append("inpaint_mask")
+            return super().inpaint_mask(
+                image, mask, composite_clip_bbox=composite_clip_bbox, **kwargs
+            )
+
+    manager = _ParkingManager()
+    inpainter = _ParkingInpainter(manager)
+    patched(inpainter, manager)
+    base_predict = pgm.predict_text_probability
+
+    def tracking_predict(model, window):
+        events.append(("predict", window.shape[0]))
+        return base_predict(model, window)
+
+    monkeypatch.setattr(pgm, "predict_text_probability", tracking_predict)
+
+    work = _work("flux_klein_4b", mode)
+    # Add a second OSB region lower on the page with its own 2x-only faint stroke
+    arr = np.asarray(work.pil_image).copy()
+    arr[220:226, 60:140] = 0
+    arr[240:244, 180:230] = 60
+    work.pil_image = Image.fromarray(arr)
+    work.glyph_map = PageGlyphMap.for_page(work.pil_image, work.config, verbose=False)
+    box2 = (40, 200, 250, 260)
+    combined2 = np.zeros((300, 400), bool)
+    combined2[190:270, 30:260] = True
+    work.mask_groups.append(
+        {
+            "combined_mask": combined2,
+            "original_bbox": {
+                "x": box2[0],
+                "y": box2[1],
+                "width": box2[2] - box2[0],
+                "height": box2[3] - box2[1],
+            },
+            "mask_indices": [],
+        }
+    )
+
+    result, _ = otp.finish_outside_text_work(work)
+
+    first_park = events.index("park_text_sam")
+    # Every SAM-TS-L load and prediction (1x + 2x) finished before diffusion parked it
+    assert all(
+        e not in ("load_text_sam",) and not (isinstance(e, tuple) and e[0] == "predict")
+        for e in events[first_park:]
+    )
+    out = np.asarray(result)
+    assert (out[FAINT] == 255).all()
+    assert (out[240:244, 180:230] == 255).all()
 
 
 @pytest.mark.parametrize("mode", ["direct", "grouped", "waves"])

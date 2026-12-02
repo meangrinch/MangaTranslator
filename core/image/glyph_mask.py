@@ -20,9 +20,10 @@ STRIDE = 768
 REFERENCE_DILATION = 7
 MIN_DILATION = 2
 THRESHOLD = 0.5
-# LaMa masks also take the glyphs the model finds inside each text box with the page at
-# twice its text scale. Hollow and outlined SFX that the reference scale half-misses
-# come out whole there, but outside text boxes that scale marks hair and hatching
+# LaMa masks and edit-model composites also take glyphs the model finds inside each
+# text box at twice its text scale. Hollow and outlined SFX that the reference scale
+# half-misses come out whole there, while outside text boxes that scale marks hair and
+# hatching
 UPSCALED_FACTOR = 2
 # Composites also take fainter glyph parts connected to confident ones: a missed
 # outline tail would survive the paste, while extra coverage only costs a little art
@@ -141,10 +142,7 @@ class UpscaledGlyphMap:
         self._counts = np.zeros((rows, cols), np.float32)
         self._done: set[tuple[int, int]] = set()
 
-    def box_probability(
-        self, box: Box, predict: Callable[[np.ndarray], np.ndarray]
-    ) -> np.ndarray:
-        """Probability inside `box` (x0, y0, x1, y1), at the page's resolution."""
+    def _box_bounds(self, box: Box) -> tuple[int, int, int, int, float, float]:
         x0, y0, x1, y1 = box
         width, height = self.size
         rows, cols = self._total.shape
@@ -154,12 +152,35 @@ class UpscaledGlyphMap:
         hi_x = min(cols, int(np.ceil((x1 - 0.5) * sx - 0.5)) + 2)
         lo_y = max(0, int(np.floor((y0 + 0.5) * sy - 0.5)) - 1)
         hi_y = min(rows, int(np.ceil((y1 - 0.5) * sy - 0.5)) + 2)
+        return lo_x, hi_x, lo_y, hi_y, sx, sy
+
+    def covers(self, box: Box) -> bool:
+        """Whether every 2x window intersecting `box` has already been computed."""
+        lo_x, hi_x, lo_y, hi_y, _, _ = self._box_bounds(box)
+        rows, cols = self._total.shape
+        return all(
+            (y, x) in self._done
+            for y in _window_starts(rows)
+            if y < hi_y and y + WINDOW > lo_y
+            for x in _window_starts(cols)
+            if x < hi_x and x + WINDOW > lo_x
+        )
+
+    def box_probability(
+        self, box: Box, predict: Callable[[np.ndarray], np.ndarray] | None = None
+    ) -> np.ndarray:
+        """Probability inside `box` (x0, y0, x1, y1), at the page's resolution."""
+        x0, y0, x1, y1 = box
+        rows, cols = self._total.shape
+        lo_x, hi_x, lo_y, hi_y, sx, sy = self._box_bounds(box)
         for y in _window_starts(rows):
             if y >= hi_y or y + WINDOW <= lo_y:
                 continue
             for x in _window_starts(cols):
                 if x >= hi_x or x + WINDOW <= lo_x or (y, x) in self._done:
                     continue
+                if predict is None:
+                    raise RuntimeError("Missing predictor for uncached 2x window")
                 raise_if_cancelled()
                 window = self._rgb[y : y + WINDOW, x : x + WINDOW]
                 h, w = window.shape[:2]
@@ -379,28 +400,45 @@ def composite_glyphs(
     box_mask: np.ndarray,
     glyph_prob: np.ndarray,
     radius: int,
+    box_probability: Callable[[Box], np.ndarray | None] | None = None,
 ) -> np.ndarray:
     """Paste the inpainted `after` over `before` only on each box region's glyphs.
 
     Inside a region, art away from the dilated glyphs keeps its original pixels. The
     glyph edge fades back to the original over half the dilation, and the redraw is
-    tone-matched to the original art it replaces. A region where the model finds no
-    text takes `after` across its whole box, as before glyph masks.
+    tone-matched to the original art it replaces. When `box_probability` is given, it
+    raises `glyph_prob` inside each connected region's bounding box without mutating
+    `glyph_prob`. A region where the model finds no text takes `after` across its whole
+    box, as before glyph masks.
     """
     box_mask = np.asarray(box_mask, dtype=bool)
-    refined = refine_mask_to_glyphs(
-        box_mask, glyph_prob, radius, COMPOSITE_LOW_THRESHOLD
-    )
+    img_h, img_w = box_mask.shape
     out = before.copy()
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         box_mask.astype(np.uint8), connectivity=8
+    )
+    kernel = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1)
     )
     feather = max(1, radius // 2)
     for label in range(1, count):
         x, y, w, h = stats[label, :4]
         crop = (slice(y, y + h), slice(x, x + w))
         region = labels[crop] == label
-        glyphs = refined[crop] & region
+        x0, y0 = max(0, x - radius), max(0, y - radius)
+        x1, y1 = min(img_w, x + w + radius), min(img_h, y + h + radius)
+        prob_crop = glyph_prob[y0:y1, x0:x1]
+        if box_probability is not None:
+            box_prob = box_probability((int(x), int(y), int(x + w), int(y + h)))
+            if box_prob is not None:
+                prob_crop = prob_crop.copy()
+                inside = prob_crop[y - y0 : y + h - y0, x - x0 : x + w - x0]
+                np.maximum(inside, box_prob, out=inside)
+        glyphs_ext = _glyph_pixels(prob_crop, COMPOSITE_LOW_THRESHOLD)
+        glyphs_ext = cv2.dilate(glyphs_ext.astype(np.uint8), kernel).astype(bool)
+        glyphs = glyphs_ext[y - y0 : y + h - y0, x - x0 : x + w - x0] & region
+        if not glyphs.any():
+            glyphs = region
         if (glyphs == region).all():
             alpha = region.astype(np.float32)
             redraw = after[crop].astype(np.float32)
