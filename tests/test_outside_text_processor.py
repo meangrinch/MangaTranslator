@@ -166,6 +166,98 @@ def test_saturated_paper_inside_the_text_map_does_not_tint_black_letters():
     assert _colored_text_color(page, box, prob) == (0, 0, 0)
 
 
+@pytest.mark.parametrize("use_prob", [False, True])
+def test_framed_narration_boxes_on_color_pages_ignore_box_interiors(use_prob):
+    # White text (including holed letters like B/O/8) inside a black box on a color page
+    dark_page = _colorful_art()
+    draw = ImageDraw.Draw(dark_page)
+    draw.rectangle((40, 80, 360, 220), fill=(0, 0, 0), outline=(255, 255, 255), width=3)
+    _draw_text(dark_page, "BOB88", (65, 115), 60, (255, 255, 255))
+    dark_box = (36, 76, 364, 224)
+    dark_prob = _letter_prob(dark_page, "BOB88", (65, 115), 60, 0) if use_prob else None
+    assert _colored_text_color(dark_page, dark_box, dark_prob) == (255, 255, 255)
+
+    # Black text inside a double-bordered white box on a color page
+    light_page = _colorful_art()
+    draw = ImageDraw.Draw(light_page)
+    draw.rectangle((40, 80, 360, 220), fill=(255, 255, 255), outline=(0, 0, 0), width=3)
+    draw.rectangle((48, 88, 352, 212), outline=(0, 0, 0), width=2)
+    _draw_text(light_page, "LATER", (95, 120), 55, (0, 0, 0))
+    light_box = (36, 76, 364, 224)
+    light_prob = (
+        _letter_prob(light_page, "LATER", (95, 120), 55, 0) if use_prob else None
+    )
+    assert _colored_text_color(light_page, light_box, light_prob) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("with_corner_sfx", [False, True])
+def test_white_text_on_blue_system_window_is_not_colored_blue(with_corner_sfx):
+    page = Image.new("RGB", (400, 300), (255, 255, 255))
+    ImageDraw.Draw(page).rectangle(
+        (40, 60, 360, 240), fill=(45, 150, 240), outline=(30, 110, 210), width=4
+    )
+    _draw_text(page, "ALARM", (130, 125), 40, (255, 255, 255))
+    prob = _letter_prob(page, "ALARM", (130, 125), 40, 0)
+    if with_corner_sfx:
+        # Adjacent blue SFX overlapping the narration box corner should not hijack hue
+        _draw_text(page, "DING", (25, 35), 55, (50, 105, 210))
+        prob = np.maximum(prob, _letter_prob(page, "DING", (25, 35), 55, 0))
+    box = (36, 56, 364, 244)
+
+    assert _colored_text_color(page, box, prob) == (255, 255, 255)
+
+
+def test_mid_gray_and_off_white_unoutlined_text_on_color_pages():
+    page = _colorful_art()
+    ImageDraw.Draw(page).rectangle((40, 80, 360, 220), fill=(255, 255, 255))
+    _draw_text(page, "TITLE", (75, 115), 65, (80, 80, 80))
+    box = (55, 95, 345, 205)
+    prob = _letter_prob(page, "TITLE", (75, 115), 65, 0)
+    assert _colored_text_color(page, box, prob) == (0, 0, 0)
+
+    dark_page = _colorful_art()
+    ImageDraw.Draw(dark_page).rectangle((40, 80, 360, 220), fill=(5, 5, 5))
+    _draw_text(dark_page, "WAKE", (85, 120), 50, (205, 195, 195))
+    prob_light = _letter_prob(dark_page, "WAKE", (85, 120), 50, 0)
+    assert _colored_text_color(dark_page, box, prob_light) == (255, 255, 255)
+
+
+def test_black_text_with_thick_white_outline_on_color_art_stays_black():
+    page = _colorful_art()
+    box = _draw_text(
+        page, "ROAR", (45, 95), 95, (10, 10, 10), stroke=7, stroke_fill="white"
+    )
+    prob = _letter_prob(page, "ROAR", (45, 95), 95, stroke=0)
+
+    assert _colored_text_color(page, box, prob) == (0, 0, 0)
+    assert _colored_text_color(page, box, None) == (0, 0, 0)
+
+
+def test_bw_glyph_map_ignores_speedlines_and_keeps_thick_outlined_hollow_sfx():
+    # Solid black SFX over dense black-and-white action lines
+    page = Image.new("RGB", (400, 300), "white")
+    draw = ImageDraw.Draw(page)
+    for x in range(0, 400, 14):
+        draw.line((x, 0, x + 30, 300), fill=(0, 0, 0), width=4)
+    box = _draw_text(page, "BAM", (70, 90), 110, (0, 0, 0))
+    prob = _letter_prob(page, "BAM", (70, 90), 110, 0)
+    bg, _ = _border_color(_border_pixels(page, box, *page.size))
+    assert _detect_osb_text_color(
+        page, box, np.array(bg, dtype=np.uint8), bg, False, prob
+    ) == (0, 0, 0)
+
+    # Hollow white SFX whose dark outline is nearly as thick as the white interior
+    hollow = Image.new("RGB", (400, 300), "white")
+    hbox = _draw_text(
+        hollow, "POOF", (45, 100), 95, (255, 255, 255), stroke=4, stroke_fill=(0, 0, 0)
+    )
+    hprob = _letter_prob(hollow, "POOF", (45, 100), 95, stroke=4)
+    hbg, _ = _border_color(_border_pixels(hollow, hbox, *hollow.size))
+    assert _detect_osb_text_color(
+        hollow, hbox, np.array(hbg, dtype=np.uint8), hbg, False, hprob
+    ) == (255, 255, 255)
+
+
 def test_create_osb_inpainter_propagates_init_failure_and_rejects_unknown_method(
     monkeypatch,
 ):

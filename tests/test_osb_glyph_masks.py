@@ -532,6 +532,57 @@ def test_color_page_sfx_keep_their_hue():
     assert np.abs(np.subtract(color, SFX_BLUE)).max() <= 10
 
 
+def test_bw_page_color_detection_reuses_glyph_map_when_inpainting_uses_it():
+    page = Image.new("RGB", (400, 300), "white")
+    draw = ImageDraw.Draw(page)
+    for x in range(0, 400, 14):
+        draw.line((x, 0, x + 30, 300), fill=(0, 0, 0), width=4)
+    font = ImageFont.load_default(size=100)
+    draw.text((70, 90), "BAM", font=font, fill=(0, 0, 0))
+    x0, y0, x1, y1 = draw.textbbox((70, 90), "BAM", font=font)
+    box = (x0 - 6, y0 - 6, x1 + 6, y1 + 6)
+    letters = Image.new("L", page.size, 0)
+    ImageDraw.Draw(letters).text((70, 90), "BAM", font=font, fill=255)
+
+    config = MangaTranslatorConfig()
+    config.device = torch.device("cpu")
+    config.outside_text.inpainting_method = "lama_manga"
+    work = otp.OutsideTextWork(
+        pil_image=page,
+        config=config,
+        image_path="page.png",
+        image_format="PNG",
+        verbose=False,
+        outside_text_results=[],
+        raw_outside_text_results=[],
+        original_text_colors={},
+        total_bubble_mask=np.zeros((300, 400), bool),
+        outside_detector=None,
+        mask_groups=[],
+        img_w=400,
+        img_h=300,
+        mime_type="image/png",
+        cv2_ext=".png",
+        is_color_page=False,
+    )
+    work.glyph_map.prob = np.asarray(letters, np.float32) / 255
+    group = {
+        "original_bbox": {
+            "x": box[0],
+            "y": box[1],
+            "width": box[2] - box[0],
+            "height": box[3] - box[1],
+        },
+        "mask_indices": [],
+    }
+
+    assert otp._decide_osb_region_fill(work, work.pil_image, group, 1).text_color == (
+        0,
+        0,
+        0,
+    )
+
+
 MISSED_LETTERS = [(50, 200, 62, 220), (66, 200, 78, 220), (82, 200, 94, 220)]
 BUBBLE_BOX = (240, 30, 300, 80)
 YOLO_BOX = (295, 195, 365, 220)

@@ -62,6 +62,9 @@ OSB_COLOR_PAGE_MIN_FRACTION = 0.05
 # keep that hue; colored SFX measured 0.79-0.99, black text whose glyph map spills onto
 # tinted paper, and mixed red and black captions, at most 0.36
 OSB_GLYPH_HUE_MIN_SHARE = 0.6
+# Minimum LAB contrast between a colored glyph hue and the region's non-letter background;
+# real colored SFX measured >=78, while blue system-box backgrounds bleeding in measured <=42
+OSB_GLYPH_HUE_MIN_BG_LAB_DIST = 55.0
 # OSB model confidence on crops that confirms a text region the page-level pass missed
 OSB_RECOVERY_CONFIDENCE = 0.35
 # The page-level OSB confidence (the default) that OSB_RECOVERY_CONFIDENCE was tuned at
@@ -1270,21 +1273,41 @@ def _overlap(a: np.ndarray, ax: int, ay: int, b: np.ndarray, bx: int, by: int) -
     )
 
 
-def _drop_containers(own: list[_Glyph], other: list[_Glyph]) -> list[_Glyph]:
-    """Drop glyphs whose interior holds several glyphs and most of the other polarity's area.
+def _lab_distance(rgb_a: np.ndarray, rgb_b: np.ndarray) -> float:
+    lab_a = cv2.cvtColor(np.uint8([[rgb_a]]), cv2.COLOR_RGB2LAB)[0, 0].astype(
+        np.float32
+    )
+    lab_b = cv2.cvtColor(np.uint8([[rgb_b]]), cv2.COLOR_RGB2LAB)[0, 0].astype(
+        np.float32
+    )
+    return float(np.linalg.norm(lab_a - lab_b))
 
-    A caption frame or bubble interior is not a glyph. Glyphs that enclose the candidate
-    (the frame around an interior) are its border, not its content, so their area is left
-    out of the other polarity's total."""
+
+def _is_stroke_shaped(mask: np.ndarray, area: int) -> bool:
+    """Whether `mask` is elongated like a letter stroke rather than a compact counter."""
+    radius = float(cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 3).max())
+    return radius > 0 and (area / (4.0 * radius * radius)) >= 2.2
+
+
+def _drop_containers(own: list[_Glyph], other: list[_Glyph]) -> list[_Glyph]:
+    """Drop glyphs whose interior holds several crisp opposing glyphs.
+
+    A caption frame or box interior is not a glyph. Only crisp opposing glyphs
+    (`ratio >= 0.6`) count as enclosed content so low-contrast outline specks inside
+    a single character aren't mistaken for text inside a box."""
     if not own or not other:
         return own
-    total = sum(o.area for o in other)
+    crisp_other = [o for o in other if o.ratio >= 0.6]
+    if len(crisp_other) < 3:
+        return own
+    total = sum(o.area for o in crisp_other)
     kept = []
+    dropped_area = 0
     for glyph in own:
         h, w = glyph.mask.shape
         nearby = [
             o
-            for o in other
+            for o in crisp_other
             if o.x < glyph.x + w
             and glyph.x < o.x + o.mask.shape[1]
             and o.y < glyph.y + h
@@ -1304,12 +1327,68 @@ def _drop_containers(own: list[_Glyph], other: list[_Glyph]) -> list[_Glyph]:
                 >= 0.5 * glyph.area
             ):
                 enclosing += o.area
-        if n_inside < 3 or inside < 0.5 * (total - enclosing):
+        is_dominant = inside >= 0.5 * (total - enclosing)
+        is_box = glyph.area >= 5 * inside and inside > 0 and n_inside >= 4
+        if n_inside < 3 or (not is_dominant and not is_box):
+            kept.append(glyph)
+        else:
+            dropped_area += glyph.area
+    # Once a dominant box interior is removed, remaining low-contrast strips of the
+    # same polarity are typically outer double-border frame bands rather than letters
+    if dropped_area >= 5 * max(1, sum(g.area for g in kept)):
+        kept = [g for g in kept if g.ratio >= 0.6]
+    return kept
+
+
+def _drop_outline_rings(own: list[_Glyph], other: list[_Glyph]) -> list[_Glyph]:
+    """Drop rings wrapping stroke-shaped opposing glyphs (e.g. white halos around dark text).
+
+    Compact counters inside white letters ('O', 'B', '8') are not stroke-shaped, so
+    white letters on dark boxes stay intact."""
+    if not own or not other:
+        return own
+    stroke_other = [o for o in other if _is_stroke_shaped(o.mask, o.area)]
+    if not stroke_other:
+        return own
+    kept = []
+    for glyph in own:
+        solid = _fill_holes(glyph.mask)
+        hole_mask = solid & ~glyph.mask
+        hole_area = int(hole_mask.sum())
+        if hole_area < 0.45 * glyph.area:
+            kept.append(glyph)
+            continue
+        opp_inside = sum(
+            o.area
+            for o in stroke_other
+            if _overlap(o.mask, o.x, o.y, hole_mask, glyph.x, glyph.y) >= 0.5 * o.area
+        )
+        if opp_inside >= 0.30 * glyph.area and opp_inside >= 0.45 * hole_area:
+            continue
+        kept.append(glyph)
+    return kept
+
+
+def _filter_to_letters(
+    glyphs: list[_Glyph], letters: np.ndarray, min_overlap: float = 0.30
+) -> list[_Glyph]:
+    kept = []
+    for glyph in glyphs:
+        sub = letters[
+            glyph.y : glyph.y + glyph.mask.shape[0],
+            glyph.x : glyph.x + glyph.mask.shape[1],
+        ]
+        if (glyph.mask & sub).sum() >= min_overlap * glyph.area:
             kept.append(glyph)
     return kept
 
 
-def _hollow_fill_area(gray: np.ndarray) -> int:
+def _hollow_fill_area(
+    gray: np.ndarray,
+    letters: np.ndarray | None = None,
+    require_outline_in_letters: bool = False,
+    dark_glyph_area: int = 0,
+) -> int:
     """Area of white regions shaped like the fills of hollow (outlined white) letters.
 
     A fill is a solid, stroke-shaped white region ringed by clearly darker pixels. Compact
@@ -1341,13 +1420,15 @@ def _hollow_fill_area(gray: np.ndarray) -> int:
         solid = _fill_holes(m)
         if solid.sum() - area >= 0.5 * area:
             continue
+        sub_ink = ink[y0:y1, x0:x1]
+        enclosed = int((sub_ink & solid & (m == 0)).sum())
+        if enclosed >= 0.15 * area:
+            continue
         _, hierarchy = cv2.findContours(m, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
         holes = int((hierarchy[0][:, 3] >= 0).sum()) if hierarchy is not None else 0
         if holes > 2:
             if ink_labels is None:
                 _, ink_labels = cv2.connectedComponents(ink.astype(np.uint8))
-            sub_ink = ink[y0:y1, x0:x1]
-            enclosed = int((sub_ink & solid & (m == 0)).sum())
             # Ink just outside the region (its frame, or its own outline) is not its content
             outside = cv2.dilate(m, np.ones((3, 3), np.uint8)).astype(bool) & ~solid
             border_ids = np.unique(ink_labels[y0:y1, x0:x1][outside & sub_ink])
@@ -1355,8 +1436,30 @@ def _hollow_fill_area(gray: np.ndarray) -> int:
             border = (
                 int(np.isin(ink_labels, border_ids).sum()) if border_ids.size else 0
             )
-            if enclosed >= 0.5 * max(1, int(ink.sum()) - border):
+            if (dark_glyph_area > 0 and enclosed >= 0.5 * dark_glyph_area) or (
+                enclosed >= 0.5 * max(1, int(ink.sum()) - border)
+            ):
                 continue
+        if letters is not None:
+            sub_l = letters[y0:y1, x0:x1]
+            solid_u8 = solid.astype(np.uint8)
+            outer_ring = cv2.dilate(solid_u8, np.ones((3, 3), np.uint8)) & (
+                1 - solid_u8
+            )
+            out_ov = (
+                float((sub_l & (outer_ring == 1)).sum() / int(outer_ring.sum()))
+                if outer_ring.any()
+                else 0.0
+            )
+            if require_outline_in_letters:
+                # A hollow letter's dark outline lies in the text map; a white halo's
+                # outer edge touches non-text background
+                if out_ov < 0.65:
+                    continue
+            else:
+                in_ov = float((sub_l & (m == 1)).sum() / max(1, area))
+                if max(in_ov, out_ov) < 0.35:
+                    continue
         total += area
     return total
 
@@ -1399,98 +1502,44 @@ def _hole_test_text_color(rgb: np.ndarray) -> tuple[int, int, int]:
     return (255, 255, 255) if text_cls == 1 else (0, 0, 0)
 
 
-def _bw_page_text_color(
-    pil_image: Image.Image, text_bounds: tuple[int, int, int, int]
-) -> tuple[int, int, int]:
-    """Text color of an OSB region on a B/W page."""
-    x0, y0, x1, y1 = text_bounds
-    img_w, img_h = pil_image.size
-    pad = 4
-    rgb = np.array(
-        pil_image.crop(
-            (
-                max(0, x0 - pad),
-                max(0, y0 - pad),
-                min(img_w, x1 + pad),
-                min(img_h, y1 + pad),
-            )
-        ).convert("RGB")
+def _glyph_contrast_polarity(
+    rgb: np.ndarray,
+    inner_slice: tuple[slice, slice],
+    letters: np.ndarray,
+) -> tuple[int, int, int] | None:
+    """Black or white polarity for unoutlined text by contrasting `letters` against local bg."""
+    inner_rgb = rgb[inner_slice]
+    inner_letters = letters[inner_slice]
+    if inner_letters.sum() < 20:
+        return None
+    inner_bg = ~inner_letters
+    if inner_bg.sum() < 20:
+        return None
+    bg_med = np.median(inner_rgb[inner_bg], axis=0).astype(np.uint8)
+    bg_lab = cv2.cvtColor(np.uint8([[bg_med]]), cv2.COLOR_RGB2LAB)[0, 0].astype(
+        np.float32
     )
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
 
-    # Glyphs touching the padded crop edge are background, not text
-    dark = [
-        g
-        for g in _outlined_glyph_components(
-            gray, (gray < 50).astype(np.uint8) * 255, lambda border: border > 150
-        )
-        if not g.on_frame
-    ]
-    white = [
-        g
-        for g in _outlined_glyph_components(
-            gray,
-            (gray > 200).astype(np.uint8) * 255,
-            lambda border: border < 90,
-            min_core_ratio=0.05,
-        )
-        if not g.on_frame
-    ]
-    dark, white = _drop_containers(dark, white), _drop_containers(white, dark)
-    # Strict borders keep enclosed patches of art from passing as glyphs
-    dark = [g for g in dark if g.ratio >= 0.6]
-    white = [g for g in white if g.ratio >= 0.6]
-    dark_area = sum(g.area for g in dark)
-    white_area = sum(g.area for g in white)
-    min_area = 0.02 * gray.size
-    has_dark = len(dark) >= 2 or dark_area >= min_area
-    has_white = len(white) >= 2 or white_area >= min_area
-
-    if has_dark and not has_white:
-        return (0, 0, 0)
-    if has_white and not has_dark:
-        return (255, 255, 255)
-    fill_area = _hollow_fill_area(gray)
-    if has_dark and has_white:
-        return (0, 0, 0) if dark_area >= max(white_area, fill_area) else (255, 255, 255)
-    if fill_area >= 0.01 * gray.size:
-        return (255, 255, 255)
-    return _hole_test_text_color(rgb)
-
-
-def _color_page_text_color(
-    pil_image: Image.Image,
-    text_bounds: tuple[int, int, int, int],
-    ref_bg_rgb: np.ndarray,
-    fallback_fill_color: tuple[int, int, int] | None,
-) -> tuple[int, int, int]:
-    """Text color of an OSB region on a color page."""
-    rgb = np.array(pil_image.crop(text_bounds).convert("RGB"))
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    # Light saturated colors (a yellow banner) clear the gray cutoff but aren't white text
-    neutral = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)[..., 1] <= 40
-    dark = _outlined_glyph_components(
-        gray, (gray < 50).astype(np.uint8) * 255, lambda border: border > 150
+    core = cv2.erode(inner_letters.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    fg_mask = core if core.sum() >= 30 else inner_letters
+    fg_pixels = inner_rgb[fg_mask]
+    fg_lab = (
+        cv2.cvtColor(fg_pixels.reshape(-1, 1, 3), cv2.COLOR_RGB2LAB)
+        .reshape(-1, 3)
+        .astype(np.float32)
     )
-    white = _outlined_glyph_components(
-        gray,
-        ((gray > 200) & neutral).astype(np.uint8) * 255,
-        lambda border: border < 90,
-        min_core_ratio=0.05,
-    )
-    has_dark, has_white = _has_glyph_evidence(dark), _has_glyph_evidence(white)
-    if has_dark and not has_white:
-        return (0, 0, 0)
-    if has_white and not has_dark:
-        return (255, 255, 255)
-    if has_dark and has_white:
-        # By area, not count: dark specks of art outnumber letters; glyphs on the crop
-        # edge are mostly background
-        dark_area = sum(g.area for g in dark if not g.on_frame)
-        white_area = sum(g.area for g in white if not g.on_frame)
-        if dark_area != white_area:
-            return (0, 0, 0) if dark_area > white_area else (255, 255, 255)
-    return _general_text_color(pil_image, text_bounds, ref_bg_rgb, fallback_fill_color)
+    dists = np.linalg.norm(fg_lab - bg_lab, axis=1)
+    p95 = float(np.percentile(dists, 95))
+    if p95 < 25.0:
+        return None
+    far = fg_pixels[dists >= max(25.0, 0.65 * p95)]
+    if len(far) < 10:
+        far = fg_pixels[dists >= 0.5 * p95]
+    if len(far) == 0:
+        return None
+    med = np.median(far, axis=0)
+    lum = 0.299 * med[0] + 0.587 * med[1] + 0.114 * med[2]
+    return (0, 0, 0) if lum < 128 else (255, 255, 255)
 
 
 def _glyph_hue(
@@ -1505,18 +1554,27 @@ def _glyph_hue(
     x0, y0, x1, y1 = text_bounds
     img_w, img_h = pil_image.size
     pad = 4
-    x0, y0 = max(0, x0 - pad), max(0, y0 - pad)
-    x1, y1 = min(img_w, x1 + pad), min(img_h, y1 + pad)
-    letters = (glyph_prob[y0:y1, x0:x1] > GLYPH_THRESHOLD).astype(np.uint8)
+    px0, py0 = max(0, x0 - pad), max(0, y0 - pad)
+    px1, py1 = min(img_w, x1 + pad), min(img_h, y1 + pad)
+    letters = (glyph_prob[py0:py1, px0:px1] > GLYPH_THRESHOLD).astype(np.uint8)
     core = cv2.erode(letters, np.ones((3, 3), np.uint8)) > 0
     if core.sum() < 30:
         return None
-    rgb = np.array(pil_image.crop((x0, y0, x1, y1)).convert("RGB"))
+    rgb = np.array(pil_image.crop((px0, py0, px1, py1)).convert("RGB"))
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     colored = core & (hsv[..., 1] >= 60) & (hsv[..., 2] >= 60)
     if colored.sum() < OSB_GLYPH_HUE_MIN_SHARE * core.sum():
         return None
-    return tuple(int(c) for c in np.median(rgb[colored], axis=0))
+    hue_med = np.median(rgb[colored], axis=0).astype(np.uint8)
+
+    inner_rgb = rgb[y0 - py0 : y1 - py0, x0 - px0 : x1 - px0]
+    inner_bg = letters[y0 - py0 : y1 - py0, x0 - px0 : x1 - px0] == 0
+    if inner_bg.sum() >= 30:
+        bg_med = np.median(inner_rgb[inner_bg], axis=0).astype(np.uint8)
+        if _lab_distance(hue_med, bg_med) < OSB_GLYPH_HUE_MIN_BG_LAB_DIST:
+            return None
+
+    return tuple(int(c) for c in hue_med)
 
 
 def _detect_osb_text_color(
@@ -1527,21 +1585,120 @@ def _detect_osb_text_color(
     is_color_page: bool,
     glyph_prob: np.ndarray | None = None,
 ) -> tuple[int, int, int]:
-    """Text color of an OSB region, using the detector suited to the page type."""
-    if is_color_page:
+    """Text color of an OSB region, using the text map when available."""
+    if is_color_page and glyph_prob is not None:
         # The outline heuristics only tell dark from light, so colored letters with
         # dark outlines would come out black
-        hue = (
-            None
-            if glyph_prob is None
-            else _glyph_hue(pil_image, text_bounds, glyph_prob)
-        )
+        hue = _glyph_hue(pil_image, text_bounds, glyph_prob)
         if hue is not None:
             return hue
-        return _color_page_text_color(
+
+    x0, y0, x1, y1 = text_bounds
+    img_w, img_h = pil_image.size
+    pad = 4
+    px0, py0 = max(0, x0 - pad), max(0, y0 - pad)
+    px1, py1 = min(img_w, x1 + pad), min(img_h, y1 + pad)
+    rgb = np.array(pil_image.crop((px0, py0, px1, py1)).convert("RGB"))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+
+    letters = None
+    if glyph_prob is not None:
+        sub_l = glyph_prob[py0:py1, px0:px1] > GLYPH_THRESHOLD
+        # Skip text-map filtering when the page-scale pass barely found text (e.g. faint
+        # thin-outlined hollow SFX that only appear clearly at 2x)
+        if sub_l.sum() >= 30 and (sub_l.sum() >= 400 or sub_l.mean() >= 0.03):
+            letters = sub_l
+
+    if is_color_page:
+        # Light saturated colors (a yellow banner) clear the gray cutoff but aren't white text
+        neutral = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)[..., 1] <= 40
+        white_src = ((gray > 200) & neutral).astype(np.uint8) * 255
+    else:
+        white_src = (gray > 200).astype(np.uint8) * 255
+
+    all_dark = _outlined_glyph_components(
+        gray, (gray < 50).astype(np.uint8) * 255, lambda border: border > 150
+    )
+    all_white = _outlined_glyph_components(
+        gray, white_src, lambda border: border < 90, min_core_ratio=0.05
+    )
+
+    if letters is not None:
+        dark = _filter_to_letters(all_dark, letters)
+        white = _filter_to_letters(all_white, letters)
+        dark_nf = [g for g in dark if not g.on_frame]
+        white_nf = [g for g in white if not g.on_frame]
+        if dark_nf:
+            dark = dark_nf
+        if white_nf:
+            white = white_nf
+    else:
+        # Glyphs touching the padded crop edge are background, not text
+        dark = [g for g in all_dark if not g.on_frame]
+        white = [g for g in all_white if not g.on_frame]
+
+    white = _drop_outline_rings(white, dark)
+    dark, white = _drop_containers(dark, white), _drop_containers(white, dark)
+
+    if not is_color_page:
+        # Strict borders on B/W pages keep enclosed patches of art from passing as glyphs;
+        # on color pages thin dark outlines around white letters sit around 0.50-0.58
+        dark = [g for g in dark if g.ratio >= 0.6]
+        white = [g for g in white if g.ratio >= 0.6]
+
+    dark_area = sum(g.area for g in dark)
+    white_area = sum(g.area for g in white)
+    min_area = 0.02 * gray.size
+    has_dark = len(dark) >= 2 or dark_area >= min_area
+    has_white = len(white) >= 2 or white_area >= min_area
+
+    if letters is not None and has_dark:
+        outlined_hollow = _hollow_fill_area(
+            gray,
+            letters=letters,
+            require_outline_in_letters=True,
+            dark_glyph_area=dark_area,
+        )
+        if outlined_hollow >= 0.01 * gray.size and outlined_hollow >= 0.55 * dark_area:
+            return (255, 255, 255)
+    else:
+        outlined_hollow = None
+
+    if has_dark and not has_white:
+        return (0, 0, 0)
+    if has_white and not has_dark:
+        return (255, 255, 255)
+
+    if has_dark and has_white:
+        fill_area = (
+            outlined_hollow
+            if outlined_hollow is not None
+            else _hollow_fill_area(gray, letters=letters, dark_glyph_area=dark_area)
+        )
+        if len(white) == 1 and len(dark) >= 3 and fill_area < 0.01 * gray.size:
+            return (0, 0, 0)
+        return (0, 0, 0) if dark_area >= max(white_area, fill_area) else (255, 255, 255)
+
+    fill_area = _hollow_fill_area(
+        gray,
+        letters=letters,
+        require_outline_in_letters=False,
+        dark_glyph_area=dark_area,
+    )
+    if fill_area >= 0.01 * gray.size:
+        return (255, 255, 255)
+
+    if is_color_page:
+        if letters is not None:
+            inner_slice = (slice(y0 - py0, y1 - py0), slice(x0 - px0, x1 - px0))
+            polarity = _glyph_contrast_polarity(rgb, inner_slice, letters)
+            if polarity is not None:
+                return polarity
+        return _general_text_color(
             pil_image, text_bounds, ref_bg_rgb, fallback_fill_color
         )
-    return _bw_page_text_color(pil_image, text_bounds)
+
+    return _hole_test_text_color(rgb)
 
 
 def _general_text_color(
@@ -1630,7 +1787,7 @@ def _general_text_color(
 
         text_pixels_rgb = crop_rgb[clean_mask == 255]
         if len(text_pixels_rgb) >= 10:
-            sampled_rgb = tuple(np.median(text_pixels_rgb, axis=0).astype(int))
+            sampled_rgb = tuple(int(c) for c in np.median(text_pixels_rgb, axis=0))
             hsv = cv2.cvtColor(
                 np.uint8([[sampled_rgb]]),
                 cv2.COLOR_RGB2HSV,
@@ -1660,6 +1817,21 @@ class _RegionFill(NamedTuple):
     fill_color: tuple[int, int, int] | None  # None: the region needs inpainting
     fallback_fill_color: tuple[int, int, int] | None
     text_color: tuple[int, int, int] | None
+
+
+def _glyph_prob_for_text_color(work: OutsideTextWork) -> np.ndarray | None:
+    """Return the page text map for color detection without loading the text model
+    solely for B/W color detection when inpainting does not use it."""
+    if work.glyph_map is None:
+        return None
+    if (
+        work.is_color_page
+        or work.glyph_map.prob is not None
+        or work.config.outside_text.inpainting_method == "lama_manga"
+        or _composites_glyphs(work.config)
+    ):
+        return work.glyph_map.get()
+    return None
 
 
 def _decide_osb_region_fill(
@@ -1753,7 +1925,7 @@ def _decide_osb_region_fill(
         ref_bg_rgb,
         fallback_fill_color,
         work.is_color_page,
-        work.glyph_map.get() if work.is_color_page else None,
+        _glyph_prob_for_text_color(work),
     )
 
     force_fill = work.config.outside_text.inpainting_method == "opencv"
