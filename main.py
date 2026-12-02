@@ -84,7 +84,7 @@ def main():
         action="store_true",
         help=(
             "Batch only: allows parallel workers to be shared with "
-            "independent Flux work within each page"
+            "independent inpainting work within each page"
         ),
     )
     parser.add_argument(
@@ -337,8 +337,8 @@ def main():
         help="Force Otsu's method for thresholding instead of the fixed value (on all bubbles)",
     )
     parser.add_argument(
-        "--no-auto-threshold",
-        dest="auto_threshold",
+        "--no-scale-threshold-to-background",
+        dest="scale_threshold_to_background",
         action="store_false",
         help=(
             "Disable scaling --thresholding-value to each bubble's background brightness "
@@ -346,7 +346,7 @@ def main():
             "--use-otsu-threshold)"
         ),
     )
-    parser.set_defaults(auto_threshold=True)
+    parser.set_defaults(scale_threshold_to_background=True)
     parser.add_argument(
         "--no-text-segmentation",
         dest="text_segmentation",
@@ -747,16 +747,16 @@ def main():
         help="Disable whiting out text from neighboring conjoined bubbles during preparation.",
     )
     parser.add_argument(
-        "--upscale-method",
+        "--resize-method",
         type=str,
         choices=["model", "model_lite", "lanczos", "none"],
         default="model_lite",
         help=(
-            "Method for upscaling images before translation API. "
+            "Method for resizing bubble/context images before translation API. "
             "model: Use 2x-AnimeSharpV4 upscaling model (best quality, slower), "
             "model_lite: Use 2x-AnimeSharpV4 Fast RCAN PU model (worse quality, faster/less memory), "
             "lanczos: Use anti-ringing LANCZOS resampling (softer than the models, fastest/least memory), "
-            "none: No upscaling (may affect OCR quality for small text)"
+            "none: No resizing (may affect OCR quality for small text)"
         ),
     )
 
@@ -768,10 +768,10 @@ def main():
     )
     parser.set_defaults(osb_enable=True)
     parser.add_argument(
-        "--osb-hf-token",
+        "--hf-token",
         type=str,
         default=None,
-        help="HuggingFace token for downloading OSB pipeline models (overrides HF_TOKEN env var)",
+        help="HuggingFace token for gated/private model downloads (overrides HF_TOKEN env var)",
     )
     parser.add_argument(
         "--osb-inpainting-method",
@@ -791,7 +791,7 @@ def main():
         help="Inpainting method for outside text removal (default: lama_manga).",
     )
     parser.add_argument(
-        "--osb-flux-backend",
+        "--osb-inpainting-backend",
         type=str,
         choices=["sdcpp", "sdnq", "nunchaku"],
         default=None,
@@ -802,13 +802,13 @@ def main():
         ),
     )
     parser.add_argument(
-        "--osb-flux-low-vram",
-        dest="osb_flux_low_vram",
+        "--osb-sdnq-low-vram",
+        dest="osb_sdnq_low_vram",
         action="store_true",
         help="Force CPU group offload for SDNQ models (slower, lower VRAM).",
     )
     parser.add_argument(
-        "--osb-flux-sdnq-quant",
+        "--osb-sdnq-quant",
         type=str,
         choices=FLUX_SDNQ_QUANTS,
         default=None,
@@ -819,7 +819,7 @@ def main():
         ),
     )
     parser.add_argument(
-        "--osb-flux-sdcpp-cache-mode",
+        "--osb-sdcpp-cache-mode",
         type=str,
         choices=["spectrum", "step-skip", "none"],
         default="step-skip",
@@ -830,7 +830,7 @@ def main():
         ),
     )
     parser.add_argument(
-        "--osb-flux-sdcpp-diffusion-quant",
+        "--osb-sdcpp-diffusion-quant",
         type=str,
         choices=FLUX_SDCPP_DIFFUSION_QUANTS,
         default=None,
@@ -841,7 +841,7 @@ def main():
         ),
     )
     parser.add_argument(
-        "--osb-flux-sdcpp-text-encoder-quant",
+        "--osb-sdcpp-text-encoder-quant",
         type=str,
         choices=FLUX_SDCPP_TEXT_ENCODER_QUANTS,
         default=None,
@@ -852,20 +852,20 @@ def main():
         ),
     )
     parser.add_argument(
-        "--osb-no-flux-upscale-small-crops",
-        dest="osb_flux_upscale_small_crops",
+        "--osb-no-upscale-small-crops",
+        dest="osb_upscale_small_crops",
         action="store_false",
         help="Disable scaling small OSB crops to ~1MP before inference (not Kontext or LaMa)",
     )
-    parser.set_defaults(osb_flux_upscale_small_crops=True)
+    parser.set_defaults(osb_upscale_small_crops=True)
     parser.add_argument(
-        "--osb-flux-group-regions",
+        "--osb-group-inpainting-regions",
         action="store_true",
         help="Group non-solid OSB regions into one expanded inpainting mask per page",
     )
     parser.add_argument(
         "--osb-no-preserve-art",
-        dest="osb_flux_preserve_art",
+        dest="osb_preserve_art",
         action="store_false",
         help=(
             "Paste the whole inpainted patch instead of only over the letters found by "
@@ -873,10 +873,10 @@ def main():
             "(LaMa always preserves it)"
         ),
     )
-    parser.set_defaults(osb_flux_preserve_art=True)
+    parser.set_defaults(osb_preserve_art=True)
 
     parser.add_argument(
-        "--osb-flux-steps",
+        "--osb-inpainting-steps",
         type=int,
         default=None,
         help=(
@@ -890,13 +890,13 @@ def main():
     )
     parser.add_argument(
         "--osb-no-luminance-correction",
-        dest="osb_flux_luminance_correction",
+        dest="osb_luminance_correction",
         action="store_false",
         help="Disable luminance correction that matches generated patch brightness to surrounding context",
     )
-    parser.set_defaults(osb_flux_luminance_correction=True)
+    parser.set_defaults(osb_luminance_correction=True)
     parser.add_argument(
-        "--osb-flux-residual-threshold",
+        "--osb-kontext-residual-threshold",
         type=float,
         default=0.15,
         help="Residual diff threshold for Flux.1 Kontext via Nunchaku (0.0-1.0)",
@@ -937,7 +937,7 @@ def main():
         help="Outline width for OSB text as fraction of font size (0-0.3)",
     )
     parser.add_argument(
-        "--osb-line-spacing",
+        "--osb-line-spacing-mult",
         type=float,
         default=1.0,
         help="Line spacing multiplier for OSB text (0.5-2.0)",
@@ -1017,7 +1017,7 @@ def main():
         help="Confidence threshold for OSB text detection (0.0-1.0)",
     )
     parser.add_argument(
-        "--osb-text-free-only",
+        "--osb-caption-boxes-only",
         action="store_true",
         help=(
             "Only target 'narration_block' detections from the RF-DETR layout model "
@@ -1050,11 +1050,11 @@ def main():
         ),
     )
     parser.add_argument(
-        "--osb-page-filter-min-area",
+        "--osb-page-filter-max-area",
         type=float,
         default=0.05,
         help=(
-            "Minimum area ratio (0-0.2) to treat detection as a potential page number; "
+            "Maximum area ratio (0-0.2) to treat detection as a potential page number; "
             "only used when page-number filtering is enabled"
         ),
     )
@@ -1129,47 +1129,47 @@ def main():
 
     osb_method = args.osb_inpainting_method
     osb_backends = flux_method_backends(osb_method)
-    if args.osb_flux_backend is None:
-        args.osb_flux_backend = flux_valid_backend(osb_method, "sdnq")
-    elif osb_backends and args.osb_flux_backend not in osb_backends:
+    if args.osb_inpainting_backend is None:
+        args.osb_inpainting_backend = flux_valid_backend(osb_method, "sdnq")
+    elif osb_backends and args.osb_inpainting_backend not in osb_backends:
         parser.error(
-            f"--osb-flux-backend {args.osb_flux_backend} is not supported with "
+            f"--osb-inpainting-backend {args.osb_inpainting_backend} is not supported with "
             f"--osb-inpainting-method {osb_method}. "
             f"Valid backends: {', '.join(osb_backends)}."
         )
-    if args.osb_flux_steps is None:
-        args.osb_flux_steps = flux_steps_range(osb_method)[0]
-    if args.osb_flux_backend == "sdnq" and args.osb_flux_sdnq_quant:
+    if args.osb_inpainting_steps is None:
+        args.osb_inpainting_steps = flux_steps_range(osb_method)[0]
+    if args.osb_inpainting_backend == "sdnq" and args.osb_sdnq_quant:
         valid_sdnq_quants = flux_sdnq_quants(osb_method)
-        if not valid_sdnq_quants or args.osb_flux_sdnq_quant not in valid_sdnq_quants:
+        if not valid_sdnq_quants or args.osb_sdnq_quant not in valid_sdnq_quants:
             parser.error(
-                "--osb-flux-sdnq-quant "
-                f"{args.osb_flux_sdnq_quant} is not available for "
+                "--osb-sdnq-quant "
+                f"{args.osb_sdnq_quant} is not available for "
                 f"{osb_method}. "
                 "Valid SDNQ quants: "
                 f"{', '.join(valid_sdnq_quants) or 'none'}."
             )
-    if args.osb_flux_backend == "sdcpp" and args.osb_flux_sdcpp_diffusion_quant:
+    if args.osb_inpainting_backend == "sdcpp" and args.osb_sdcpp_diffusion_quant:
         valid_diffusion_quants = flux_sdcpp_diffusion_quants(osb_method)
-        if args.osb_flux_sdcpp_diffusion_quant not in valid_diffusion_quants:
+        if args.osb_sdcpp_diffusion_quant not in valid_diffusion_quants:
             parser.error(
-                "--osb-flux-sdcpp-diffusion-quant "
-                f"{args.osb_flux_sdcpp_diffusion_quant} is not available for "
+                "--osb-sdcpp-diffusion-quant "
+                f"{args.osb_sdcpp_diffusion_quant} is not available for "
                 f"{osb_method}. "
                 "Valid diffusion quants: "
                 f"{', '.join(valid_diffusion_quants) or 'none'}."
             )
-    if args.osb_flux_backend == "sdcpp" and args.osb_flux_sdcpp_text_encoder_quant:
+    if args.osb_inpainting_backend == "sdcpp" and args.osb_sdcpp_text_encoder_quant:
         valid_text_encoder_quants = flux_sdcpp_text_encoder_quants(
             args.osb_inpainting_method
         )
         if (
             not valid_text_encoder_quants
-            or args.osb_flux_sdcpp_text_encoder_quant not in valid_text_encoder_quants
+            or args.osb_sdcpp_text_encoder_quant not in valid_text_encoder_quants
         ):
             parser.error(
-                "--osb-flux-sdcpp-text-encoder-quant "
-                f"{args.osb_flux_sdcpp_text_encoder_quant} is not available for "
+                "--osb-sdcpp-text-encoder-quant "
+                f"{args.osb_sdcpp_text_encoder_quant} is not available for "
                 f"{args.osb_inpainting_method}. "
                 "Valid text encoder quants: "
                 f"{', '.join(valid_text_encoder_quants) or 'none'}."
@@ -1206,10 +1206,8 @@ def main():
 
     provider = args.provider
     key_field, key_env_vars = PROVIDER_API_KEYS[provider]
-    # The CLI flag for SpaceXAI is --spacexai-api-key; others match the config field
-    key_arg = "spacexai_api_key" if provider == "SpaceXAI" else key_field
-    api_key = getattr(args, key_arg, None) or env_api_key(provider)
-    api_key_arg_name = "--" + key_arg.replace("_", "-")
+    api_key = getattr(args, key_field, None) or env_api_key(provider)
+    api_key_arg_name = "--" + key_field.replace("_", "-")
     api_key_env_var = " or ".join(key_env_vars)
     default_model = CLI_DEFAULT_MODELS[provider]
     compatible_url = (
@@ -1269,6 +1267,7 @@ def main():
     use_otsu_config_val = args.use_otsu_threshold
 
     config = MangaTranslatorConfig(
+        huggingface_token=args.hf_token or os.environ.get("HF_TOKEN", ""),
         verbose=args.verbose,
         device=target_device,
         cleaning_only=args.cleaning_only,
@@ -1290,7 +1289,7 @@ def main():
         cleaning=CleaningConfig(
             thresholding_value=args.thresholding_value,
             use_otsu_threshold=use_otsu_config_val,
-            auto_threshold=args.auto_threshold,
+            scale_threshold_to_background=args.scale_threshold_to_background,
             roi_shrink_px=max(0, min(10, int(args.roi_shrink_px))),
             inpaint_colored_bubbles=args.inpaint_colored_bubbles,
             text_segmentation=args.text_segmentation,
@@ -1326,7 +1325,7 @@ def main():
             verbosity=args.verbosity,
             send_full_page_context=args.send_full_page_context,
             whiteout_conjoined_bubbles=args.whiteout_conjoined_bubbles,
-            upscale_method=args.upscale_method,
+            resize_method=args.resize_method,
             bubble_min_side_pixels=args.bubble_min_side_pixels,
             context_image_max_side_pixels=args.context_image_max_side_pixels,
             previous_context_image_count=(
@@ -1380,55 +1379,54 @@ def main():
             enabled=args.osb_enable,
             enable_page_number_filtering=args.osb_filter_page_numbers,
             page_filter_margin_threshold=args.osb_page_filter_margin,
-            page_filter_min_area_ratio=args.osb_page_filter_min_area,
+            page_filter_max_area_ratio=args.osb_page_filter_max_area,
             min_area_ignore_ratio=args.osb_min_area_ignore_ratio,
-            huggingface_token=args.osb_hf_token or os.environ.get("HF_TOKEN", ""),
             inpainting_method=args.osb_inpainting_method,
-            flux_backend=args.osb_flux_backend,
-            flux_low_vram=args.osb_flux_low_vram,
-            flux_sdnq_quant=args.osb_flux_sdnq_quant or "",
-            flux_sdcpp_cache_mode=args.osb_flux_sdcpp_cache_mode,
-            flux_sdcpp_diffusion_quant=args.osb_flux_sdcpp_diffusion_quant or "",
-            flux_sdcpp_text_encoder_quant=args.osb_flux_sdcpp_text_encoder_quant or "",
-            flux_num_inference_steps=args.osb_flux_steps,
-            flux_luminance_correction=args.osb_flux_luminance_correction,
-            flux_upscale_small_crops=args.osb_flux_upscale_small_crops,
-            flux_group_regions=args.osb_flux_group_regions,
-            flux_preserve_art=args.osb_flux_preserve_art,
-            flux_residual_diff_threshold=args.osb_flux_residual_threshold,
-            osb_confidence=args.osb_confidence,
-            osb_text_free_only=args.osb_text_free_only,
-            osb_recover_missed_text=args.osb_recover_missed_text,
+            inpainting_backend=args.osb_inpainting_backend,
+            sdnq_low_vram=args.osb_sdnq_low_vram,
+            sdnq_quant=args.osb_sdnq_quant or "",
+            sdcpp_cache_mode=args.osb_sdcpp_cache_mode,
+            sdcpp_diffusion_quant=args.osb_sdcpp_diffusion_quant or "",
+            sdcpp_text_encoder_quant=args.osb_sdcpp_text_encoder_quant or "",
+            inpainting_steps=args.osb_inpainting_steps,
+            luminance_correction=args.osb_luminance_correction,
+            upscale_small_crops=args.osb_upscale_small_crops,
+            group_inpainting_regions=args.osb_group_inpainting_regions,
+            preserve_art=args.osb_preserve_art,
+            kontext_residual_diff_threshold=args.osb_kontext_residual_threshold,
+            confidence=args.osb_confidence,
+            caption_boxes_only=args.osb_caption_boxes_only,
+            recover_missed_text=args.osb_recover_missed_text,
             seed=args.osb_seed,
-            osb_font_dir=args.osb_font_dir,
-            osb_max_font_size=args.osb_max_font_size,
-            osb_min_font_size=args.osb_min_font_size,
-            osb_use_ligatures=args.osb_use_ligatures,
-            osb_outline_ratio=args.osb_outline_ratio,
-            osb_line_spacing=args.osb_line_spacing,
-            osb_padding_pixels=args.osb_padding_pixels,
-            osb_auto_vertical_text=args.osb_auto_vertical_text,
-            osb_vertical_line_spacing_mult=args.osb_vertical_line_spacing_mult,
-            osb_vertical_font_size_mult=args.osb_vertical_font_size_mult,
+            font_dir=args.osb_font_dir,
+            max_font_size=args.osb_max_font_size,
+            min_font_size=args.osb_min_font_size,
+            use_ligatures=args.osb_use_ligatures,
+            outline_ratio=args.osb_outline_ratio,
+            line_spacing_mult=args.osb_line_spacing_mult,
+            padding_pixels=args.osb_padding_pixels,
+            auto_vertical_text=args.osb_auto_vertical_text,
+            vertical_line_spacing_mult=args.osb_vertical_line_spacing_mult,
+            vertical_font_size_mult=args.osb_vertical_font_size_mult,
             bbox_expansion_percent_width=args.osb_bbox_expansion_width,
             bbox_expansion_percent_height=args.osb_bbox_expansion_height,
-            osb_render_expansion_narrow_multiplier=args.osb_render_expansion_narrow,
-            osb_render_expansion_tiny_multiplier=args.osb_render_expansion_tiny,
-            osb_render_expansion_aspect_ratio_threshold=(
+            render_expansion_narrow_multiplier=args.osb_render_expansion_narrow,
+            render_expansion_tiny_multiplier=args.osb_render_expansion_tiny,
+            render_expansion_aspect_ratio_threshold=(
                 args.osb_render_expansion_aspect_threshold
             ),
-            osb_render_expansion_area_ratio_threshold=(
+            render_expansion_area_ratio_threshold=(
                 args.osb_render_expansion_area_threshold
             ),
             text_box_proximity_ratio=args.osb_text_box_proximity_ratio,
-            osb_follow_tilt=args.osb_follow_tilt,
-            osb_max_tilt_deg=args.osb_max_tilt_deg,
-            osb_min_tilt_deg=args.osb_min_tilt_deg,
-            osb_tilt_confidence_threshold=args.osb_tilt_confidence_threshold,
+            follow_tilt=args.osb_follow_tilt,
+            max_tilt_deg=args.osb_max_tilt_deg,
+            min_tilt_deg=args.osb_min_tilt_deg,
+            tilt_confidence_threshold=args.osb_tilt_confidence_threshold,
         ),
         preprocessing=PreprocessingConfig(
-            enabled=args.image_upscale_mode == "initial",
-            factor=args.image_upscale_factor,
+            upscale_initial_image=args.image_upscale_mode == "initial",
+            upscale_factor=args.image_upscale_factor,
             auto_scale=args.auto_scale,
             split_long_strips=args.split_long_strips,
         ),

@@ -40,7 +40,7 @@ class UICleaningSettings:
 
     thresholding_value: int = 200
     use_otsu_threshold: bool = False
-    auto_threshold: bool = True
+    scale_threshold_to_background: bool = True
     roi_shrink_px: int = 5
     inpaint_colored_bubbles: bool = True
     text_segmentation: bool = True
@@ -54,7 +54,7 @@ class UITranslationProviderSettings:
     google_api_key: str | None = ""
     openai_api_key: str | None = ""
     anthropic_api_key: str | None = ""
-    xai_api_key: str | None = ""
+    spacexai_api_key: str | None = ""
     meta_api_key: str | None = ""
     deepseek_api_key: str | None = ""
     zai_api_key: str | None = ""
@@ -81,7 +81,7 @@ class UITranslationLLMSettings:
     reading_direction: str = "rtl"
     send_full_page_context: bool = True
     whiteout_conjoined_bubbles: bool = True
-    upscale_method: str = "model_lite"
+    resize_method: str = "model_lite"
     bubble_min_side_pixels: int = 128
     context_image_max_side_pixels: int = 1024
     osb_min_side_pixels: int = 128
@@ -132,64 +132,61 @@ class UIOutsideTextSettings:
     enabled: bool = True
     enable_page_number_filtering: bool = False
     page_filter_margin_threshold: float = 0.1
-    page_filter_min_area_ratio: float = 0.05
+    page_filter_max_area_ratio: float = 0.05
     min_area_ignore_ratio: float = 0.0
     seed: int = 1  # -1 = random
-    huggingface_token: str = ""
     # flux_klein_9b, flux_klein_4b, flux_kontext, flux3_klein, fibo2_edit_turbo,
     # qwen_image_2_1_turbo, lama_manga, opencv, none
     inpainting_method: str = "lama_manga"
-    flux_backend: str = "sdnq"  # "sdcpp", "sdnq", "nunchaku"; see FLUX_METHOD_BACKENDS
-    flux_low_vram: bool = False  # Force CPU group offload for SDNQ
-    flux_sdnq_quant: str = "4bit"
-    flux_sdcpp_cache_mode: str = "step-skip"
-    flux_sdcpp_diffusion_quant: str = "Q4_K_M"
-    flux_sdcpp_text_encoder_quant: str = "Q4_K_XL"
-    flux_num_inference_steps: int = 4
-    flux_luminance_correction: bool = (
-        True  # Match patch luminance to surrounding context
+    inpainting_backend: str = (
+        "sdnq"  # "sdcpp", "sdnq", "nunchaku"; see FLUX_METHOD_BACKENDS
     )
-    flux_upscale_small_crops: bool = True
-    flux_group_regions: bool = False
-    flux_preserve_art: bool = True
-    flux_residual_diff_threshold: float = 0.15
-    osb_confidence: float = 0.45
-    osb_text_free_only: bool = False
-    osb_recover_missed_text: bool = True
-    osb_font_dir: str = ""  # Empty = use main font
-    osb_max_font_size: int = 64
-    osb_min_font_size: int = 10
-    osb_use_ligatures: bool = False
-    osb_outline_ratio: float = 0.15
-    osb_line_spacing: float = 1.0
-    osb_padding_pixels: float = 4.0
-    osb_auto_vertical_text: bool = True
-    osb_vertical_line_spacing_mult: float = 1.0
-    osb_vertical_font_size_mult: float = 1.0
+    sdnq_low_vram: bool = False  # Force CPU group offload for SDNQ
+    sdnq_quant: str = "4bit"
+    sdcpp_cache_mode: str = "step-skip"
+    sdcpp_diffusion_quant: str = "Q4_K_M"
+    sdcpp_text_encoder_quant: str = "Q4_K_XL"
+    inpainting_steps: int = 4
+    luminance_correction: bool = True  # Match patch luminance to surrounding context
+    upscale_small_crops: bool = True
+    group_inpainting_regions: bool = False
+    preserve_art: bool = True
+    kontext_residual_diff_threshold: float = 0.15
+    confidence: float = 0.45
+    caption_boxes_only: bool = False
+    recover_missed_text: bool = True
+    font_dir: str = ""  # Empty = use main font
+    max_font_size: int = 64
+    min_font_size: int = 10
+    use_ligatures: bool = False
+    outline_ratio: float = 0.15
+    line_spacing_mult: float = 1.0
+    padding_pixels: float = 4.0
+    auto_vertical_text: bool = True
+    vertical_line_spacing_mult: float = 1.0
+    vertical_font_size_mult: float = 1.0
     bbox_expansion_percent_width: float = 0.1
     bbox_expansion_percent_height: float = 0.1
-    osb_render_expansion_narrow_multiplier: float = 1.0
-    osb_render_expansion_tiny_multiplier: float = 1.0
-    osb_render_expansion_aspect_ratio_threshold: float = 0.4
-    osb_render_expansion_area_ratio_threshold: float = 0.005
+    render_expansion_narrow_multiplier: float = 1.0
+    render_expansion_tiny_multiplier: float = 1.0
+    render_expansion_aspect_ratio_threshold: float = 0.4
+    render_expansion_area_ratio_threshold: float = 0.005
     text_box_proximity_ratio: float = 0.02
-    osb_follow_tilt: bool = True
-    osb_max_tilt_deg: float = 20.0
-    osb_min_tilt_deg: float = 3.0
-    osb_tilt_confidence_threshold: float = 0.5
+    follow_tilt: bool = True
+    max_tilt_deg: float = 20.0
+    min_tilt_deg: float = 3.0
+    tilt_confidence_threshold: float = 0.5
 
     def __post_init__(self) -> None:
-        self.flux_backend = flux_valid_backend(
-            self.inpainting_method, self.flux_backend
+        self.inpainting_backend = flux_valid_backend(
+            self.inpainting_method, self.inpainting_backend
         )
-        self.flux_sdnq_quant = flux_sdnq_valid_quant(
-            self.inpainting_method, self.flux_sdnq_quant
+        self.sdnq_quant = flux_sdnq_valid_quant(self.inpainting_method, self.sdnq_quant)
+        self.sdcpp_diffusion_quant = flux_sdcpp_valid_diffusion_quant(
+            self.inpainting_method, self.sdcpp_diffusion_quant
         )
-        self.flux_sdcpp_diffusion_quant = flux_sdcpp_valid_diffusion_quant(
-            self.inpainting_method, self.flux_sdcpp_diffusion_quant
-        )
-        self.flux_sdcpp_text_encoder_quant = flux_sdcpp_valid_text_encoder_quant(
-            self.inpainting_method, self.flux_sdcpp_text_encoder_quant
+        self.sdcpp_text_encoder_quant = flux_sdcpp_valid_text_encoder_quant(
+            self.inpainting_method, self.sdcpp_text_encoder_quant
         )
 
 
@@ -197,6 +194,7 @@ class UIOutsideTextSettings:
 class UIGeneralSettings:
     """UI state for general application settings."""
 
+    huggingface_token: str = ""
     verbose: bool = False
     cleaning_only: bool = False
     upscaling_only: bool = False
@@ -268,7 +266,7 @@ class UIConfigState:
             "reading_direction": self.llm_settings.reading_direction,
             "thresholding_value": self.cleaning.thresholding_value,
             "use_otsu_threshold": self.cleaning.use_otsu_threshold,
-            "auto_threshold": self.cleaning.auto_threshold,
+            "scale_threshold_to_background": self.cleaning.scale_threshold_to_background,
             "roi_shrink_px": self.cleaning.roi_shrink_px,
             "inpaint_colored_bubbles": self.cleaning.inpaint_colored_bubbles,
             "text_segmentation": self.cleaning.text_segmentation,
@@ -276,7 +274,7 @@ class UIConfigState:
             "google_api_key": self.provider_settings.google_api_key,
             "openai_api_key": self.provider_settings.openai_api_key,
             "anthropic_api_key": self.provider_settings.anthropic_api_key,
-            "xai_api_key": self.provider_settings.xai_api_key,
+            "spacexai_api_key": self.provider_settings.spacexai_api_key,
             "meta_api_key": self.provider_settings.meta_api_key,
             "deepseek_api_key": self.provider_settings.deepseek_api_key,
             "zai_api_key": self.provider_settings.zai_api_key,
@@ -297,7 +295,7 @@ class UIConfigState:
             "ocr_method": self.llm_settings.ocr_method,
             "send_full_page_context": self.llm_settings.send_full_page_context,
             "whiteout_conjoined_bubbles": self.llm_settings.whiteout_conjoined_bubbles,
-            "upscale_method": self.llm_settings.upscale_method,
+            "resize_method": self.llm_settings.resize_method,
             "bubble_min_side_pixels": self.llm_settings.bubble_min_side_pixels,
             "context_image_max_side_pixels": self.llm_settings.context_image_max_side_pixels,
             "osb_min_side_pixels": self.llm_settings.osb_min_side_pixels,
@@ -322,59 +320,59 @@ class UIConfigState:
             "auto_vertical_text": self.rendering.auto_vertical_text,
             "vertical_line_spacing_mult": self.rendering.vertical_line_spacing_mult,
             "vertical_font_size_mult": self.rendering.vertical_font_size_mult,
+            "huggingface_token": self.general.huggingface_token,
             "outside_text_enabled": self.outside_text.enabled,
             "outside_text_seed": self.outside_text.seed,
-            "outside_text_huggingface_token": self.outside_text.huggingface_token,
             "outside_text_inpainting_method": self.outside_text.inpainting_method,
-            "outside_text_flux_backend": self.outside_text.flux_backend,
-            "outside_text_flux_low_vram": self.outside_text.flux_low_vram,
-            "outside_text_flux_sdnq_quant": self.outside_text.flux_sdnq_quant,
-            "outside_text_flux_sdcpp_cache_mode": self.outside_text.flux_sdcpp_cache_mode,
-            "outside_text_flux_sdcpp_diffusion_quant": self.outside_text.flux_sdcpp_diffusion_quant,
-            "outside_text_flux_sdcpp_text_encoder_quant": self.outside_text.flux_sdcpp_text_encoder_quant,
-            "outside_text_flux_num_inference_steps": self.outside_text.flux_num_inference_steps,
-            "outside_text_flux_luminance_correction": self.outside_text.flux_luminance_correction,
-            "outside_text_flux_upscale_small_crops": self.outside_text.flux_upscale_small_crops,
-            "outside_text_flux_group_regions": self.outside_text.flux_group_regions,
-            "outside_text_flux_preserve_art": self.outside_text.flux_preserve_art,
-            "outside_text_flux_residual_diff_threshold": self.outside_text.flux_residual_diff_threshold,
-            "outside_text_osb_confidence": self.outside_text.osb_confidence,
-            "outside_text_osb_text_free_only": self.outside_text.osb_text_free_only,
-            "outside_text_osb_recover_missed_text": self.outside_text.osb_recover_missed_text,
+            "outside_text_inpainting_backend": self.outside_text.inpainting_backend,
+            "outside_text_sdnq_low_vram": self.outside_text.sdnq_low_vram,
+            "outside_text_sdnq_quant": self.outside_text.sdnq_quant,
+            "outside_text_sdcpp_cache_mode": self.outside_text.sdcpp_cache_mode,
+            "outside_text_sdcpp_diffusion_quant": self.outside_text.sdcpp_diffusion_quant,
+            "outside_text_sdcpp_text_encoder_quant": self.outside_text.sdcpp_text_encoder_quant,
+            "outside_text_inpainting_steps": self.outside_text.inpainting_steps,
+            "outside_text_luminance_correction": self.outside_text.luminance_correction,
+            "outside_text_upscale_small_crops": self.outside_text.upscale_small_crops,
+            "outside_text_group_inpainting_regions": self.outside_text.group_inpainting_regions,
+            "outside_text_preserve_art": self.outside_text.preserve_art,
+            "outside_text_kontext_residual_diff_threshold": self.outside_text.kontext_residual_diff_threshold,
+            "outside_text_confidence": self.outside_text.confidence,
+            "outside_text_caption_boxes_only": self.outside_text.caption_boxes_only,
+            "outside_text_recover_missed_text": self.outside_text.recover_missed_text,
             "outside_text_enable_page_number_filtering": self.outside_text.enable_page_number_filtering,
             "outside_text_page_filter_margin_threshold": self.outside_text.page_filter_margin_threshold,
-            "outside_text_page_filter_min_area_ratio": self.outside_text.page_filter_min_area_ratio,
+            "outside_text_page_filter_max_area_ratio": self.outside_text.page_filter_max_area_ratio,
             "outside_text_min_area_ignore_ratio": self.outside_text.min_area_ignore_ratio,
-            "outside_text_osb_font_pack": self.outside_text.osb_font_dir,
-            "outside_text_osb_max_font_size": self.outside_text.osb_max_font_size,
-            "outside_text_osb_min_font_size": self.outside_text.osb_min_font_size,
-            "outside_text_osb_use_ligatures": self.outside_text.osb_use_ligatures,
-            "outside_text_osb_outline_ratio": self.outside_text.osb_outline_ratio,
-            "outside_text_osb_line_spacing": self.outside_text.osb_line_spacing,
-            "outside_text_osb_padding_pixels": self.outside_text.osb_padding_pixels,
-            "outside_text_osb_auto_vertical_text": self.outside_text.osb_auto_vertical_text,
-            "outside_text_osb_vertical_line_spacing_mult": self.outside_text.osb_vertical_line_spacing_mult,
-            "outside_text_osb_vertical_font_size_mult": self.outside_text.osb_vertical_font_size_mult,
+            "outside_text_font_pack": self.outside_text.font_dir,
+            "outside_text_max_font_size": self.outside_text.max_font_size,
+            "outside_text_min_font_size": self.outside_text.min_font_size,
+            "outside_text_use_ligatures": self.outside_text.use_ligatures,
+            "outside_text_outline_ratio": self.outside_text.outline_ratio,
+            "outside_text_line_spacing_mult": self.outside_text.line_spacing_mult,
+            "outside_text_padding_pixels": self.outside_text.padding_pixels,
+            "outside_text_auto_vertical_text": self.outside_text.auto_vertical_text,
+            "outside_text_vertical_line_spacing_mult": self.outside_text.vertical_line_spacing_mult,
+            "outside_text_vertical_font_size_mult": self.outside_text.vertical_font_size_mult,
             "outside_text_bbox_expansion_percent_width": self.outside_text.bbox_expansion_percent_width,
             "outside_text_bbox_expansion_percent_height": self.outside_text.bbox_expansion_percent_height,
-            "outside_text_osb_render_expansion_narrow_multiplier": (
-                self.outside_text.osb_render_expansion_narrow_multiplier
+            "outside_text_render_expansion_narrow_multiplier": (
+                self.outside_text.render_expansion_narrow_multiplier
             ),
-            "outside_text_osb_render_expansion_tiny_multiplier": (
-                self.outside_text.osb_render_expansion_tiny_multiplier
+            "outside_text_render_expansion_tiny_multiplier": (
+                self.outside_text.render_expansion_tiny_multiplier
             ),
-            "outside_text_osb_render_expansion_aspect_ratio_threshold": (
-                self.outside_text.osb_render_expansion_aspect_ratio_threshold
+            "outside_text_render_expansion_aspect_ratio_threshold": (
+                self.outside_text.render_expansion_aspect_ratio_threshold
             ),
-            "outside_text_osb_render_expansion_area_ratio_threshold": (
-                self.outside_text.osb_render_expansion_area_ratio_threshold
+            "outside_text_render_expansion_area_ratio_threshold": (
+                self.outside_text.render_expansion_area_ratio_threshold
             ),
             "outside_text_text_box_proximity_ratio": self.outside_text.text_box_proximity_ratio,
-            "outside_text_osb_follow_tilt": self.outside_text.osb_follow_tilt,
-            "outside_text_osb_max_tilt_deg": self.outside_text.osb_max_tilt_deg,
-            "outside_text_osb_min_tilt_deg": self.outside_text.osb_min_tilt_deg,
-            "outside_text_osb_tilt_confidence_threshold": (
-                self.outside_text.osb_tilt_confidence_threshold
+            "outside_text_follow_tilt": self.outside_text.follow_tilt,
+            "outside_text_max_tilt_deg": self.outside_text.max_tilt_deg,
+            "outside_text_min_tilt_deg": self.outside_text.min_tilt_deg,
+            "outside_text_tilt_confidence_threshold": (
+                self.outside_text.tilt_confidence_threshold
             ),
             "output_format": self.output.output_format,
             "jpeg_quality": self.output.jpeg_quality,
@@ -460,8 +458,9 @@ class UIConfigState:
                 use_otsu_threshold=data.get(
                     "use_otsu_threshold", defaults["use_otsu_threshold"]
                 ),
-                auto_threshold=data.get(
-                    "auto_threshold", defaults.get("auto_threshold", True)
+                scale_threshold_to_background=data.get(
+                    "scale_threshold_to_background",
+                    defaults.get("scale_threshold_to_background", True),
                 ),
                 roi_shrink_px=data.get(
                     "roi_shrink_px", defaults.get("roi_shrink_px", 5)
@@ -487,81 +486,74 @@ class UIConfigState:
                     "outside_text_page_filter_margin_threshold",
                     defaults.get("outside_text_page_filter_margin_threshold", 0.1),
                 ),
-                page_filter_min_area_ratio=data.get(
-                    "outside_text_page_filter_min_area_ratio",
-                    defaults.get("outside_text_page_filter_min_area_ratio", 0.05),
+                page_filter_max_area_ratio=data.get(
+                    "outside_text_page_filter_max_area_ratio",
+                    defaults.get("outside_text_page_filter_max_area_ratio", 0.05),
                 ),
                 min_area_ignore_ratio=data.get(
                     "outside_text_min_area_ignore_ratio",
                     defaults.get("outside_text_min_area_ignore_ratio", 0.0),
                 ),
                 seed=data.get("outside_text_seed", 1),
-                huggingface_token=data.get("outside_text_huggingface_token", ""),
                 inpainting_method=data.get(
                     "outside_text_inpainting_method",
                     defaults.get("outside_text_inpainting_method", "lama_manga"),
                 ),
-                flux_backend=data.get(
-                    "outside_text_flux_backend",
-                    defaults.get("outside_text_flux_backend", "sdnq"),
+                inpainting_backend=data.get(
+                    "outside_text_inpainting_backend",
+                    defaults.get("outside_text_inpainting_backend", "sdnq"),
                 ),
-                flux_low_vram=data.get("outside_text_flux_low_vram", False),
-                flux_sdnq_quant=data.get(
-                    "outside_text_flux_sdnq_quant",
-                    defaults.get("outside_text_flux_sdnq_quant", "4bit"),
+                sdnq_low_vram=data.get("outside_text_sdnq_low_vram", False),
+                sdnq_quant=data.get(
+                    "outside_text_sdnq_quant",
+                    defaults.get("outside_text_sdnq_quant", "4bit"),
                 ),
-                flux_sdcpp_cache_mode=data.get(
-                    "outside_text_flux_sdcpp_cache_mode",
-                    defaults.get("outside_text_flux_sdcpp_cache_mode", "step-skip"),
+                sdcpp_cache_mode=data.get(
+                    "outside_text_sdcpp_cache_mode",
+                    defaults.get("outside_text_sdcpp_cache_mode", "step-skip"),
                 ),
-                flux_sdcpp_diffusion_quant=data.get(
-                    "outside_text_flux_sdcpp_diffusion_quant",
-                    defaults.get("outside_text_flux_sdcpp_diffusion_quant", "Q4_K_M"),
+                sdcpp_diffusion_quant=data.get(
+                    "outside_text_sdcpp_diffusion_quant",
+                    defaults.get("outside_text_sdcpp_diffusion_quant", "Q4_K_M"),
                 ),
-                flux_sdcpp_text_encoder_quant=data.get(
-                    "outside_text_flux_sdcpp_text_encoder_quant",
-                    defaults.get(
-                        "outside_text_flux_sdcpp_text_encoder_quant", "Q4_K_XL"
-                    ),
+                sdcpp_text_encoder_quant=data.get(
+                    "outside_text_sdcpp_text_encoder_quant",
+                    defaults.get("outside_text_sdcpp_text_encoder_quant", "Q4_K_XL"),
                 ),
-                flux_num_inference_steps=data.get(
-                    "outside_text_flux_num_inference_steps", 4
+                inpainting_steps=data.get("outside_text_inpainting_steps", 4),
+                luminance_correction=data.get(
+                    "outside_text_luminance_correction", True
                 ),
-                flux_luminance_correction=data.get(
-                    "outside_text_flux_luminance_correction", True
+                upscale_small_crops=data.get("outside_text_upscale_small_crops", True),
+                group_inpainting_regions=data.get(
+                    "outside_text_group_inpainting_regions", False
                 ),
-                flux_upscale_small_crops=data.get(
-                    "outside_text_flux_upscale_small_crops", True
+                preserve_art=data.get("outside_text_preserve_art", True),
+                kontext_residual_diff_threshold=data.get(
+                    "outside_text_kontext_residual_diff_threshold", 0.15
                 ),
-                flux_group_regions=data.get("outside_text_flux_group_regions", False),
-                flux_preserve_art=data.get("outside_text_flux_preserve_art", True),
-                flux_residual_diff_threshold=data.get(
-                    "outside_text_flux_residual_diff_threshold", 0.15
+                confidence=data.get("outside_text_confidence", 0.45),
+                caption_boxes_only=data.get("outside_text_caption_boxes_only", False),
+                recover_missed_text=data.get("outside_text_recover_missed_text", True),
+                font_dir=data.get(
+                    "outside_text_font_pack",
+                    defaults.get("outside_text_font_pack", ""),
                 ),
-                osb_confidence=data.get("outside_text_osb_confidence", 0.45),
-                osb_text_free_only=data.get("outside_text_osb_text_free_only", False),
-                osb_recover_missed_text=data.get(
-                    "outside_text_osb_recover_missed_text", True
+                max_font_size=data.get("outside_text_max_font_size", 64),
+                min_font_size=data.get("outside_text_min_font_size", 10),
+                use_ligatures=data.get("outside_text_use_ligatures", False),
+                outline_ratio=data.get("outside_text_outline_ratio", 0.15),
+                line_spacing_mult=data.get("outside_text_line_spacing_mult", 1.0),
+                padding_pixels=data.get("outside_text_padding_pixels", 4.0),
+                auto_vertical_text=data.get(
+                    "outside_text_auto_vertical_text",
+                    defaults.get("outside_text_auto_vertical_text", True),
                 ),
-                osb_font_dir=data.get(
-                    "outside_text_osb_font_pack",
-                    defaults.get("outside_text_osb_font_pack", ""),
+                vertical_line_spacing_mult=data.get(
+                    "outside_text_vertical_line_spacing_mult", 1.0
                 ),
-                osb_max_font_size=data.get("outside_text_osb_max_font_size", 64),
-                osb_min_font_size=data.get("outside_text_osb_min_font_size", 10),
-                osb_use_ligatures=data.get("outside_text_osb_use_ligatures", False),
-                osb_outline_ratio=data.get("outside_text_osb_outline_ratio", 0.15),
-                osb_line_spacing=data.get("outside_text_osb_line_spacing", 1.0),
-                osb_padding_pixels=data.get("outside_text_osb_padding_pixels", 4.0),
-                osb_auto_vertical_text=data.get(
-                    "outside_text_osb_auto_vertical_text",
-                    defaults.get("outside_text_osb_auto_vertical_text", True),
-                ),
-                osb_vertical_line_spacing_mult=data.get(
-                    "outside_text_osb_vertical_line_spacing_mult", 1.0
-                ),
-                osb_vertical_font_size_mult=data.get(
-                    "outside_text_osb_vertical_font_size_mult", 1.0
+                vertical_font_size_mult=data.get(
+                    "outside_text_vertical_font_size_mult", 1.0
                 ),
                 bbox_expansion_percent_width=data.get(
                     "outside_text_bbox_expansion_percent_width", 0.1
@@ -569,32 +561,30 @@ class UIConfigState:
                 bbox_expansion_percent_height=data.get(
                     "outside_text_bbox_expansion_percent_height", 0.1
                 ),
-                osb_render_expansion_narrow_multiplier=data.get(
-                    "outside_text_osb_render_expansion_narrow_multiplier",
+                render_expansion_narrow_multiplier=data.get(
+                    "outside_text_render_expansion_narrow_multiplier",
                     defaults.get(
-                        "outside_text_osb_render_expansion_narrow_multiplier", 1.0
+                        "outside_text_render_expansion_narrow_multiplier", 1.0
                     ),
                 ),
-                osb_render_expansion_tiny_multiplier=data.get(
-                    "outside_text_osb_render_expansion_tiny_multiplier",
-                    defaults.get(
-                        "outside_text_osb_render_expansion_tiny_multiplier", 1.0
-                    ),
+                render_expansion_tiny_multiplier=data.get(
+                    "outside_text_render_expansion_tiny_multiplier",
+                    defaults.get("outside_text_render_expansion_tiny_multiplier", 1.0),
                 ),
-                osb_render_expansion_aspect_ratio_threshold=data.get(
-                    "outside_text_osb_render_expansion_aspect_ratio_threshold", 0.4
+                render_expansion_aspect_ratio_threshold=data.get(
+                    "outside_text_render_expansion_aspect_ratio_threshold", 0.4
                 ),
-                osb_render_expansion_area_ratio_threshold=data.get(
-                    "outside_text_osb_render_expansion_area_ratio_threshold", 0.005
+                render_expansion_area_ratio_threshold=data.get(
+                    "outside_text_render_expansion_area_ratio_threshold", 0.005
                 ),
                 text_box_proximity_ratio=data.get(
                     "outside_text_text_box_proximity_ratio", 0.02
                 ),
-                osb_follow_tilt=data.get("outside_text_osb_follow_tilt", True),
-                osb_max_tilt_deg=data.get("outside_text_osb_max_tilt_deg", 20.0),
-                osb_min_tilt_deg=data.get("outside_text_osb_min_tilt_deg", 3.0),
-                osb_tilt_confidence_threshold=data.get(
-                    "outside_text_osb_tilt_confidence_threshold", 0.5
+                follow_tilt=data.get("outside_text_follow_tilt", True),
+                max_tilt_deg=data.get("outside_text_max_tilt_deg", 20.0),
+                min_tilt_deg=data.get("outside_text_min_tilt_deg", 3.0),
+                tilt_confidence_threshold=data.get(
+                    "outside_text_tilt_confidence_threshold", 0.5
                 ),
             ),
             provider_settings=UITranslationProviderSettings(
@@ -606,7 +596,9 @@ class UIConfigState:
                 anthropic_api_key=data.get(
                     "anthropic_api_key", defaults["anthropic_api_key"]
                 ),
-                xai_api_key=data.get("xai_api_key", defaults["xai_api_key"]),
+                spacexai_api_key=data.get(
+                    "spacexai_api_key", defaults["spacexai_api_key"]
+                ),
                 meta_api_key=data.get("meta_api_key", defaults.get("meta_api_key", "")),
                 deepseek_api_key=data.get(
                     "deepseek_api_key", defaults.get("deepseek_api_key", "")
@@ -650,8 +642,8 @@ class UIConfigState:
                 ),
                 send_full_page_context=data.get("send_full_page_context", True),
                 whiteout_conjoined_bubbles=data.get("whiteout_conjoined_bubbles", True),
-                upscale_method=data.get(
-                    "upscale_method", defaults.get("upscale_method", "model_lite")
+                resize_method=data.get(
+                    "resize_method", defaults.get("resize_method", "model_lite")
                 ),
                 bubble_min_side_pixels=data.get("bubble_min_side_pixels", 128),
                 context_image_max_side_pixels=data.get(
@@ -738,6 +730,9 @@ class UIConfigState:
                 ),
             ),
             general=UIGeneralSettings(
+                huggingface_token=data.get(
+                    "huggingface_token", defaults.get("huggingface_token", "")
+                ),
                 verbose=data.get("verbose", defaults["verbose"]),
                 cleaning_only=data.get("cleaning_only", defaults["cleaning_only"]),
                 upscaling_only=data.get(
@@ -852,7 +847,7 @@ def map_ui_to_backend_config(
     cleaning_cfg = CleaningConfig(
         thresholding_value=ui_state.cleaning.thresholding_value,
         use_otsu_threshold=ui_state.cleaning.use_otsu_threshold,
-        auto_threshold=ui_state.cleaning.auto_threshold,
+        scale_threshold_to_background=ui_state.cleaning.scale_threshold_to_background,
         roi_shrink_px=ui_state.cleaning.roi_shrink_px,
         inpaint_colored_bubbles=ui_state.cleaning.inpaint_colored_bubbles,
         text_segmentation=ui_state.cleaning.text_segmentation,
@@ -863,7 +858,7 @@ def map_ui_to_backend_config(
         google_api_key=ui_state.provider_settings.google_api_key or "",
         openai_api_key=ui_state.provider_settings.openai_api_key or "",
         anthropic_api_key=ui_state.provider_settings.anthropic_api_key or "",
-        xai_api_key=ui_state.provider_settings.xai_api_key or "",
+        spacexai_api_key=ui_state.provider_settings.spacexai_api_key or "",
         meta_api_key=ui_state.provider_settings.meta_api_key or "",
         deepseek_api_key=ui_state.provider_settings.deepseek_api_key or "",
         zai_api_key=ui_state.provider_settings.zai_api_key or "",
@@ -898,7 +893,7 @@ def map_ui_to_backend_config(
         media_resolution_context=ui_state.general.media_resolution_context,
         send_full_page_context=ui_state.llm_settings.send_full_page_context,
         whiteout_conjoined_bubbles=ui_state.llm_settings.whiteout_conjoined_bubbles,
-        upscale_method=ui_state.llm_settings.upscale_method,
+        resize_method=ui_state.llm_settings.resize_method,
         bubble_min_side_pixels=ui_state.llm_settings.bubble_min_side_pixels,
         context_image_max_side_pixels=ui_state.llm_settings.context_image_max_side_pixels,
         previous_context_image_count=(
@@ -967,8 +962,8 @@ def map_ui_to_backend_config(
 
     # Determine OSB font (use main font if not specified)
     osb_font_pack = (
-        ui_state.outside_text.osb_font_dir
-        if ui_state.outside_text.osb_font_dir
+        ui_state.outside_text.font_dir
+        if ui_state.outside_text.font_dir
         else ui_state.font_pack
     )
     osb_font_path = fonts_base_dir / osb_font_pack if osb_font_pack else None
@@ -977,57 +972,57 @@ def map_ui_to_backend_config(
         enabled=ui_state.outside_text.enabled,
         enable_page_number_filtering=ui_state.outside_text.enable_page_number_filtering,
         page_filter_margin_threshold=ui_state.outside_text.page_filter_margin_threshold,
-        page_filter_min_area_ratio=ui_state.outside_text.page_filter_min_area_ratio,
+        page_filter_max_area_ratio=ui_state.outside_text.page_filter_max_area_ratio,
         min_area_ignore_ratio=ui_state.outside_text.min_area_ignore_ratio,
         seed=ui_state.outside_text.seed,
-        huggingface_token=ui_state.outside_text.huggingface_token,
         inpainting_method=ui_state.outside_text.inpainting_method,
-        flux_backend=ui_state.outside_text.flux_backend,
-        flux_low_vram=ui_state.outside_text.flux_low_vram,
-        flux_sdnq_quant=ui_state.outside_text.flux_sdnq_quant,
-        flux_sdcpp_cache_mode=ui_state.outside_text.flux_sdcpp_cache_mode,
-        flux_sdcpp_diffusion_quant=ui_state.outside_text.flux_sdcpp_diffusion_quant,
-        flux_sdcpp_text_encoder_quant=ui_state.outside_text.flux_sdcpp_text_encoder_quant,
-        flux_num_inference_steps=ui_state.outside_text.flux_num_inference_steps,
-        flux_luminance_correction=ui_state.outside_text.flux_luminance_correction,
-        flux_upscale_small_crops=ui_state.outside_text.flux_upscale_small_crops,
-        flux_group_regions=ui_state.outside_text.flux_group_regions,
-        flux_preserve_art=ui_state.outside_text.flux_preserve_art,
-        flux_residual_diff_threshold=ui_state.outside_text.flux_residual_diff_threshold,
-        osb_confidence=ui_state.outside_text.osb_confidence,
-        osb_text_free_only=ui_state.outside_text.osb_text_free_only,
-        osb_recover_missed_text=ui_state.outside_text.osb_recover_missed_text,
-        osb_font_dir=str(osb_font_path) if osb_font_path else None,
-        osb_max_font_size=ui_state.outside_text.osb_max_font_size,
-        osb_min_font_size=ui_state.outside_text.osb_min_font_size,
-        osb_use_ligatures=ui_state.outside_text.osb_use_ligatures,
-        osb_outline_ratio=ui_state.outside_text.osb_outline_ratio,
-        osb_line_spacing=ui_state.outside_text.osb_line_spacing,
-        osb_padding_pixels=ui_state.outside_text.osb_padding_pixels,
-        osb_auto_vertical_text=ui_state.outside_text.osb_auto_vertical_text,
-        osb_vertical_line_spacing_mult=ui_state.outside_text.osb_vertical_line_spacing_mult,
-        osb_vertical_font_size_mult=ui_state.outside_text.osb_vertical_font_size_mult,
+        inpainting_backend=ui_state.outside_text.inpainting_backend,
+        sdnq_low_vram=ui_state.outside_text.sdnq_low_vram,
+        sdnq_quant=ui_state.outside_text.sdnq_quant,
+        sdcpp_cache_mode=ui_state.outside_text.sdcpp_cache_mode,
+        sdcpp_diffusion_quant=ui_state.outside_text.sdcpp_diffusion_quant,
+        sdcpp_text_encoder_quant=ui_state.outside_text.sdcpp_text_encoder_quant,
+        inpainting_steps=ui_state.outside_text.inpainting_steps,
+        luminance_correction=ui_state.outside_text.luminance_correction,
+        upscale_small_crops=ui_state.outside_text.upscale_small_crops,
+        group_inpainting_regions=ui_state.outside_text.group_inpainting_regions,
+        preserve_art=ui_state.outside_text.preserve_art,
+        kontext_residual_diff_threshold=ui_state.outside_text.kontext_residual_diff_threshold,
+        confidence=ui_state.outside_text.confidence,
+        caption_boxes_only=ui_state.outside_text.caption_boxes_only,
+        recover_missed_text=ui_state.outside_text.recover_missed_text,
+        font_dir=str(osb_font_path) if osb_font_path else None,
+        max_font_size=ui_state.outside_text.max_font_size,
+        min_font_size=ui_state.outside_text.min_font_size,
+        use_ligatures=ui_state.outside_text.use_ligatures,
+        outline_ratio=ui_state.outside_text.outline_ratio,
+        line_spacing_mult=ui_state.outside_text.line_spacing_mult,
+        padding_pixels=ui_state.outside_text.padding_pixels,
+        auto_vertical_text=ui_state.outside_text.auto_vertical_text,
+        vertical_line_spacing_mult=ui_state.outside_text.vertical_line_spacing_mult,
+        vertical_font_size_mult=ui_state.outside_text.vertical_font_size_mult,
         bbox_expansion_percent_width=ui_state.outside_text.bbox_expansion_percent_width,
         bbox_expansion_percent_height=ui_state.outside_text.bbox_expansion_percent_height,
-        osb_render_expansion_narrow_multiplier=ui_state.outside_text.osb_render_expansion_narrow_multiplier,
-        osb_render_expansion_tiny_multiplier=ui_state.outside_text.osb_render_expansion_tiny_multiplier,
-        osb_render_expansion_aspect_ratio_threshold=ui_state.outside_text.osb_render_expansion_aspect_ratio_threshold,
-        osb_render_expansion_area_ratio_threshold=ui_state.outside_text.osb_render_expansion_area_ratio_threshold,
+        render_expansion_narrow_multiplier=ui_state.outside_text.render_expansion_narrow_multiplier,
+        render_expansion_tiny_multiplier=ui_state.outside_text.render_expansion_tiny_multiplier,
+        render_expansion_aspect_ratio_threshold=ui_state.outside_text.render_expansion_aspect_ratio_threshold,
+        render_expansion_area_ratio_threshold=ui_state.outside_text.render_expansion_area_ratio_threshold,
         text_box_proximity_ratio=ui_state.outside_text.text_box_proximity_ratio,
-        osb_follow_tilt=ui_state.outside_text.osb_follow_tilt,
-        osb_max_tilt_deg=ui_state.outside_text.osb_max_tilt_deg,
-        osb_min_tilt_deg=ui_state.outside_text.osb_min_tilt_deg,
-        osb_tilt_confidence_threshold=ui_state.outside_text.osb_tilt_confidence_threshold,
+        follow_tilt=ui_state.outside_text.follow_tilt,
+        max_tilt_deg=ui_state.outside_text.max_tilt_deg,
+        min_tilt_deg=ui_state.outside_text.min_tilt_deg,
+        tilt_confidence_threshold=ui_state.outside_text.tilt_confidence_threshold,
     )
 
     preprocessing_cfg = PreprocessingConfig(
-        enabled=upscale_mode == "initial",
-        factor=upscale_factor,
+        upscale_initial_image=upscale_mode == "initial",
+        upscale_factor=upscale_factor,
         auto_scale=ui_state.general.auto_scale,
         split_long_strips=ui_state.general.split_long_strips,
     )
 
     backend_config = MangaTranslatorConfig(
+        huggingface_token=ui_state.general.huggingface_token,
         verbose=ui_state.general.verbose,
         device=target_device,
         detection=detection_cfg,

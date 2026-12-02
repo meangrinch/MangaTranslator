@@ -865,7 +865,7 @@ _PROVIDER_ENDPOINTS = {
     "Google": ("google_api_key", "Google", call_gemini_endpoint),
     "OpenAI": ("openai_api_key", "OpenAI", call_openai_endpoint),
     "Anthropic": ("anthropic_api_key", "Anthropic", call_anthropic_endpoint),
-    "SpaceXAI": ("xai_api_key", "SpaceXAI", call_xai_endpoint),
+    "SpaceXAI": ("spacexai_api_key", "SpaceXAI", call_xai_endpoint),
     "DeepSeek": ("deepseek_api_key", "DeepSeek", call_deepseek_endpoint),
     "Z.ai": ("zai_api_key", "Z.ai", call_zai_endpoint),
     "Moonshot AI": ("moonshot_api_key", "Moonshot", call_moonshot_endpoint),

@@ -42,9 +42,9 @@ def _work(
     config.device = torch.device(device)  # never used by the fakes
     config.outside_text.enabled = True
     config.outside_text.inpainting_method = method
-    config.outside_text.flux_preserve_art = preserve_art
+    config.outside_text.preserve_art = preserve_art
     config.cleaning.text_segmentation = text_segmentation
-    config.outside_text.flux_group_regions = mode == "grouped"
+    config.outside_text.group_inpainting_regions = mode == "grouped"
     if mode == "waves":
         config.request_coordinator = _InlineCoordinator()
     image = _page()
@@ -396,9 +396,9 @@ def _tilt_data(
     config = MangaTranslatorConfig()
     config.outside_text.enabled = True
     config.outside_text.inpainting_method = method
-    config.outside_text.osb_follow_tilt = follow_tilt
+    config.outside_text.follow_tilt = follow_tilt
     config.cleaning.text_segmentation = text_segmentation
-    config.translation.upscale_method = "none"
+    config.translation.resize_method = "none"
     config.device = torch.device("cuda")  # never used by the fakes
     if glyph_map is None:
         glyph_map = PageGlyphMap.for_page(image, config, verbose=False)
@@ -581,7 +581,7 @@ def test_tilt_without_a_map_uses_the_ink_heuristic(patched):
     patched(_FakeInpainter(), manager)
     image = _tilted_text_page()
     config = MangaTranslatorConfig()
-    config.translation.upscale_method = "none"
+    config.translation.resize_method = "none"
 
     (item,) = otp._build_outside_text_data(
         pil_image=image,
@@ -730,7 +730,7 @@ def recovery(patched, monkeypatch):
         config.device = torch.device(device)  # never used by the fakes
         config.outside_text.enabled = True
         config.outside_text.inpainting_method = method
-        config.translation.upscale_method = "none"
+        config.translation.resize_method = "none"
         for name, value in settings.items():
             section, field = name.split(".")
             setattr(getattr(config, section), field, value)
@@ -776,8 +776,8 @@ def test_recovered_words_of_one_caption_become_one_region(recovery):
 @pytest.mark.parametrize(
     "settings",
     [
-        {"outside_text.osb_recover_missed_text": False},
-        {"outside_text.osb_text_free_only": True},
+        {"outside_text.recover_missed_text": False},
+        {"outside_text.caption_boxes_only": True},
         {"cleaning.text_segmentation": False},
     ],
 )
@@ -793,7 +793,7 @@ WEAK_TEXT = (50, 200, 94, 220)  # where MISSED_LETTERS are
 
 def test_text_a_raised_osb_confidence_drops_is_not_recovered(recovery):
     # The page model saw it and scored it 0.6, so the user's 0.8 rejected it
-    boxes, near_calls = recovery(weak=WEAK_TEXT, **{"outside_text.osb_confidence": 0.8})
+    boxes, near_calls = recovery(weak=WEAK_TEXT, **{"outside_text.confidence": 0.8})
 
     assert recovery.detector.page_confidences == [0.8, 0.45]
     assert near_calls == []
@@ -811,7 +811,7 @@ def test_default_osb_confidence_runs_one_page_pass(recovery):
 def test_text_the_page_model_never_saw_is_still_recovered_at_a_raised_confidence(
     recovery,
 ):
-    boxes, near_calls = recovery(**{"outside_text.osb_confidence": 0.7})
+    boxes, near_calls = recovery(**{"outside_text.confidence": 0.7})
 
     assert near_calls == [(50, 200, 94, 220)]
     assert recovery.detector.near_confidences == [

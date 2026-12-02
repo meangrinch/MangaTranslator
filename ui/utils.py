@@ -320,7 +320,7 @@ def refresh_models_and_fonts(fonts_base_dir: Path):
         )
         batch_font_result = gr.update(choices=font_packs, value=selected_batch_font_val)
 
-        current_osb_font = saved_settings.get("outside_text_osb_font_pack")
+        current_osb_font = saved_settings.get("outside_text_font_pack")
         selected_osb_font_val = (
             current_osb_font
             if current_osb_font in font_packs

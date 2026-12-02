@@ -74,7 +74,7 @@ def _composites_glyphs(config: MangaTranslatorConfig) -> bool:
         "lama_manga",
         "opencv",
         "none",
-    ) and bool(config.outside_text.flux_preserve_art)
+    ) and bool(config.outside_text.preserve_art)
 
 
 @dataclass
@@ -145,11 +145,11 @@ def _build_outside_text_data(
         outside_text_image_pil = cv2_to_pil(outside_text_image_cv)
         original_crop_pil = cv2_to_pil(original_cv_image[y1:y2, x1:x2].copy())
 
-        osb_upscale_method = (
-            "none" if config.test_mode else config.translation.upscale_method
+        osb_resize_method = (
+            "none" if config.test_mode else config.translation.resize_method
         )
 
-        if osb_upscale_method == "model":
+        if osb_resize_method == "model":
             model_manager = get_model_manager()
             upscale_model = model_manager.load_upscale(verbose=verbose)
             final_text_pil = process_bubble_image_cached(
@@ -162,7 +162,7 @@ def _build_outside_text_data(
                 verbose,
             )
             model_manager.clear_cache()
-        elif osb_upscale_method == "model_lite":
+        elif osb_resize_method == "model_lite":
             model_manager = get_model_manager()
             upscale_model = model_manager.load_upscale_lite(verbose=verbose)
             final_text_pil = process_bubble_image_cached(
@@ -175,7 +175,7 @@ def _build_outside_text_data(
                 verbose,
             )
             model_manager.clear_cache()
-        elif osb_upscale_method == "lanczos":
+        elif osb_resize_method == "lanczos":
             w, h = outside_text_image_pil.size
             min_side = min(w, h)
             if min_side < config.translation.osb_min_side_pixels:
@@ -214,15 +214,15 @@ def _build_outside_text_data(
             "none",
         )
         osb_tilt_estimation_side_pixels = 256
-        if config.outside_text.osb_follow_tilt and rx2 > rx1 and ry2 > ry1:
+        if config.outside_text.follow_tilt and rx2 > rx1 and ry2 > ry1:
             glyph_prob = None if glyph_map is None else glyph_map.get()
             angle_deg, tilt_conf, obb_dims, tilt_axis = detect_crop_tilt_angle(
                 crop_cv=original_cv_image[ry1:ry2, rx1:rx2],
                 # original_text_colors flags a dark background, i.e. light ink
                 is_dark_text=not original_text_colors.get(raw_bbox_tuple, False),
                 max_side=osb_tilt_estimation_side_pixels,
-                deadband_deg=config.outside_text.osb_min_tilt_deg,
-                max_tilt_deg=config.outside_text.osb_max_tilt_deg,
+                deadband_deg=config.outside_text.min_tilt_deg,
+                max_tilt_deg=config.outside_text.max_tilt_deg,
                 ink_mask=(
                     None
                     if glyph_prob is None
@@ -445,8 +445,8 @@ def _drop_page_numbers(
     margin_threshold = max(
         0.0, min(0.3, config.outside_text.page_filter_margin_threshold)
     )
-    min_area_threshold = max(
-        0.0, min(0.2, config.outside_text.page_filter_min_area_ratio)
+    max_area_threshold = max(
+        0.0, min(0.2, config.outside_text.page_filter_max_area_ratio)
     )
 
     for i, res in enumerate(outside_text_results):
@@ -459,7 +459,7 @@ def _drop_page_numbers(
         )
 
         area = (x2 - x1) * (y2 - y1)
-        is_small = area < (img_w * img_h * min_area_threshold)
+        is_small = area < (img_w * img_h * max_area_threshold)
 
         if is_in_margin and is_small:
             suspicious_crops.append(pil_image.crop((x1, y1, x2, y2)))
@@ -502,16 +502,16 @@ def _expand_osb_bboxes(
     """Grow narrow/tall and tiny OSB boxes (which render too small) within their
     panel, without overlapping bubbles or other OSB boxes."""
     narrow_expansion_mult = getattr(
-        config.outside_text, "osb_render_expansion_narrow_multiplier", 1.0
+        config.outside_text, "render_expansion_narrow_multiplier", 1.0
     )
     tiny_expansion_mult = getattr(
-        config.outside_text, "osb_render_expansion_tiny_multiplier", 1.0
+        config.outside_text, "render_expansion_tiny_multiplier", 1.0
     )
     aspect_ratio_threshold = getattr(
-        config.outside_text, "osb_render_expansion_aspect_ratio_threshold", 0.4
+        config.outside_text, "render_expansion_aspect_ratio_threshold", 0.4
     )
     area_ratio_threshold = getattr(
-        config.outside_text, "osb_render_expansion_area_ratio_threshold", 0.005
+        config.outside_text, "render_expansion_area_ratio_threshold", 0.005
     )
     if max(narrow_expansion_mult, tiny_expansion_mult) <= 1.0:
         return outside_text_results
@@ -742,9 +742,9 @@ def _probe_original_text_colors(
 def _recovers_missed_text(config: MangaTranslatorConfig) -> bool:
     # Caption-box-only mode deliberately ignores the SFX that recovery mostly finds
     return bool(
-        config.outside_text.osb_recover_missed_text
+        config.outside_text.recover_missed_text
         and config.cleaning.text_segmentation
-        and not config.outside_text.osb_text_free_only
+        and not config.outside_text.caption_boxes_only
     )
 
 
@@ -861,7 +861,7 @@ def prepare_outside_text_work(
             glyph_map = PageGlyphMap.for_page(pil_image, config, verbose)
 
         outside_detector = OutsideTextDetector(
-            device=config.device, hf_token=config.outside_text.huggingface_token
+            device=config.device, hf_token=config.huggingface_token
         )
         detect = partial(
             outside_detector.detect_outside_text,
@@ -871,11 +871,11 @@ def prepare_outside_text_work(
             existing_bubbles=bubble_data,
             text_free_boxes=text_free_boxes,
             min_area_ignore_ratio=config.outside_text.min_area_ignore_ratio,
-            text_free_only=config.outside_text.osb_text_free_only,
+            caption_boxes_only=config.outside_text.caption_boxes_only,
             panels=panels,
             get_glyph_prob=glyph_map.get,
         )
-        osb_confidence = config.outside_text.osb_confidence
+        osb_confidence = config.outside_text.confidence
         outside_text_results = detect(confidence=osb_confidence)
 
         if _recovers_missed_text(config):
@@ -1006,10 +1006,10 @@ def _effective_osb_tilt(item: dict[str, Any], config: MangaTranslatorConfig) -> 
     return compute_effective_tilt_angle(
         tilt_deg=item.get("tilt_deg", 0.0),
         tilt_conf=item.get("tilt_conf", 0.0),
-        follow_tilt=config.outside_text.osb_follow_tilt,
-        confidence_threshold=config.outside_text.osb_tilt_confidence_threshold,
-        min_tilt_deg=config.outside_text.osb_min_tilt_deg,
-        max_tilt_deg=config.outside_text.osb_max_tilt_deg,
+        follow_tilt=config.outside_text.follow_tilt,
+        confidence_threshold=config.outside_text.tilt_confidence_threshold,
+        min_tilt_deg=config.outside_text.min_tilt_deg,
+        max_tilt_deg=config.outside_text.max_tilt_deg,
     )
 
 
@@ -1173,17 +1173,17 @@ def _create_osb_inpainter(config: MangaTranslatorConfig, verbose: bool):
             inpainter = make_flux_inpainter(
                 inpainting_method,
                 device=config.device,
-                huggingface_token=osb.huggingface_token,
-                num_inference_steps=osb.flux_num_inference_steps,
-                backend=osb.flux_backend,
-                low_vram=osb.flux_low_vram,
-                sdnq_quant=osb.flux_sdnq_quant,
-                residual_diff_threshold=osb.flux_residual_diff_threshold,
-                luminance_correction=osb.flux_luminance_correction,
-                upscale_small_crops=osb.flux_upscale_small_crops,
-                sdcpp_cache_mode=osb.flux_sdcpp_cache_mode,
-                sdcpp_diffusion_quant=osb.flux_sdcpp_diffusion_quant,
-                sdcpp_text_encoder_quant=osb.flux_sdcpp_text_encoder_quant,
+                huggingface_token=config.huggingface_token,
+                num_inference_steps=osb.inpainting_steps,
+                backend=osb.inpainting_backend,
+                low_vram=osb.sdnq_low_vram,
+                sdnq_quant=osb.sdnq_quant,
+                residual_diff_threshold=osb.kontext_residual_diff_threshold,
+                luminance_correction=osb.luminance_correction,
+                upscale_small_crops=osb.upscale_small_crops,
+                sdcpp_cache_mode=osb.sdcpp_cache_mode,
+                sdcpp_diffusion_quant=osb.sdcpp_diffusion_quant,
+                sdcpp_text_encoder_quant=osb.sdcpp_text_encoder_quant,
                 verbose=verbose,
             )
             if flux_method_backends(inpainting_method):
@@ -1191,9 +1191,9 @@ def _create_osb_inpainter(config: MangaTranslatorConfig, verbose: bool):
                     "sdnq": "SDNQ",
                     "sdcpp": "sd.cpp",
                     "nunchaku": "Nunchaku",
-                }.get(osb.flux_backend, osb.flux_backend)
+                }.get(osb.inpainting_backend, osb.inpainting_backend)
                 sdnq_quant = getattr(inpainter, "sdnq_quant", "")
-                if osb.flux_backend == "sdnq" and sdnq_quant:
+                if osb.inpainting_backend == "sdnq" and sdnq_quant:
                     quant_label = FLUX_SDNQ_QUANT_LABELS.get(sdnq_quant, sdnq_quant)
                     backend_label = f"{backend_label} {quant_label}"
                 label = f"{label} ({backend_label})"
@@ -2080,7 +2080,7 @@ def finish_outside_text_work(
             flux_inpaints = 0
             cv2_inpaints = 0
             none_skips = 0
-            group_flux_regions = bool(config.outside_text.flux_group_regions)
+            group_flux_regions = bool(config.outside_text.group_inpainting_regions)
             grouped_flux_candidates = []
             request_coordinator = getattr(config, "request_coordinator", None)
             pending_flux_candidates = []

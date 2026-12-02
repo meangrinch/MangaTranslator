@@ -39,7 +39,7 @@ def test_auto_threshold_scales_fixed_value_to_a_gray_bubble_background():
         process_single_bubble(base, gray, 200, 200, 200, False, 5, False)
 
     mask = process_single_bubble(
-        base, gray, 200, 200, 200, False, 5, False, auto_threshold=True
+        base, gray, 200, 200, 200, False, 5, False, scale_threshold_to_background=True
     )[0]
 
     assert mask[100, 100] == 255
@@ -105,7 +105,7 @@ def test_cleaning_a_bubble_does_not_depend_on_its_position_on_the_page(use_otsu)
             classify_colored=True,
             neighbor_bboxes=neighbors,
             image_bgr=cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR),
-            auto_threshold=True,
+            scale_threshold_to_background=True,
         )
 
     s_mask, *s_rest, s_text_bbox, s_text_color, s_art = clean(small)
@@ -324,7 +324,7 @@ def _clean_colored(monkeypatch, method, preserve_art=True, coordinator=None):
         pre_computed_detections=detections,
         inpaint_colored_bubbles=True,
         inpaint_method=method,
-        flux_preserve_art=preserve_art,
+        preserve_art=preserve_art,
         glyph_map=glyph_map,
         request_coordinator=coordinator,
     )

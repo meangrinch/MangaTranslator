@@ -90,7 +90,7 @@
   - Ensure "Use Inpainting Model for Colored Bubbles" is enabled
 
 - **Poor segmentation of speech bubbles:**
-  - Try switching to `sam3` (requires hf_token)
+  - Try switching to `sam3` (requires `huggingface_token`)
 
 - **OSB text not detected:**
   - Lower "OSB Text Detection Confidence"
@@ -143,7 +143,7 @@
 
 - **OSB text not inpainted/cleaned:**
   - Ensure "Enable OSB Text Detection" is enabled
-  - Ensure hf_token is set (see Configuration/OSB Text Setup)
+  - Ensure `huggingface_token` is set (see Configuration/OSB Text Setup)
 
 - **Out of VRAM / CUDA errors:**
   - Enable "Low VRAM Mode" (SDNQ only)

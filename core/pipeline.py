@@ -214,7 +214,7 @@ def _clean_speech_bubbles_for_page(
         use_otsu = config.cleaning.use_otsu_threshold
         if _inpaints_colored_bubbles(config):
             log_message(
-                "Flux inpainting enabled for colored bubbles",
+                "Inpainting enabled for colored bubbles",
                 verbose=verbose,
             )
 
@@ -225,27 +225,27 @@ def _clean_speech_bubbles_for_page(
             device=device,
             thresholding_value=config.cleaning.thresholding_value,
             use_otsu_threshold=use_otsu,
-            auto_threshold=config.cleaning.auto_threshold,
+            scale_threshold_to_background=config.cleaning.scale_threshold_to_background,
             roi_shrink_px=config.cleaning.roi_shrink_px,
             verbose=verbose,
             processing_scale=processing_scale,
             conjoined_confidence=config.detection.conjoined_confidence,
             inpaint_colored_bubbles=_inpaints_colored_bubbles(config),
-            flux_hf_token=config.outside_text.huggingface_token,
-            flux_num_inference_steps=config.outside_text.flux_num_inference_steps,
-            flux_residual_diff_threshold=config.outside_text.flux_residual_diff_threshold,
-            flux_seed=config.outside_text.seed,
+            hf_token=config.huggingface_token,
+            inpainting_steps=config.outside_text.inpainting_steps,
+            kontext_residual_diff_threshold=config.outside_text.kontext_residual_diff_threshold,
+            inpainting_seed=config.outside_text.seed,
             inpaint_method=config.outside_text.inpainting_method,
-            flux_backend=config.outside_text.flux_backend,
-            flux_low_vram=config.outside_text.flux_low_vram,
-            flux_sdnq_quant=config.outside_text.flux_sdnq_quant,
-            flux_sdcpp_cache_mode=config.outside_text.flux_sdcpp_cache_mode,
-            flux_sdcpp_diffusion_quant=config.outside_text.flux_sdcpp_diffusion_quant,
-            flux_sdcpp_text_encoder_quant=config.outside_text.flux_sdcpp_text_encoder_quant,
-            flux_luminance_correction=config.outside_text.flux_luminance_correction,
-            flux_upscale_small_crops=config.outside_text.flux_upscale_small_crops,
+            inpainting_backend=config.outside_text.inpainting_backend,
+            sdnq_low_vram=config.outside_text.sdnq_low_vram,
+            sdnq_quant=config.outside_text.sdnq_quant,
+            sdcpp_cache_mode=config.outside_text.sdcpp_cache_mode,
+            sdcpp_diffusion_quant=config.outside_text.sdcpp_diffusion_quant,
+            sdcpp_text_encoder_quant=config.outside_text.sdcpp_text_encoder_quant,
+            luminance_correction=config.outside_text.luminance_correction,
+            upscale_small_crops=config.outside_text.upscale_small_crops,
             request_coordinator=getattr(config, "request_coordinator", None),
-            flux_preserve_art=config.outside_text.flux_preserve_art,
+            preserve_art=config.outside_text.preserve_art,
             glyph_map=glyph_map,
         )
         return cleaned_image_cv, processed_bubbles_info
@@ -317,11 +317,11 @@ def _encode_context_image(
         minimum=512,
         maximum=4096,
     )
-    upscale_method = "none" if config.test_mode else config.translation.upscale_method
+    resize_method = "none" if config.test_mode else config.translation.resize_method
 
-    if upscale_method in ("model", "model_lite"):
+    if resize_method in ("model", "model_lite"):
         model_manager = get_model_manager()
-        if upscale_method == "model":
+        if resize_method == "model":
             upscale_model = model_manager.load_upscale(verbose=verbose)
         else:
             upscale_model = model_manager.load_upscale_lite(verbose=verbose)
@@ -331,12 +331,12 @@ def _encode_context_image(
             max_side,
             config.device,
             "max",
-            upscale_method,
+            resize_method,
             verbose,
         )
         image = resize_to_max_side(image, max_side, verbose=verbose)
         model_manager.clear_cache()
-    elif upscale_method == "lanczos":
+    elif resize_method == "lanczos":
         image = resize_to_max_side(image, max_side, verbose=verbose, antiring=True)
 
     is_success, buffer = cv2.imencode(cv2_ext, pil_to_cv2(image))
@@ -376,15 +376,15 @@ def _previous_context_cache_key(
     config: MangaTranslatorConfig,
 ) -> tuple[Any, ...]:
     stat = image_path.stat()
-    context_upscale_method = (
-        "none" if config.test_mode else config.translation.upscale_method
+    context_resize_method = (
+        "none" if config.test_mode else config.translation.resize_method
     )
     return (
         str(image_path.resolve()),
         stat.st_mtime_ns,
         stat.st_size,
         config.translation.context_image_max_side_pixels,
-        context_upscale_method,
+        context_resize_method,
     )
 
 
@@ -498,10 +498,10 @@ def _resolve_pre_upscale_factor(
     pre_cfg: PreprocessingConfig | None,
     verbose: bool = False,
 ) -> float:
-    if pre_cfg is None or not pre_cfg.enabled:
+    if pre_cfg is None or not pre_cfg.upscale_initial_image:
         return 1.0
 
-    factor = max(1.0, min(float(pre_cfg.factor or 1.0), 8.0))
+    factor = max(1.0, min(float(pre_cfg.upscale_factor or 1.0), 8.0))
     if factor <= 1.01:
         return 1.0
 
@@ -542,7 +542,7 @@ def _detect_strip_text_rows(
         conjoined_detection=config.detection.conjoined_detection,
         conjoined_confidence=config.detection.conjoined_confidence,
         image_override=crop,
-        hf_token=config.outside_text.huggingface_token,
+        hf_token=config.huggingface_token,
     )
     boxes = [bubble["bbox"] for bubble in bubbles] + list(text_free_boxes)
     return [(int(box[1]), int(box[3])) for box in boxes]
@@ -670,7 +670,7 @@ def _scaled_render_sizes(
         config.rendering.min_font_size, processing_scale, minimum=4, maximum=256
     )
     osb_min_font = scale_font_size(
-        config.outside_text.osb_min_font_size,
+        config.outside_text.min_font_size,
         processing_scale,
         minimum=4,
         maximum=512,
@@ -685,7 +685,7 @@ def _scaled_render_sizes(
         ),
         osb_min_font=osb_min_font,
         osb_max_font=scale_font_size(
-            config.outside_text.osb_max_font_size,
+            config.outside_text.max_font_size,
             processing_scale,
             minimum=osb_min_font,
             maximum=640,
@@ -697,12 +697,12 @@ def _scaled_render_sizes(
             maximum=80.0,
         ),
         osb_padding_pixels=scale_scalar(
-            config.outside_text.osb_padding_pixels,
+            config.outside_text.padding_pixels,
             processing_scale,
             minimum=1.0,
             maximum=80.0,
         ),
-        osb_outline_ratio=config.outside_text.osb_outline_ratio,
+        osb_outline_ratio=config.outside_text.outline_ratio,
     )
 
 
@@ -810,7 +810,7 @@ def _detect_page_bubbles(
             conjoined_detection=config.detection.conjoined_detection,
             conjoined_confidence=config.detection.conjoined_confidence,
             image_override=image,
-            hf_token=config.outside_text.huggingface_token,
+            hf_token=config.huggingface_token,
         )
     except Exception as e:
         log_message(f"Error during detection: {e}", always_print=True)
@@ -833,7 +833,7 @@ def _detect_page_panels(
             device=config.device,
             verbose=verbose,
             image_override=image,
-            hf_token=config.outside_text.huggingface_token,
+            hf_token=config.huggingface_token,
         )
         if debug_panels:
             log_message(f"Detected {len(debug_panels)} panels", always_print=True)
@@ -935,13 +935,13 @@ def _prepare_bubble_crops(
         if bbox_key in mask_by_bbox:
             bubble["sam_mask"] = mask_by_bbox[bbox_key]
 
-    upscale_method = "none" if config.test_mode else config.translation.upscale_method
+    resize_method = "none" if config.test_mode else config.translation.resize_method
 
     model_manager = get_model_manager()
     upscale_model = None
-    if upscale_method == "model":
+    if resize_method == "model":
         upscale_model = model_manager.load_upscale(verbose=verbose)
-    elif upscale_method == "model_lite":
+    elif resize_method == "model_lite":
         upscale_model = model_manager.load_upscale_lite(verbose=verbose)
 
     bubble_data = prepare_bubble_images_for_translation(
@@ -951,14 +951,14 @@ def _prepare_bubble_crops(
         config.device,
         mime_type,
         config.translation.bubble_min_side_pixels,
-        upscale_method,
+        resize_method,
         config.translation.whiteout_conjoined_bubbles,
         verbose,
     )
     if upscale_model is not None:
         model_manager.clear_cache()
 
-    action = "Upscaled" if upscale_method != "none" else "Prepared"
+    action = "Upscaled" if resize_method != "none" else "Prepared"
     log_message(
         f"{action} {len(bubble_data)} bubble images for translation",
         always_print=True,
@@ -1173,10 +1173,10 @@ def _text_render_config(
         min_font_size=sizes.osb_min_font if is_outside_text else sizes.main_min_font,
         max_font_size=sizes.osb_max_font if is_outside_text else sizes.main_max_font,
         line_spacing_mult=(
-            osb.osb_line_spacing if is_outside_text else rendering.line_spacing_mult
+            osb.line_spacing_mult if is_outside_text else rendering.line_spacing_mult
         ),
         use_ligatures=(
-            osb.osb_use_ligatures if is_outside_text else rendering.use_ligatures
+            osb.use_ligatures if is_outside_text else rendering.use_ligatures
         ),
         hyphenate_before_scaling=should_hyphenate,
         hyphenation_min_word_length=rendering.hyphenation_min_word_length,
@@ -1189,17 +1189,15 @@ def _text_render_config(
         supersampling_factor=rendering.supersampling_factor,
         detach_trailing_punctuation=rendering.detach_trailing_punctuation,
         auto_vertical_text=(
-            osb.osb_auto_vertical_text
-            if is_outside_text
-            else rendering.auto_vertical_text
+            osb.auto_vertical_text if is_outside_text else rendering.auto_vertical_text
         ),
         vertical_line_spacing_mult=(
-            osb.osb_vertical_line_spacing_mult
+            osb.vertical_line_spacing_mult
             if is_outside_text
             else rendering.vertical_line_spacing_mult
         ),
         vertical_font_size_mult=(
-            osb.osb_vertical_font_size_mult
+            osb.vertical_font_size_mult
             if is_outside_text
             else rendering.vertical_font_size_mult
         ),
@@ -1217,14 +1215,14 @@ def _osb_render_attempts(
     osb = config.outside_text
     bbox = bubble["bbox"]
     rotation_deg = 0.0
-    if osb.osb_follow_tilt:
+    if osb.follow_tilt:
         rotation_deg = compute_effective_tilt_angle(
             tilt_deg=float(bubble.get("tilt_deg", 0.0) or 0.0),
             tilt_conf=float(bubble.get("tilt_conf", 0.0) or 0.0),
-            follow_tilt=osb.osb_follow_tilt,
-            confidence_threshold=osb.osb_tilt_confidence_threshold,
-            min_tilt_deg=osb.osb_min_tilt_deg,
-            max_tilt_deg=osb.osb_max_tilt_deg,
+            follow_tilt=osb.follow_tilt,
+            confidence_threshold=osb.tilt_confidence_threshold,
+            min_tilt_deg=osb.min_tilt_deg,
+            max_tilt_deg=osb.max_tilt_deg,
         )
         if abs(rotation_deg) > 0.01:
             conf = float(bubble.get("tilt_conf", 0.0) or 0.0)
@@ -1279,7 +1277,7 @@ def _render_osb_attempt(
         pil_image=image,
         text=text,
         bbox=bubble["bbox"],
-        font_dir=config.outside_text.osb_font_dir or config.rendering.font_dir,
+        font_dir=config.outside_text.font_dir or config.rendering.font_dir,
         # Outside text was inpainted, no mask needed
         cleaned_mask=None,
         bubble_color_bgr=(50, 50, 50) if is_dark_text else (255, 255, 255),
@@ -1718,7 +1716,7 @@ def translate_and_render(
 
     log_message(f"Using device: {config.device}", verbose=verbose)
 
-    get_model_manager().set_hf_token(config.outside_text.huggingface_token)
+    get_model_manager().set_hf_token(config.huggingface_token)
 
     pil_original = _open_source_image(image_path)
     image_format = pil_original.format

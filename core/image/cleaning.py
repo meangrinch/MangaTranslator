@@ -306,7 +306,7 @@ def process_single_bubble(
     neighbor_bboxes: list | None = None,
     processing_scale: float = 1.0,
     image_bgr: np.ndarray | None = None,
-    auto_threshold: bool = False,
+    scale_threshold_to_background: bool = False,
     glyph_prob: np.ndarray | None = None,
 ):
     """
@@ -330,7 +330,7 @@ def process_single_bubble(
         neighbor_bboxes: Neighboring bboxes for shrink logic
         processing_scale: Processing scale multiplier
         image_bgr (numpy.ndarray): BGR image for text color sampling
-        auto_threshold (bool): Scale thresholding_value by the bubble's background level
+        scale_threshold_to_background (bool): Scale thresholding_value by the bubble's background level
         glyph_prob (numpy.ndarray): Page text probability; the mask then also takes the
             letters inside the bubble that the fill leaves uncovered
 
@@ -420,7 +420,7 @@ def process_single_bubble(
             )
         else:
             threshold = thresholding_value
-            if auto_threshold:
+            if scale_threshold_to_background:
                 # thresholding_value is calibrated for a pure-white bubble; rescale it
                 # so off-white or gray paper is thresholded at the same relative level
                 interior = cv2.erode(base_mask, constraint_erosion_kernel, iterations=2)
@@ -688,27 +688,27 @@ def clean_speech_bubbles(
     verbose: bool = False,
     processing_scale: float = 1.0,
     conjoined_confidence: float = 0.35,
-    auto_threshold: bool = False,
+    scale_threshold_to_background: bool = False,
     inpaint_colored_bubbles: bool = False,
-    flux_hf_token: str = "",
-    flux_num_inference_steps: int = 4,
-    flux_residual_diff_threshold: float = 0.15,
-    flux_seed: int = 1,
+    hf_token: str = "",
+    inpainting_steps: int = 4,
+    kontext_residual_diff_threshold: float = 0.15,
+    inpainting_seed: int = 1,
     inpaint_method: str = "lama_manga",
-    flux_backend: str = "sdnq",
-    flux_low_vram: bool = False,
-    flux_sdnq_quant: str = "",
-    flux_sdcpp_cache_mode: str = "step-skip",
-    flux_sdcpp_diffusion_quant: str = "Q4_K_M",
-    flux_sdcpp_text_encoder_quant: str = "",
-    flux_luminance_correction: bool = True,
-    flux_upscale_small_crops: bool = True,
+    inpainting_backend: str = "sdnq",
+    sdnq_low_vram: bool = False,
+    sdnq_quant: str = "",
+    sdcpp_cache_mode: str = "step-skip",
+    sdcpp_diffusion_quant: str = "Q4_K_M",
+    sdcpp_text_encoder_quant: str = "",
+    luminance_correction: bool = True,
+    upscale_small_crops: bool = True,
     request_coordinator: Any | None = None,
-    flux_preserve_art: bool = True,
+    preserve_art: bool = True,
     glyph_map: PageGlyphMap | None = None,
 ):
     """
-    Clean speech bubbles using RF-DETR/SAM masks and optional Flux inpainting for colored bubbles.
+    Clean speech bubbles using RF-DETR/SAM masks and optional inpainting for colored bubbles.
 
     Args:
         image_input (str, Path, or PIL.Image.Image): Path to input image or a PIL Image object.
@@ -718,15 +718,15 @@ def clean_speech_bubbles(
         thresholding_value (int): Fixed threshold value for text detection (0-255). Lower values (e.g., 180)
                                  are useful for uncleaned text close to bubble's edges.
         use_otsu_threshold (bool): If True, use Otsu's method for thresholding instead of the fixed value.
-        auto_threshold (bool): If True, scale thresholding_value by each bubble's background level
+        scale_threshold_to_background (bool): If True, scale thresholding_value by each bubble's background level
                                (ignored when use_otsu_threshold is set).
         roi_shrink_px (int): Number of pixels to shrink the ROI inwards before identification/fill.
-        inpaint_colored_bubbles (bool): If True, detect non-solid background bubbles and inpaint text with Flux.
-        flux_hf_token (str): Hugging Face token for Flux/private model downloads (shared with outside-text removal).
-        flux_num_inference_steps (int): Flux denoising steps for colored bubble inpainting.
-        flux_residual_diff_threshold (float): Flux residual diff threshold for caching.
-        flux_seed (int): Seed for Flux; -1 enables random per run.
-        flux_preserve_art (bool): Paste edit-model redraws of colored bubbles only over
+        inpaint_colored_bubbles (bool): If True, detect non-solid background bubbles and inpaint text.
+        hf_token (str): Hugging Face token for gated/private model downloads.
+        inpainting_steps (int): Denoising steps for colored bubble diffusion inpainting.
+        kontext_residual_diff_threshold (float): Residual diff threshold for Flux.1 Kontext caching.
+        inpainting_seed (int): Seed for inpainting; -1 enables random per run.
+        preserve_art (bool): Paste edit-model redraws of colored bubbles only over
             the letters of `glyph_map`.
         glyph_map: Text map of the original page. Letters the fill leaves uncovered are
             cleaned too, and LaMa inpaints only the letters of colored bubbles.
@@ -768,7 +768,7 @@ def clean_speech_bubbles(
                 confidence=confidence,
                 device=device,
                 conjoined_confidence=conjoined_confidence,
-                hf_token=flux_hf_token,
+                hf_token=hf_token,
             )
             detections = (
                 detection_result[0]
@@ -843,7 +843,7 @@ def clean_speech_bubbles(
                     neighbor_bboxes=detection.get("conjoined_neighbor_bboxes"),
                     processing_scale=processing_scale,
                     image_bgr=image,
-                    auto_threshold=auto_threshold,
+                    scale_threshold_to_background=scale_threshold_to_background,
                     glyph_prob=glyph_prob,
                 )
             except Exception as e:
@@ -918,24 +918,24 @@ def clean_speech_bubbles(
                 )
                 base_seed = (
                     random.randint(1, 999999)
-                    if flux_seed == -1
-                    else max(0, int(flux_seed))
+                    if inpainting_seed == -1
+                    else max(0, int(inpainting_seed))
                 )
                 try:
                     inpainter = make_flux_inpainter(
                         inpaint_method,
                         device=device,
-                        huggingface_token=flux_hf_token,
-                        num_inference_steps=flux_num_inference_steps,
-                        backend=flux_backend,
-                        low_vram=flux_low_vram,
-                        sdnq_quant=flux_sdnq_quant,
-                        residual_diff_threshold=flux_residual_diff_threshold,
-                        luminance_correction=flux_luminance_correction,
-                        upscale_small_crops=flux_upscale_small_crops,
-                        sdcpp_cache_mode=flux_sdcpp_cache_mode,
-                        sdcpp_diffusion_quant=flux_sdcpp_diffusion_quant,
-                        sdcpp_text_encoder_quant=flux_sdcpp_text_encoder_quant,
+                        huggingface_token=hf_token,
+                        num_inference_steps=inpainting_steps,
+                        backend=inpainting_backend,
+                        low_vram=sdnq_low_vram,
+                        sdnq_quant=sdnq_quant,
+                        residual_diff_threshold=kontext_residual_diff_threshold,
+                        luminance_correction=luminance_correction,
+                        upscale_small_crops=upscale_small_crops,
+                        sdcpp_cache_mode=sdcpp_cache_mode,
+                        sdcpp_diffusion_quant=sdcpp_diffusion_quant,
+                        sdcpp_text_encoder_quant=sdcpp_text_encoder_quant,
                         verbose=verbose,
                     )
                     if request_coordinator is not None and len(colored_bubbles) > 1:
@@ -948,7 +948,7 @@ def clean_speech_bubbles(
                             request_coordinator,
                             glyph_map,
                             inpaint_method,
-                            flux_preserve_art,
+                            preserve_art,
                         )
                     else:
                         for idx, bubble_info in enumerate(colored_bubbles):
@@ -992,7 +992,7 @@ def clean_speech_bubbles(
                                     mask_bool,
                                     glyph_map,
                                     inpaint_method,
-                                    flux_preserve_art,
+                                    preserve_art,
                                 )
                                 bubble_info["inpainted"] = True
                                 _resample_inpainted_bubble_color(

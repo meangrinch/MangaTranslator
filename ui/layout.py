@@ -344,7 +344,7 @@ def create_layout(
             else (initial_default_font if initial_default_font else None)
         )
 
-        saved_osb_font_pack = saved_settings.get("outside_text_osb_font_pack", "")
+        saved_osb_font_pack = saved_settings.get("outside_text_font_pack", "")
         if saved_osb_font_pack not in (["", *font_choices]):
             saved_osb_font_pack = ""
 
@@ -598,7 +598,7 @@ def create_layout(
                             ),
                             info=(
                                 "Allows parallel workers to be shared with "
-                                "independent Flux work within each page."
+                                "independent inpainting work within each page."
                             ),
                         )
                         batch_overlap_llm_with_inpaint = gr.Checkbox(
@@ -830,7 +830,9 @@ def create_layout(
                                 ),
                             )
                             auto_threshold = gr.Checkbox(
-                                value=saved_settings.get("auto_threshold", True),
+                                value=saved_settings.get(
+                                    "scale_threshold_to_background", True
+                                ),
                                 label="Scale Threshold to Bubble Background",
                                 info=(
                                     "Treat the fixed value as calibrated for pure-white bubbles and "
@@ -1001,9 +1003,9 @@ def create_layout(
                                 label="SpaceXAI API Key",
                                 placeholder="Enter SpaceXAI API key (starts with xai-...)",
                                 type="password",
-                                value=saved_settings.get("xai_api_key", ""),
+                                value=saved_settings.get("spacexai_api_key", ""),
                                 visible=(config_initial_provider == "SpaceXAI"),
-                                elem_id="xai_api_key",
+                                elem_id="spacexai_api_key",
                                 info="Stored locally. Or set via SPACEXAI_API_KEY / XAI_API_KEY env var.",
                             )
                             meta_api_key = gr.Textbox(
@@ -1466,9 +1468,7 @@ def create_layout(
                                     ("LANCZOS", "lanczos"),
                                     ("None", "none"),
                                 ],
-                                value=saved_settings.get(
-                                    "upscale_method", "model_lite"
-                                ),
+                                value=saved_settings.get("resize_method", "model_lite"),
                                 label="Bubble/Context Resizing Method",
                                 info=(
                                     "Method to resize cropped bubble images/full page before sending to LLM/OCR model. "
@@ -1477,7 +1477,7 @@ def create_layout(
                                 ),
                             )
                             initial_upscale_method = saved_settings.get(
-                                "upscale_method", "model_lite"
+                                "resize_method", "model_lite"
                             )
                             sliders_interactive = initial_upscale_method != "none"
                             bubble_min_side_pixels = gr.Slider(
@@ -1693,9 +1693,7 @@ def create_layout(
                         ) as group_outside_text:
                             gr.Markdown("### Outside Speech Bubble Text")
                             outside_text_huggingface_token = gr.Textbox(
-                                value=saved_settings.get(
-                                    "outside_text_huggingface_token", ""
-                                ),
+                                value=saved_settings.get("huggingface_token", ""),
                                 label="HuggingFace Token (Required for certain features)",
                                 type="password",
                                 info=(
@@ -1719,7 +1717,7 @@ def create_layout(
                                     0.0,
                                     1.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_confidence", 0.45
+                                        "outside_text_confidence", 0.45
                                     ),
                                     step=0.05,
                                     label="OSB Text Detection Confidence",
@@ -1727,7 +1725,7 @@ def create_layout(
                                 )
                                 outside_text_osb_text_free_only = gr.Checkbox(
                                     value=saved_settings.get(
-                                        "outside_text_osb_text_free_only", False
+                                        "outside_text_caption_boxes_only", False
                                     ),
                                     label="Only Target Caption Boxes",
                                     info=(
@@ -1739,13 +1737,13 @@ def create_layout(
                                 _recovery_interactive = (
                                     _text_segmentation
                                     and not saved_settings.get(
-                                        "outside_text_osb_text_free_only", False
+                                        "outside_text_caption_boxes_only", False
                                     )
                                 )
                                 outside_text_osb_recover_missed_text = gr.Checkbox(
                                     value=_recovery_interactive
                                     and saved_settings.get(
-                                        "outside_text_osb_recover_missed_text", True
+                                        "outside_text_recover_missed_text", True
                                     ),
                                     label="Recover Missed Text",
                                     info=(
@@ -1840,13 +1838,13 @@ def create_layout(
                                     0.0,
                                     0.2,
                                     value=saved_settings.get(
-                                        "outside_text_page_filter_min_area_ratio",
+                                        "outside_text_page_filter_max_area_ratio",
                                         0.05,
                                     ),
                                     step=0.01,
-                                    label="Page Number Min Area Ratio",
+                                    label="Page Number Max Area Ratio",
                                     info=(
-                                        "Minimum area ratio for page-number filtering."
+                                        "Maximum area ratio for page-number filtering."
                                     ),
                                     interactive=saved_settings.get(
                                         "outside_text_enable_page_number_filtering",
@@ -1895,7 +1893,7 @@ def create_layout(
                                 _initial_backend = flux_valid_backend(
                                     _initial_method,
                                     saved_settings.get(
-                                        "outside_text_flux_backend", "sdnq"
+                                        "outside_text_inpainting_backend", "sdnq"
                                     ),
                                 )
                                 outside_text_flux_backend_state = gr.State(
@@ -1915,7 +1913,7 @@ def create_layout(
                                     0.0,
                                     1.0,
                                     value=saved_settings.get(
-                                        "outside_text_flux_residual_diff_threshold",
+                                        "outside_text_kontext_residual_diff_threshold",
                                         0.15,
                                     ),
                                     step=0.01,
@@ -1939,7 +1937,7 @@ def create_layout(
                                 )
                                 outside_text_flux_low_vram = gr.Checkbox(
                                     value=saved_settings.get(
-                                        "outside_text_flux_low_vram", False
+                                        "outside_text_sdnq_low_vram", False
                                     ),
                                     label="Low VRAM Mode",
                                     info="Force CPU group offload for SDNQ (slower, lower VRAM).",
@@ -1951,7 +1949,7 @@ def create_layout(
                                 _initial_sdnq_quant = flux_sdnq_valid_quant(
                                     _initial_method,
                                     saved_settings.get(
-                                        "outside_text_flux_sdnq_quant", "4bit"
+                                        "outside_text_sdnq_quant", "4bit"
                                     ),
                                 )
                                 outside_text_flux_sdnq_quant = gr.Radio(
@@ -1979,7 +1977,7 @@ def create_layout(
                                         ("None", "none"),
                                     ],
                                     value=saved_settings.get(
-                                        "outside_text_flux_sdcpp_cache_mode",
+                                        "outside_text_sdcpp_cache_mode",
                                         "step-skip",
                                     ),
                                     label="Cache Method",
@@ -1998,7 +1996,7 @@ def create_layout(
                                     flux_sdcpp_valid_diffusion_quant(
                                         _initial_method,
                                         saved_settings.get(
-                                            "outside_text_flux_sdcpp_diffusion_quant",
+                                            "outside_text_sdcpp_diffusion_quant",
                                             "Q4_K_M",
                                         ),
                                     )
@@ -2029,7 +2027,7 @@ def create_layout(
                                     _initial_method
                                 )
                                 _saved_text_encoder_quant = saved_settings.get(
-                                    "outside_text_flux_sdcpp_text_encoder_quant",
+                                    "outside_text_sdcpp_text_encoder_quant",
                                     _text_encoder_default,
                                 )
                                 _initial_text_encoder_quant = (
@@ -2066,7 +2064,7 @@ def create_layout(
                                         if flux_steps_fixed(_initial_method)
                                         else min(
                                             saved_settings.get(
-                                                "outside_text_flux_num_inference_steps",
+                                                "outside_text_inpainting_steps",
                                                 4,
                                             ),
                                             _max_steps,
@@ -2088,12 +2086,12 @@ def create_layout(
                                     ),
                                 )
                                 _group_flux_regions_enabled = saved_settings.get(
-                                    "outside_text_flux_group_regions", False
+                                    "outside_text_group_inpainting_regions", False
                                 )
                                 outside_text_flux_luminance_correction = gr.Checkbox(
                                     value=(
                                         saved_settings.get(
-                                            "outside_text_flux_luminance_correction",
+                                            "outside_text_luminance_correction",
                                             True,
                                         )
                                         and not _group_flux_regions_enabled
@@ -2110,7 +2108,7 @@ def create_layout(
                                 )
                                 outside_text_flux_upscale_small_crops = gr.Checkbox(
                                     value=saved_settings.get(
-                                        "outside_text_flux_upscale_small_crops", True
+                                        "outside_text_upscale_small_crops", True
                                     ),
                                     label="Upscale Crops to ~1MP",
                                     info=(
@@ -2124,7 +2122,7 @@ def create_layout(
                                 )
                                 outside_text_flux_group_regions = gr.Checkbox(
                                     value=saved_settings.get(
-                                        "outside_text_flux_group_regions", False
+                                        "outside_text_group_inpainting_regions", False
                                     ),
                                     label="Group Inpainting Regions",
                                     info=(
@@ -2142,7 +2140,7 @@ def create_layout(
                                     value=(
                                         _preserve_art_offered
                                         and saved_settings.get(
-                                            "outside_text_flux_preserve_art", True
+                                            "outside_text_preserve_art", True
                                         )
                                     )
                                     or (
@@ -2189,7 +2187,7 @@ def create_layout(
                                     5,
                                     96,
                                     value=saved_settings.get(
-                                        "outside_text_osb_max_font_size", 64
+                                        "outside_text_max_font_size", 64
                                     ),
                                     step=1,
                                     label="Max Font Size (px)",
@@ -2199,7 +2197,7 @@ def create_layout(
                                     5,
                                     96,
                                     value=saved_settings.get(
-                                        "outside_text_osb_min_font_size", 10
+                                        "outside_text_min_font_size", 10
                                     ),
                                     step=1,
                                     label="Min Font Size (px)",
@@ -2209,7 +2207,7 @@ def create_layout(
                                     0.5,
                                     2.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_line_spacing", 1.0
+                                        "outside_text_line_spacing_mult", 1.0
                                     ),
                                     step=0.05,
                                     label="Line Spacing Multiplier",
@@ -2217,7 +2215,7 @@ def create_layout(
                                 )
                                 outside_text_osb_use_ligatures = gr.Checkbox(
                                     value=saved_settings.get(
-                                        "outside_text_osb_use_ligatures", False
+                                        "outside_text_use_ligatures", False
                                     ),
                                     label="Use Standard Ligatures (e.g., fi, fl)",
                                     info=(
@@ -2229,7 +2227,7 @@ def create_layout(
                                     0,
                                     0.3,
                                     value=saved_settings.get(
-                                        "outside_text_osb_outline_ratio", 0.15
+                                        "outside_text_outline_ratio", 0.15
                                     ),
                                     step=0.01,
                                     label="Outline Ratio",
@@ -2239,7 +2237,7 @@ def create_layout(
                                 gr.Markdown("### Text Layout")
                                 outside_text_osb_auto_vertical_text = gr.Checkbox(
                                     value=saved_settings.get(
-                                        "outside_text_osb_auto_vertical_text", True
+                                        "outside_text_auto_vertical_text", True
                                     ),
                                     label="Auto Vertical OSB Text",
                                     info="Stack short translated OSB text vertically when it improves readability.",
@@ -2248,32 +2246,32 @@ def create_layout(
                                     0.5,
                                     2.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_vertical_line_spacing_mult",
+                                        "outside_text_vertical_line_spacing_mult",
                                         1.0,
                                     ),
                                     step=0.05,
                                     label="OSB Vertical Line Spacing Multiplier",
                                     info="Adjusts vertical space between lines for vertical OSB text.",
                                     visible=saved_settings.get(
-                                        "outside_text_osb_auto_vertical_text", True
+                                        "outside_text_auto_vertical_text", True
                                     ),
                                 )
                                 outside_text_osb_vertical_font_size_mult = gr.Slider(
                                     0.1,
                                     3.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_vertical_font_size_mult", 1.0
+                                        "outside_text_vertical_font_size_mult", 1.0
                                     ),
                                     step=0.05,
                                     label="OSB Vertical Font Size Multiplier",
                                     info="Multiplier for font size when OSB text is stacked vertically.",
                                     visible=saved_settings.get(
-                                        "outside_text_osb_auto_vertical_text", True
+                                        "outside_text_auto_vertical_text", True
                                     ),
                                 )
                                 outside_text_osb_follow_tilt = gr.Checkbox(
                                     value=saved_settings.get(
-                                        "outside_text_osb_follow_tilt", True
+                                        "outside_text_follow_tilt", True
                                     ),
                                     label="Match Original Text Tilt",
                                     info="Render outside-bubble text rotated to match the detected tilt angle of the original text.",
@@ -2282,47 +2280,47 @@ def create_layout(
                                     5.0,
                                     45.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_max_tilt_deg", 20.0
+                                        "outside_text_max_tilt_deg", 20.0
                                     ),
                                     step=1.0,
                                     label="Max Tilt Angle (deg)",
                                     info="Maximum angle clamp for rotated outside text.",
                                     visible=saved_settings.get(
-                                        "outside_text_osb_follow_tilt", True
+                                        "outside_text_follow_tilt", True
                                     ),
                                 )
                                 outside_text_osb_min_tilt_deg = gr.Slider(
                                     0.0,
                                     10.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_min_tilt_deg", 3.0
+                                        "outside_text_min_tilt_deg", 3.0
                                     ),
                                     step=0.5,
                                     label="Min Tilt Deadband (deg)",
                                     info="Angles below this threshold snap to 0.0° (upright).",
                                     visible=saved_settings.get(
-                                        "outside_text_osb_follow_tilt", True
+                                        "outside_text_follow_tilt", True
                                     ),
                                 )
                                 outside_text_osb_tilt_confidence_threshold = gr.Slider(
                                     0.1,
                                     1.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_tilt_confidence_threshold",
+                                        "outside_text_tilt_confidence_threshold",
                                         0.5,
                                     ),
                                     step=0.05,
                                     label="Tilt Confidence Threshold",
                                     info="Minimum confidence score required to apply rotation to rendered text.",
                                     visible=saved_settings.get(
-                                        "outside_text_osb_follow_tilt", True
+                                        "outside_text_follow_tilt", True
                                     ),
                                 )
                                 outside_text_osb_padding_pixels = gr.Slider(
                                     2,
                                     12,
                                     value=saved_settings.get(
-                                        "outside_text_osb_padding_pixels", 4.0
+                                        "outside_text_padding_pixels", 4.0
                                     ),
                                     step=1,
                                     label="Padding Pixels",
@@ -2335,7 +2333,7 @@ def create_layout(
                                     1.0,
                                     3.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_render_expansion_narrow_multiplier",
+                                        "outside_text_render_expansion_narrow_multiplier",
                                         1.0,
                                     ),
                                     step=0.1,
@@ -2349,7 +2347,7 @@ def create_layout(
                                     0.05,
                                     1.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_render_expansion_aspect_ratio_threshold",
+                                        "outside_text_render_expansion_aspect_ratio_threshold",
                                         0.4,
                                     ),
                                     step=0.01,
@@ -2363,7 +2361,7 @@ def create_layout(
                                     1.0,
                                     3.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_render_expansion_tiny_multiplier",
+                                        "outside_text_render_expansion_tiny_multiplier",
                                         1.0,
                                     ),
                                     step=0.1,
@@ -2377,7 +2375,7 @@ def create_layout(
                                     0.0,
                                     5.0,
                                     value=saved_settings.get(
-                                        "outside_text_osb_render_expansion_area_ratio_threshold",
+                                        "outside_text_render_expansion_area_ratio_threshold",
                                         0.005,
                                     )
                                     * 100.0,
@@ -3363,7 +3361,7 @@ def create_layout(
             if method == "lama_manga" and text_segmentation:
                 return gr.update(interactive=False, value=True, **kwargs)
             return _forced_off_checkbox_update(
-                "outside_text_flux_preserve_art",
+                "outside_text_preserve_art",
                 _preserve_art_interactive(method, text_segmentation),
                 **kwargs,
             )
@@ -3500,7 +3498,7 @@ def create_layout(
             """Recovery needs the text segmentation model and adds mostly SFX, which
             caption-box-only mode ignores."""
             return _forced_off_checkbox_update(
-                "outside_text_osb_recover_missed_text",
+                "outside_text_recover_missed_text",
                 text_segmentation and not text_free_only,
             )
 

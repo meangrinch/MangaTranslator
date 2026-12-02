@@ -33,26 +33,26 @@ SETTING_CONSTRAINTS: dict[str, tuple[float, float]] = {
     "badness_exponent": (2.0, 4.0),
     "padding_pixels": (2, 12),
     "supersampling_factor": (1, 16),
-    "outside_text_osb_confidence": (0.0, 1.0),
+    "outside_text_confidence": (0.0, 1.0),
     "outside_text_bbox_expansion_percent_width": (0.0, 1.0),
     "outside_text_bbox_expansion_percent_height": (0.0, 1.0),
-    "outside_text_osb_render_expansion_narrow_multiplier": (1.0, 3.0),
-    "outside_text_osb_render_expansion_tiny_multiplier": (1.0, 3.0),
-    "outside_text_osb_render_expansion_aspect_ratio_threshold": (0.05, 1.0),
-    "outside_text_osb_render_expansion_area_ratio_threshold": (0.0, 0.05),
+    "outside_text_render_expansion_narrow_multiplier": (1.0, 3.0),
+    "outside_text_render_expansion_tiny_multiplier": (1.0, 3.0),
+    "outside_text_render_expansion_aspect_ratio_threshold": (0.05, 1.0),
+    "outside_text_render_expansion_area_ratio_threshold": (0.0, 0.05),
     "outside_text_text_box_proximity_ratio": (0.01, 0.1),
     "outside_text_page_filter_margin_threshold": (0.0, 0.3),
-    "outside_text_page_filter_min_area_ratio": (0.0, 0.2),
+    "outside_text_page_filter_max_area_ratio": (0.0, 0.2),
     "outside_text_min_area_ignore_ratio": (0.0, 0.05),
-    "outside_text_flux_num_inference_steps": (1, 30),
-    "outside_text_flux_residual_diff_threshold": (0.0, 1.0),
-    "outside_text_osb_max_font_size": (5, 96),
-    "outside_text_osb_min_font_size": (5, 96),
-    "outside_text_osb_line_spacing": (0.5, 2.0),
-    "outside_text_osb_padding_pixels": (2, 12),
-    "outside_text_osb_vertical_line_spacing_mult": (0.5, 2.0),
-    "outside_text_osb_vertical_font_size_mult": (0.1, 3.0),
-    "outside_text_osb_outline_ratio": (0.0, 0.3),
+    "outside_text_inpainting_steps": (1, 30),
+    "outside_text_kontext_residual_diff_threshold": (0.0, 1.0),
+    "outside_text_max_font_size": (5, 96),
+    "outside_text_min_font_size": (5, 96),
+    "outside_text_line_spacing_mult": (0.5, 2.0),
+    "outside_text_padding_pixels": (2, 12),
+    "outside_text_vertical_line_spacing_mult": (0.5, 2.0),
+    "outside_text_vertical_font_size_mult": (0.1, 3.0),
+    "outside_text_outline_ratio": (0.0, 0.3),
     "jpeg_quality": (1, 100),
     "png_compression": (0, 6),
     "image_upscale_factor": (1.0, 8.0),
@@ -87,24 +87,24 @@ _CONFIG_ATTR_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     "badness_exponent": (("rendering", "badness_exponent"),),
     "padding_pixels": (("rendering", "padding_pixels"),),
     "supersampling_factor": (("rendering", "supersampling_factor"),),
-    "outside_text_osb_confidence": (("outside_text", "osb_confidence"),),
+    "outside_text_confidence": (("outside_text", "confidence"),),
     "outside_text_bbox_expansion_percent_width": (
         ("outside_text", "bbox_expansion_percent_width"),
     ),
     "outside_text_bbox_expansion_percent_height": (
         ("outside_text", "bbox_expansion_percent_height"),
     ),
-    "outside_text_osb_render_expansion_narrow_multiplier": (
-        ("outside_text", "osb_render_expansion_narrow_multiplier"),
+    "outside_text_render_expansion_narrow_multiplier": (
+        ("outside_text", "render_expansion_narrow_multiplier"),
     ),
-    "outside_text_osb_render_expansion_tiny_multiplier": (
-        ("outside_text", "osb_render_expansion_tiny_multiplier"),
+    "outside_text_render_expansion_tiny_multiplier": (
+        ("outside_text", "render_expansion_tiny_multiplier"),
     ),
-    "outside_text_osb_render_expansion_aspect_ratio_threshold": (
-        ("outside_text", "osb_render_expansion_aspect_ratio_threshold"),
+    "outside_text_render_expansion_aspect_ratio_threshold": (
+        ("outside_text", "render_expansion_aspect_ratio_threshold"),
     ),
-    "outside_text_osb_render_expansion_area_ratio_threshold": (
-        ("outside_text", "osb_render_expansion_area_ratio_threshold"),
+    "outside_text_render_expansion_area_ratio_threshold": (
+        ("outside_text", "render_expansion_area_ratio_threshold"),
     ),
     "outside_text_text_box_proximity_ratio": (
         ("outside_text", "text_box_proximity_ratio"),
@@ -112,32 +112,30 @@ _CONFIG_ATTR_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     "outside_text_page_filter_margin_threshold": (
         ("outside_text", "page_filter_margin_threshold"),
     ),
-    "outside_text_page_filter_min_area_ratio": (
-        ("outside_text", "page_filter_min_area_ratio"),
+    "outside_text_page_filter_max_area_ratio": (
+        ("outside_text", "page_filter_max_area_ratio"),
     ),
     "outside_text_min_area_ignore_ratio": (("outside_text", "min_area_ignore_ratio"),),
-    "outside_text_flux_num_inference_steps": (
-        ("outside_text", "flux_num_inference_steps"),
+    "outside_text_inpainting_steps": (("outside_text", "inpainting_steps"),),
+    "outside_text_kontext_residual_diff_threshold": (
+        ("outside_text", "kontext_residual_diff_threshold"),
     ),
-    "outside_text_flux_residual_diff_threshold": (
-        ("outside_text", "flux_residual_diff_threshold"),
+    "outside_text_max_font_size": (("outside_text", "max_font_size"),),
+    "outside_text_min_font_size": (("outside_text", "min_font_size"),),
+    "outside_text_line_spacing_mult": (("outside_text", "line_spacing_mult"),),
+    "outside_text_padding_pixels": (("outside_text", "padding_pixels"),),
+    "outside_text_vertical_line_spacing_mult": (
+        ("outside_text", "vertical_line_spacing_mult"),
     ),
-    "outside_text_osb_max_font_size": (("outside_text", "osb_max_font_size"),),
-    "outside_text_osb_min_font_size": (("outside_text", "osb_min_font_size"),),
-    "outside_text_osb_line_spacing": (("outside_text", "osb_line_spacing"),),
-    "outside_text_osb_padding_pixels": (("outside_text", "osb_padding_pixels"),),
-    "outside_text_osb_vertical_line_spacing_mult": (
-        ("outside_text", "osb_vertical_line_spacing_mult"),
+    "outside_text_vertical_font_size_mult": (
+        ("outside_text", "vertical_font_size_mult"),
     ),
-    "outside_text_osb_vertical_font_size_mult": (
-        ("outside_text", "osb_vertical_font_size_mult"),
-    ),
-    "outside_text_osb_outline_ratio": (("outside_text", "osb_outline_ratio"),),
+    "outside_text_outline_ratio": (("outside_text", "outline_ratio"),),
     "jpeg_quality": (("output", "jpeg_quality"),),
     "png_compression": (("output", "png_compression"),),
     "image_upscale_factor": (
         ("output", "image_upscale_factor"),
-        ("preprocessing", "factor"),
+        ("preprocessing", "upscale_factor"),
     ),
     "parallel_requests": (("parallel_requests",),),
 }
@@ -303,19 +301,19 @@ def validate_config(config: MangaTranslatorConfig) -> None:
     )
     method = config.outside_text.inpainting_method
     backends = flux_method_backends(method)
-    if backends and config.outside_text.flux_backend not in backends:
+    if backends and config.outside_text.inpainting_backend not in backends:
         raise ValidationError(
-            f"The {config.outside_text.flux_backend} backend is not supported with "
+            f"The {config.outside_text.inpainting_backend} backend is not supported with "
             f"{method}. Choose one of: {', '.join(backends)}."
         )
     if (
-        config.outside_text.flux_backend == "sdnq"
-        and config.outside_text.flux_sdnq_quant
+        config.outside_text.inpainting_backend == "sdnq"
+        and config.outside_text.sdnq_quant
     ):
         sdnq_quants = flux_sdnq_quants(method)
-        if sdnq_quants and config.outside_text.flux_sdnq_quant not in sdnq_quants:
+        if sdnq_quants and config.outside_text.sdnq_quant not in sdnq_quants:
             raise ValidationError(
-                f"The {config.outside_text.flux_sdnq_quant} SDNQ quant is not supported "
+                f"The {config.outside_text.sdnq_quant} SDNQ quant is not supported "
                 f"with {method}. Choose one of: {', '.join(sdnq_quants)}."
             )
 

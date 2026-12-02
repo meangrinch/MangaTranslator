@@ -90,7 +90,7 @@
   - 确保启用了“使用重绘模型处理彩色气泡 (Use Inpainting Model for Colored Bubbles)”
 
 - **气泡分割效果较差：**
-  - 尝试切换到 `sam3`（需要设置 `hf_token`）
+  - 尝试切换到 `sam3`（需要设置 `huggingface_token`）
 
 - **未检测到 OSB 文本：**
   - 降低“OSB 文本检测置信度 (OSB Text Detection Confidence)”
@@ -143,7 +143,7 @@
 
 - **对话框外 (OSB) 的文本未被重绘/擦除：**
   - 确保启用了“启用 OSB 文本检测 (Enable OSB Text Detection)”
-  - 确保已设置 `hf_token`（参见 配置/对话框外文本设置）
+  - 确保已设置 `huggingface_token`（参见 配置/对话框外文本设置）
 
 - **显存不足 (Out of VRAM) / CUDA 错误：**
   - 启用“低显存模式 (Low VRAM Mode)”（仅限 SDNQ）

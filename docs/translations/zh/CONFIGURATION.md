@@ -52,8 +52,8 @@
    - [SAM 3](https://huggingface.co/facebook/sam3)（如果使用 SAM 3）
 3. 在 Hugging Face 设置中，创建一个具有 "Read access to contents of public gated repos" 权限的访问令牌
 4. 将令牌添加到 MangaTranslator：
-   - Web UI：在 Config 中设置 `hf_token` 并点击 Save Config
-   - CLI：传入 `--osb-hf-token <...>`
+   - Web UI：在 Config 中设置 `huggingface_token` 并点击 Save Config
+   - CLI：传入 `--hf-token <...>`
    - 环境变量：设置 `HF_TOKEN`
 
 ---

@@ -136,7 +136,7 @@ DEFAULT_SETTINGS = {
     "google_api_key": "",
     "openai_api_key": "",
     "anthropic_api_key": "",
-    "xai_api_key": "",
+    "spacexai_api_key": "",
     "meta_api_key": "",
     "deepseek_api_key": "",
     "zai_api_key": "",
@@ -198,7 +198,7 @@ DEFAULT_SETTINGS = {
     "conjoined_detection": True,
     "use_panel_sorting": True,
     "use_otsu_threshold": False,
-    "auto_threshold": True,
+    "scale_threshold_to_background": True,
     "thresholding_value": 200,
     "roi_shrink_px": 5,
     "inpaint_colored_bubbles": True,
@@ -255,54 +255,54 @@ DEFAULT_SETTINGS = {
     "ocr_correction": False,
     "force_cache_translations": False,
     "overlap_llm_with_inpaint": True,
-    "upscale_method": "model_lite",  # "model", "model_lite", "lanczos", or "none"
+    "huggingface_token": "",
+    "resize_method": "model_lite",  # "model", "model_lite", "lanczos", or "none"
     "bubble_min_side_pixels": 128,
     "context_image_max_side_pixels": 1024,
     "osb_min_side_pixels": 128,
     "outside_text_enabled": True,
     "outside_text_seed": 1,
-    "outside_text_huggingface_token": "",
     "outside_text_inpainting_method": "lama_manga",
-    "outside_text_flux_backend": "sdnq",
-    "outside_text_flux_low_vram": False,
-    "outside_text_flux_sdnq_quant": "4bit",
-    "outside_text_flux_sdcpp_cache_mode": "step-skip",
-    "outside_text_flux_sdcpp_diffusion_quant": "Q4_K_M",
-    "outside_text_flux_sdcpp_text_encoder_quant": "Q4_K_XL",
-    "outside_text_flux_num_inference_steps": 4,
-    "outside_text_flux_luminance_correction": True,
-    "outside_text_flux_upscale_small_crops": True,
-    "outside_text_flux_group_regions": False,
-    "outside_text_flux_preserve_art": True,
-    "outside_text_flux_residual_diff_threshold": 0.15,
-    "outside_text_osb_confidence": 0.45,
-    "outside_text_osb_text_free_only": False,
-    "outside_text_osb_recover_missed_text": True,
+    "outside_text_inpainting_backend": "sdnq",
+    "outside_text_sdnq_low_vram": False,
+    "outside_text_sdnq_quant": "4bit",
+    "outside_text_sdcpp_cache_mode": "step-skip",
+    "outside_text_sdcpp_diffusion_quant": "Q4_K_M",
+    "outside_text_sdcpp_text_encoder_quant": "Q4_K_XL",
+    "outside_text_inpainting_steps": 4,
+    "outside_text_luminance_correction": True,
+    "outside_text_upscale_small_crops": True,
+    "outside_text_group_inpainting_regions": False,
+    "outside_text_preserve_art": True,
+    "outside_text_kontext_residual_diff_threshold": 0.15,
+    "outside_text_confidence": 0.45,
+    "outside_text_caption_boxes_only": False,
+    "outside_text_recover_missed_text": True,
     "outside_text_enable_page_number_filtering": False,
     "outside_text_page_filter_margin_threshold": 0.1,
-    "outside_text_page_filter_min_area_ratio": 0.05,
+    "outside_text_page_filter_max_area_ratio": 0.05,
     "outside_text_min_area_ignore_ratio": 0.0,
     "outside_text_bbox_expansion_percent_width": 0.1,
     "outside_text_bbox_expansion_percent_height": 0.1,
-    "outside_text_osb_render_expansion_narrow_multiplier": 1.0,
-    "outside_text_osb_render_expansion_tiny_multiplier": 1.0,
-    "outside_text_osb_render_expansion_aspect_ratio_threshold": 0.4,
-    "outside_text_osb_render_expansion_area_ratio_threshold": 0.005,
-    "outside_text_osb_font_pack": "",
-    "outside_text_osb_max_font_size": 64,
-    "outside_text_osb_min_font_size": 10,
-    "outside_text_osb_use_ligatures": False,
-    "outside_text_osb_outline_ratio": 0.15,
-    "outside_text_osb_line_spacing": 1.0,
-    "outside_text_osb_padding_pixels": 4.0,
-    "outside_text_osb_auto_vertical_text": True,
-    "outside_text_osb_vertical_line_spacing_mult": 1.0,
-    "outside_text_osb_vertical_font_size_mult": 1.0,
+    "outside_text_render_expansion_narrow_multiplier": 1.0,
+    "outside_text_render_expansion_tiny_multiplier": 1.0,
+    "outside_text_render_expansion_aspect_ratio_threshold": 0.4,
+    "outside_text_render_expansion_area_ratio_threshold": 0.005,
+    "outside_text_font_pack": "",
+    "outside_text_max_font_size": 64,
+    "outside_text_min_font_size": 10,
+    "outside_text_use_ligatures": False,
+    "outside_text_outline_ratio": 0.15,
+    "outside_text_line_spacing_mult": 1.0,
+    "outside_text_padding_pixels": 4.0,
+    "outside_text_auto_vertical_text": True,
+    "outside_text_vertical_line_spacing_mult": 1.0,
+    "outside_text_vertical_font_size_mult": 1.0,
     "outside_text_text_box_proximity_ratio": 0.02,
-    "outside_text_osb_follow_tilt": True,
-    "outside_text_osb_max_tilt_deg": 20.0,
-    "outside_text_osb_min_tilt_deg": 3.0,
-    "outside_text_osb_tilt_confidence_threshold": 0.5,
+    "outside_text_follow_tilt": True,
+    "outside_text_max_tilt_deg": 20.0,
+    "outside_text_min_tilt_deg": 3.0,
+    "outside_text_tilt_confidence_threshold": 0.5,
 }
 
 DEFAULT_BATCH_SETTINGS = {
@@ -329,6 +329,74 @@ def _apply_provider_sampling_defaults(settings: dict[str, Any], provider: str):
     settings["top_k"] = sampling["top_k"]
 
 
+# Legacy config.json keys migrated automatically on load.
+# Secret/token keys fill in when the new key is absent or empty; regular keys fill in
+# only when the new key is absent (so explicit False/0 values are never overwritten).
+LEGACY_SECRET_KEY_MIGRATIONS: dict[str, str] = {
+    "gemini_api_key": "google_api_key",
+    "xai_api_key": "spacexai_api_key",
+    "outside_text_huggingface_token": "huggingface_token",
+}
+
+LEGACY_KEY_MIGRATIONS: dict[str, str] = {
+    "auto_threshold": "scale_threshold_to_background",
+    "upscale_method": "resize_method",
+    "outside_text_flux_backend": "outside_text_inpainting_backend",
+    "outside_text_flux_low_vram": "outside_text_sdnq_low_vram",
+    "outside_text_flux_sdnq_quant": "outside_text_sdnq_quant",
+    "outside_text_flux_sdcpp_cache_mode": "outside_text_sdcpp_cache_mode",
+    "outside_text_flux_sdcpp_diffusion_quant": "outside_text_sdcpp_diffusion_quant",
+    "outside_text_flux_sdcpp_text_encoder_quant": (
+        "outside_text_sdcpp_text_encoder_quant"
+    ),
+    "outside_text_flux_num_inference_steps": "outside_text_inpainting_steps",
+    "outside_text_flux_luminance_correction": "outside_text_luminance_correction",
+    "outside_text_flux_upscale_small_crops": "outside_text_upscale_small_crops",
+    "outside_text_flux_group_regions": "outside_text_group_inpainting_regions",
+    "outside_text_flux_preserve_art": "outside_text_preserve_art",
+    "outside_text_flux_residual_diff_threshold": (
+        "outside_text_kontext_residual_diff_threshold"
+    ),
+    "outside_text_osb_confidence": "outside_text_confidence",
+    "outside_text_osb_text_free_only": "outside_text_caption_boxes_only",
+    "outside_text_osb_recover_missed_text": "outside_text_recover_missed_text",
+    "outside_text_page_filter_min_area_ratio": (
+        "outside_text_page_filter_max_area_ratio"
+    ),
+    "outside_text_osb_font_pack": "outside_text_font_pack",
+    "outside_text_osb_max_font_size": "outside_text_max_font_size",
+    "outside_text_osb_min_font_size": "outside_text_min_font_size",
+    "outside_text_osb_use_ligatures": "outside_text_use_ligatures",
+    "outside_text_osb_outline_ratio": "outside_text_outline_ratio",
+    "outside_text_osb_line_spacing": "outside_text_line_spacing_mult",
+    "outside_text_osb_padding_pixels": "outside_text_padding_pixels",
+    "outside_text_osb_auto_vertical_text": "outside_text_auto_vertical_text",
+    "outside_text_osb_vertical_line_spacing_mult": (
+        "outside_text_vertical_line_spacing_mult"
+    ),
+    "outside_text_osb_vertical_font_size_mult": (
+        "outside_text_vertical_font_size_mult"
+    ),
+    "outside_text_osb_render_expansion_narrow_multiplier": (
+        "outside_text_render_expansion_narrow_multiplier"
+    ),
+    "outside_text_osb_render_expansion_tiny_multiplier": (
+        "outside_text_render_expansion_tiny_multiplier"
+    ),
+    "outside_text_osb_render_expansion_aspect_ratio_threshold": (
+        "outside_text_render_expansion_aspect_ratio_threshold"
+    ),
+    "outside_text_osb_render_expansion_area_ratio_threshold": (
+        "outside_text_render_expansion_area_ratio_threshold"
+    ),
+    "outside_text_osb_follow_tilt": "outside_text_follow_tilt",
+    "outside_text_osb_max_tilt_deg": "outside_text_max_tilt_deg",
+    "outside_text_osb_min_tilt_deg": "outside_text_min_tilt_deg",
+    "outside_text_osb_tilt_confidence_threshold": (
+        "outside_text_tilt_confidence_threshold"
+    ),
+}
+
 # Canonical save order for config.json (unknown keys appended alphabetically at the end)
 CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     # Provider and model selection
@@ -338,7 +406,8 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "google_api_key",
     "openai_api_key",
     "anthropic_api_key",
-    "xai_api_key",
+    "spacexai_api_key",
+    "meta_api_key",
     "deepseek_api_key",
     "zai_api_key",
     "moonshot_api_key",
@@ -349,24 +418,34 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "openrouter_api_key",
     "openai_compatible_url",
     "openai_compatible_api_key",
+    "huggingface_token",
     # Translation behavior / LLM options
     "input_language",
     "output_language",
     "reading_direction",
     "batch_reading_direction",
     "translation_mode",
+    "ocr_method",
     "temperature",
     "top_p",
     "top_k",
     "max_tokens",
     "send_full_page_context",
     "whiteout_conjoined_bubbles",
+    "resize_method",
+    "bubble_min_side_pixels",
+    "context_image_max_side_pixels",
+    "osb_min_side_pixels",
     "reasoning_effort",
     "effort",
     "verbosity",
     "enable_web_search",
+    "enable_code_execution",
     "use_custom_sampling",
     "image_detail",
+    "media_resolution",
+    "media_resolution_bubbles",
+    "media_resolution_context",
     "special_instructions",
     "batch_special_instructions",
     "ero_doujinshi_mode",
@@ -386,6 +465,7 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "hyphenate_before_scaling",
     "hyphenation_min_word_length",
     "badness_exponent",
+    "padding_pixels",
     "supersampling_factor",
     "detach_trailing_punctuation",
     "auto_vertical_text",
@@ -398,58 +478,58 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "conjoined_detection",
     "panel_confidence",
     "use_panel_sorting",
+    "split_long_strips",
     # Cleaning
     "thresholding_value",
     "use_otsu_threshold",
-    "auto_threshold",
+    "scale_threshold_to_background",
     "roi_shrink_px",
     "inpaint_colored_bubbles",
     "text_segmentation",
     # Outside Text Removal
     "outside_text_enabled",
     "outside_text_seed",
-    "outside_text_huggingface_token",
     "outside_text_inpainting_method",
-    "outside_text_flux_backend",
-    "outside_text_flux_low_vram",
-    "outside_text_flux_sdnq_quant",
-    "outside_text_flux_sdcpp_cache_mode",
-    "outside_text_flux_sdcpp_diffusion_quant",
-    "outside_text_flux_sdcpp_text_encoder_quant",
-    "outside_text_flux_num_inference_steps",
-    "outside_text_flux_luminance_correction",
-    "outside_text_flux_upscale_small_crops",
-    "outside_text_flux_group_regions",
-    "outside_text_flux_preserve_art",
-    "outside_text_flux_residual_diff_threshold",
-    "outside_text_osb_confidence",
-    "outside_text_osb_text_free_only",
-    "outside_text_osb_recover_missed_text",
+    "outside_text_inpainting_backend",
+    "outside_text_sdnq_low_vram",
+    "outside_text_sdnq_quant",
+    "outside_text_sdcpp_cache_mode",
+    "outside_text_sdcpp_diffusion_quant",
+    "outside_text_sdcpp_text_encoder_quant",
+    "outside_text_inpainting_steps",
+    "outside_text_luminance_correction",
+    "outside_text_upscale_small_crops",
+    "outside_text_group_inpainting_regions",
+    "outside_text_preserve_art",
+    "outside_text_kontext_residual_diff_threshold",
+    "outside_text_confidence",
+    "outside_text_caption_boxes_only",
+    "outside_text_recover_missed_text",
     "outside_text_enable_page_number_filtering",
     "outside_text_page_filter_margin_threshold",
-    "outside_text_page_filter_min_area_ratio",
+    "outside_text_page_filter_max_area_ratio",
     "outside_text_min_area_ignore_ratio",
     "outside_text_bbox_expansion_percent_width",
     "outside_text_bbox_expansion_percent_height",
-    "outside_text_osb_render_expansion_narrow_multiplier",
-    "outside_text_osb_render_expansion_tiny_multiplier",
-    "outside_text_osb_render_expansion_aspect_ratio_threshold",
-    "outside_text_osb_render_expansion_area_ratio_threshold",
+    "outside_text_render_expansion_narrow_multiplier",
+    "outside_text_render_expansion_tiny_multiplier",
+    "outside_text_render_expansion_aspect_ratio_threshold",
+    "outside_text_render_expansion_area_ratio_threshold",
     "outside_text_text_box_proximity_ratio",
-    "outside_text_osb_font_pack",
-    "outside_text_osb_max_font_size",
-    "outside_text_osb_min_font_size",
-    "outside_text_osb_use_ligatures",
-    "outside_text_osb_outline_ratio",
-    "outside_text_osb_line_spacing",
-    "outside_text_osb_padding_pixels",
-    "outside_text_osb_auto_vertical_text",
-    "outside_text_osb_vertical_line_spacing_mult",
-    "outside_text_osb_vertical_font_size_mult",
-    "outside_text_osb_follow_tilt",
-    "outside_text_osb_max_tilt_deg",
-    "outside_text_osb_min_tilt_deg",
-    "outside_text_osb_tilt_confidence_threshold",
+    "outside_text_font_pack",
+    "outside_text_max_font_size",
+    "outside_text_min_font_size",
+    "outside_text_use_ligatures",
+    "outside_text_outline_ratio",
+    "outside_text_line_spacing_mult",
+    "outside_text_padding_pixels",
+    "outside_text_auto_vertical_text",
+    "outside_text_vertical_line_spacing_mult",
+    "outside_text_vertical_font_size_mult",
+    "outside_text_follow_tilt",
+    "outside_text_max_tilt_deg",
+    "outside_text_min_tilt_deg",
+    "outside_text_tilt_confidence_threshold",
     # Output
     "output_format",
     "jpeg_quality",
@@ -457,6 +537,7 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "image_upscale_mode",
     "image_upscale_factor",
     "image_upscale_model",
+    "auto_scale",
     # General
     "verbose",
     "cleaning_only",
@@ -625,14 +706,22 @@ def get_saved_settings() -> dict[str, Any]:
                 if saved_config.get("provider") == "xAI":
                     settings["provider"] = "SpaceXAI"
 
-                # 2) API key: 'gemini_api_key' -> 'google_api_key'
-                if (
-                    "google_api_key" in settings and not settings["google_api_key"]
-                ) and (
-                    "gemini_api_key" in saved_config
-                    and saved_config.get("gemini_api_key")
-                ):
-                    settings["google_api_key"] = saved_config.get("gemini_api_key", "")
+                # 2) Legacy key renames (secret/token keys fill when unset or empty;
+                #    regular keys fill only when the new key is absent)
+                for old_key, new_key in LEGACY_SECRET_KEY_MIGRATIONS.items():
+                    if (
+                        new_key in settings
+                        and not settings[new_key]
+                        and saved_config.get(old_key)
+                    ):
+                        settings[new_key] = saved_config[old_key]
+                for old_key, new_key in LEGACY_KEY_MIGRATIONS.items():
+                    if (
+                        new_key in settings
+                        and new_key not in saved_config
+                        and old_key in saved_config
+                    ):
+                        settings[new_key] = saved_config[old_key]
 
                 # 3) provider_models: move key 'Gemini' -> 'Google', 'xAI' -> 'SpaceXAI'
                 pm = settings.get("provider_models") or {}
@@ -652,12 +741,12 @@ def get_saved_settings() -> dict[str, Any]:
                     settings["ocr_method"] = "paddleocr-vl-1.6"
 
                 # 5) sd.cpp cache: cache-dit/taylorseer/dbcache -> step-skip
-                if settings.get("outside_text_flux_sdcpp_cache_mode") in (
+                if settings.get("outside_text_sdcpp_cache_mode") in (
                     "cache-dit",
                     "taylorseer",
                     "dbcache",
                 ):
-                    settings["outside_text_flux_sdcpp_cache_mode"] = "step-skip"
+                    settings["outside_text_sdcpp_cache_mode"] = "step-skip"
 
                 # 6) seg_model: yolo -> rfdetr
                 if settings.get("seg_model") == "yolo":
@@ -749,7 +838,7 @@ def reset_to_defaults() -> dict[str, Any]:
             "google_api_key",
             "openai_api_key",
             "anthropic_api_key",
-            "xai_api_key",
+            "spacexai_api_key",
             "meta_api_key",
             "deepseek_api_key",
             "zai_api_key",
@@ -760,19 +849,24 @@ def reset_to_defaults() -> dict[str, Any]:
             "opencode_tier",
             "openrouter_api_key",
             "openai_compatible_api_key",
-            "outside_text_huggingface_token",
+            "huggingface_token",
             "last_seen_version",
         ]
         for key in preserved_keys:
             if key in current_saved:
                 settings[key] = current_saved[key]
+        for old_key, new_key in LEGACY_SECRET_KEY_MIGRATIONS.items():
+            if not settings.get(new_key) and current_saved.get(old_key):
+                settings[new_key] = current_saved[old_key]
 
         if "font_pack" in current_saved:
             settings["font_pack"] = current_saved["font_pack"]
         if "batch_font_pack" in current_saved:
             settings["batch_font_pack"] = current_saved["batch_font_pack"]
-        if "outside_text_osb_font_pack" in current_saved:
-            settings["outside_text_osb_font_pack"] = current_saved[
+        if "outside_text_font_pack" in current_saved:
+            settings["outside_text_font_pack"] = current_saved["outside_text_font_pack"]
+        elif "outside_text_osb_font_pack" in current_saved:
+            settings["outside_text_font_pack"] = current_saved[
                 "outside_text_osb_font_pack"
             ]
 

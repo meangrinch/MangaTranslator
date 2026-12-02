@@ -89,7 +89,7 @@
   - 「カラー吹き出しにインペインティングモデルを使用（Use Inpainting Model for Colored Bubbles）」が有効になっていることを確認してください。
 
 - **吹き出しのセグメンテーション品質が低い:**
-  - `sam3` に切り替えてみてください（`hf_token` が必要です）。
+  - `sam3` に切り替えてみてください（`huggingface_token` が必要です）。
 
 - **OSB テキストが検出されない:**
   - 「OSB テキスト検出の信頼度（OSB Text Detection Confidence）」を下げます。
@@ -142,7 +142,7 @@
 
 - **吹き出し外（OSB）のテキストがインペイント / クリーニングされない:**
   - 「OSB テキスト検出の有効化（Enable OSB Text Detection）」が有効になっていることを確認してください。
-  - `hf_token` が設定されていることを確認してください（設定/吹き出し外テキスト設定を参照）。
+  - `huggingface_token` が設定されていることを確認してください（設定/吹き出し外テキスト設定を参照）。
 
 - **VRAM 不足 / CUDA エラー:**
   - 「低 VRAM モード（Low VRAM Mode）」を有効にしてください（SDNQ のみ）。

@@ -249,7 +249,7 @@ class UnifiedCache:
             ),
             "enable_web_search": getattr(config, "enable_web_search", None),
             "enable_code_execution": getattr(config, "enable_code_execution", None),
-            "upscale_method": getattr(config, "upscale_method", None),
+            "resize_method": getattr(config, "resize_method", None),
             "bubble_min_side_pixels": getattr(config, "bubble_min_side_pixels", None),
             "context_image_max_side_pixels": getattr(
                 config, "context_image_max_side_pixels", None

@@ -12,7 +12,7 @@ PROVIDER_API_KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
     "Google": ("google_api_key", ("GOOGLE_API_KEY", "GEMINI_API_KEY")),
     "OpenAI": ("openai_api_key", ("OPENAI_API_KEY",)),
     "Anthropic": ("anthropic_api_key", ("ANTHROPIC_API_KEY",)),
-    "SpaceXAI": ("xai_api_key", ("SPACEXAI_API_KEY", "XAI_API_KEY")),
+    "SpaceXAI": ("spacexai_api_key", ("SPACEXAI_API_KEY", "XAI_API_KEY")),
     "Meta Model": ("meta_api_key", ("META_MODEL_API_KEY", "META_API_KEY")),
     "DeepSeek": ("deepseek_api_key", ("DEEPSEEK_API_KEY",)),
     "Z.ai": ("zai_api_key", ("ZAI_API_KEY",)),
@@ -55,7 +55,7 @@ class CleaningConfig:
 
     thresholding_value: int = 200
     use_otsu_threshold: bool = False
-    auto_threshold: bool = True
+    scale_threshold_to_background: bool = True
     roi_shrink_px: int = 5
     # Inpaint colored/grayscale bubbles with the OSB inpainting model; only applies
     # while OSB text removal (outside_text.enabled) is on
@@ -78,7 +78,7 @@ class TranslationConfig:
     google_api_key: str = ""
     openai_api_key: str = ""
     anthropic_api_key: str = ""
-    xai_api_key: str = ""
+    spacexai_api_key: str = ""
     meta_api_key: str = ""
     deepseek_api_key: str = ""
     zai_api_key: str = ""
@@ -91,7 +91,6 @@ class TranslationConfig:
     openai_compatible_url: str = "http://localhost:8080/v1"
     openai_compatible_api_key: str | None = ""
     model_name: str = "gemini-4-argon"
-    provider_models: dict[str, str | None] = field(default_factory=dict)
     temperature: float = float(_DEFAULT_SAMPLING["temperature"])
     top_p: float = float(_DEFAULT_SAMPLING["top_p"])
     top_k: int = int(_DEFAULT_SAMPLING["top_k"])
@@ -108,7 +107,7 @@ class TranslationConfig:
     verbosity: str | None = None  # GPT-5 and GPT-6 series (high/medium/low)
     send_full_page_context: bool = True
     whiteout_conjoined_bubbles: bool = True
-    upscale_method: str = "model_lite"  # "model", "model_lite", "lanczos", or "none"
+    resize_method: str = "model_lite"  # "model", "model_lite", "lanczos", or "none"
     enable_web_search: bool = False
     # Google, Gemini 3+: lets the model zoom into and rotate crops with code
     enable_code_execution: bool = False
@@ -165,57 +164,53 @@ class OutsideTextConfig:
     enabled: bool = True
     enable_page_number_filtering: bool = False
     page_filter_margin_threshold: float = 0.1
-    page_filter_min_area_ratio: float = 0.05
+    page_filter_max_area_ratio: float = 0.05
     min_area_ignore_ratio: float = 0.0
     seed: int = 1  # -1 = random
-    # Gated/private downloads: RF-DETR layout (while private), SAM 3, Flux.1 Kontext Nunchaku
-    huggingface_token: str = ""
     # flux_klein_9b, flux_klein_4b, flux_kontext, flux3_klein, fibo2_edit_turbo,
     # qwen_image_2_1_turbo, lama_manga, opencv, none
     inpainting_method: str = "lama_manga"
-    flux_backend: str = "sdnq"  # "sdcpp", "sdnq", "nunchaku"; see FLUX_METHOD_BACKENDS
-    flux_low_vram: bool = False  # Force CPU group offload for SDNQ
-    flux_sdnq_quant: str = "4bit"
-    flux_sdcpp_cache_mode: str = "step-skip"
-    flux_sdcpp_diffusion_quant: str = "Q4_K_M"
-    flux_sdcpp_text_encoder_quant: str = ""
-    flux_num_inference_steps: int = 4
-    flux_luminance_correction: bool = (
-        True  # Match patch luminance to surrounding context
+    inpainting_backend: str = (
+        "sdnq"  # "sdcpp", "sdnq", "nunchaku"; see FLUX_METHOD_BACKENDS
     )
-    flux_upscale_small_crops: bool = True
-    flux_group_regions: bool = False
+    sdnq_low_vram: bool = False  # Force CPU group offload for SDNQ
+    sdnq_quant: str = "4bit"
+    sdcpp_cache_mode: str = "step-skip"
+    sdcpp_diffusion_quant: str = "Q4_K_M"
+    sdcpp_text_encoder_quant: str = ""
+    inpainting_steps: int = 4
+    luminance_correction: bool = True  # Match patch luminance to surrounding context
+    upscale_small_crops: bool = True
+    group_inpainting_regions: bool = False
     # Paste edit-model redraws only over the letters, keeping the art around them
-    flux_preserve_art: bool = True
-    flux_residual_diff_threshold: float = 0.15
-    osb_confidence: float = 0.45
-    osb_text_free_only: bool = False  # Target RF-DETR narration_block detections only
+    preserve_art: bool = True
+    kontext_residual_diff_threshold: float = 0.15
+    confidence: float = 0.45
+    caption_boxes_only: bool = False  # Target RF-DETR narration_block detections only
     # Add text the OSB model missed: letters the text segmentation model finds outside
     # bubbles and OSB boxes, kept where the OSB model confirms them on crops
-    osb_recover_missed_text: bool = True
-    osb_font_dir: str | None = None  # None = the main font
-    osb_max_font_size: int = 64
-    osb_min_font_size: int = 10
-    osb_use_ligatures: bool = False
-    osb_outline_ratio: float = 0.15
-    osb_line_spacing: float = 1.0
-    osb_padding_pixels: float = 4.0
-    osb_auto_vertical_text: bool = True
-    osb_vertical_line_spacing_mult: float = 1.0
-    osb_vertical_font_size_mult: float = 1.0
+    recover_missed_text: bool = True
+    font_dir: str | None = None  # None = the main font
+    max_font_size: int = 64
+    min_font_size: int = 10
+    use_ligatures: bool = False
+    outline_ratio: float = 0.15
+    line_spacing_mult: float = 1.0
+    padding_pixels: float = 4.0
+    auto_vertical_text: bool = True
+    vertical_line_spacing_mult: float = 1.0
+    vertical_font_size_mult: float = 1.0
     bbox_expansion_percent_width: float = 0.1
     bbox_expansion_percent_height: float = 0.1
-    osb_render_expansion_narrow_multiplier: float = 1.0
-    osb_render_expansion_tiny_multiplier: float = 1.0
-    osb_render_expansion_aspect_ratio_threshold: float = 0.4
-    osb_render_expansion_area_ratio_threshold: float = 0.005
+    render_expansion_narrow_multiplier: float = 1.0
+    render_expansion_tiny_multiplier: float = 1.0
+    render_expansion_aspect_ratio_threshold: float = 0.4
+    render_expansion_area_ratio_threshold: float = 0.005
     text_box_proximity_ratio: float = 0.02  # Share of the shorter image side
-    flux_guidance_scale: float = 2.5
-    flux_prompt: str = "Remove all text."
-    osb_follow_tilt: bool = True
-    osb_max_tilt_deg: float = 20.0
-    osb_min_tilt_deg: float = 3.0
-    osb_tilt_confidence_threshold: float = 0.5
+    follow_tilt: bool = True
+    max_tilt_deg: float = 20.0
+    min_tilt_deg: float = 3.0
+    tilt_confidence_threshold: float = 0.5
 
 
 @dataclass
@@ -243,6 +238,8 @@ class MangaTranslatorConfig:
     preprocessing: "PreprocessingConfig" = field(
         default_factory=lambda: PreprocessingConfig()
     )
+    # Gated/private downloads: RF-DETR layout (while private), SAM 3, Flux.1 Kontext Nunchaku
+    huggingface_token: str = ""
     verbose: bool = False
     device: torch.device | None = None
     cleaning_only: bool = False
@@ -259,8 +256,8 @@ class MangaTranslatorConfig:
         for provider, (key_field, _) in PROVIDER_API_KEYS.items():
             if not getattr(self.translation, key_field):
                 setattr(self.translation, key_field, env_api_key(provider))
-        if not self.outside_text.huggingface_token:
-            self.outside_text.huggingface_token = os.environ.get("HF_TOKEN", "")
+        if not self.huggingface_token:
+            self.huggingface_token = os.environ.get("HF_TOKEN", "")
 
         if self.device is None:
             self.device = get_best_device()
@@ -270,8 +267,8 @@ class MangaTranslatorConfig:
 class PreprocessingConfig:
     """Configuration for image preprocessing before detection/cleaning."""
 
-    enabled: bool = False
-    factor: float = 2.0
+    upscale_initial_image: bool = False
+    upscale_factor: float = 2.0
     auto_scale: bool = True
     split_long_strips: bool = True
 

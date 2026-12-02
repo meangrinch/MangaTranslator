@@ -63,7 +63,7 @@
 - **Web UI：** 将图像上传到 Translator/Batch 选项卡，然后点击 Translate。
 - **CLI：**
   ```bash
-  python main.py --input "path/to/page.jpg" --input-language "Japanese" --output-language "English" --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> --osb-font-dir "fonts/Comicka" --osb-hf-token <...>
+  python main.py --input "path/to/page.jpg" --input-language "Japanese" --output-language "English" --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> --osb-font-dir "fonts/Comicka" --hf-token <...>
   ```
 
 *更多示例请参阅 [CLI](CLI.md)。*

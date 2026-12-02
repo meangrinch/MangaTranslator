@@ -15,7 +15,115 @@ def test_saved_dit_cache_modes_load_as_step_skip(tmp_path, monkeypatch, old_mode
 
     settings = settings_manager.get_saved_settings()
 
-    assert settings["outside_text_flux_sdcpp_cache_mode"] == "step-skip"
+    assert settings["outside_text_sdcpp_cache_mode"] == "step-skip"
+
+
+def test_legacy_config_keys_migrate_on_load_and_new_keys_take_precedence(
+    tmp_path, monkeypatch
+):
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "auto_threshold": False,
+                "xai_api_key": "xai-old-key",
+                "upscale_method": "lanczos",
+                "outside_text_huggingface_token": "hf_legacy_token",
+                "outside_text_flux_backend": "sdcpp",
+                "outside_text_flux_low_vram": True,
+                "outside_text_flux_sdnq_quant": "8bit",
+                "outside_text_flux_sdcpp_diffusion_quant": "Q6_K",
+                "outside_text_flux_sdcpp_text_encoder_quant": "Q5_K_XL",
+                "outside_text_flux_num_inference_steps": 12,
+                "outside_text_flux_luminance_correction": False,
+                "outside_text_flux_upscale_small_crops": False,
+                "outside_text_flux_group_regions": True,
+                "outside_text_flux_preserve_art": False,
+                "outside_text_flux_residual_diff_threshold": 0.25,
+                "outside_text_osb_confidence": 0.65,
+                "outside_text_osb_text_free_only": True,
+                "outside_text_osb_recover_missed_text": False,
+                "outside_text_page_filter_min_area_ratio": 0.08,
+                "outside_text_osb_font_pack": "Komika Hand",
+                "outside_text_osb_line_spacing": 1.25,
+                "outside_text_osb_follow_tilt": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    loaded = settings_manager.get_saved_settings()
+
+    assert loaded["scale_threshold_to_background"] is False
+    assert loaded["spacexai_api_key"] == "xai-old-key"
+    assert loaded["resize_method"] == "lanczos"
+    assert loaded["huggingface_token"] == "hf_legacy_token"
+    assert loaded["outside_text_inpainting_backend"] == "sdcpp"
+    assert loaded["outside_text_sdnq_low_vram"] is True
+    assert loaded["outside_text_sdnq_quant"] == "8bit"
+    assert loaded["outside_text_sdcpp_diffusion_quant"] == "Q6_K"
+    assert loaded["outside_text_sdcpp_text_encoder_quant"] == "Q5_K_XL"
+    assert loaded["outside_text_inpainting_steps"] == 12
+    assert loaded["outside_text_luminance_correction"] is False
+    assert loaded["outside_text_upscale_small_crops"] is False
+    assert loaded["outside_text_group_inpainting_regions"] is True
+    assert loaded["outside_text_preserve_art"] is False
+    assert loaded["outside_text_kontext_residual_diff_threshold"] == 0.25
+    assert loaded["outside_text_confidence"] == 0.65
+    assert loaded["outside_text_caption_boxes_only"] is True
+    assert loaded["outside_text_recover_missed_text"] is False
+    assert loaded["outside_text_page_filter_max_area_ratio"] == 0.08
+    assert loaded["outside_text_font_pack"] == "Komika Hand"
+    assert loaded["outside_text_line_spacing_mult"] == 1.25
+    assert loaded["outside_text_follow_tilt"] is False
+
+    # Explicit new keys (including False/0) take precedence over legacy keys
+    config_file.write_text(
+        json.dumps(
+            {
+                "auto_threshold": True,
+                "scale_threshold_to_background": False,
+                "xai_api_key": "xai-old-key",
+                "spacexai_api_key": "xai-new-key",
+                "outside_text_huggingface_token": "hf_old",
+                "huggingface_token": "hf_new",
+            }
+        ),
+        encoding="utf-8",
+    )
+    precedence = settings_manager.get_saved_settings()
+    assert precedence["scale_threshold_to_background"] is False
+    assert precedence["spacexai_api_key"] == "xai-new-key"
+    assert precedence["huggingface_token"] == "hf_new"
+
+
+def test_reset_to_defaults_preserves_migrated_legacy_keys(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "xai_api_key": "xai-saved",
+                "outside_text_huggingface_token": "hf_saved",
+                "outside_text_osb_font_pack": "Comicka",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    reset = settings_manager.reset_to_defaults()
+    assert reset["spacexai_api_key"] == "xai-saved"
+    assert reset["huggingface_token"] == "hf_saved"
+    assert reset["outside_text_font_pack"] == "Comicka"
+
+
+def test_canonical_config_key_order_covers_all_default_keys():
+    all_defaults = set(settings_manager.DEFAULT_SETTINGS) | set(
+        settings_manager.DEFAULT_BATCH_SETTINGS
+    )
+    canonical = set(settings_manager.CANONICAL_CONFIG_KEY_ORDER)
+    assert all_defaults - canonical == set()
 
 
 def test_auto_font_size_scale_defaults_and_clamps_on_load_and_save(

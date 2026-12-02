@@ -424,7 +424,7 @@ class OutsideTextDetector:
         existing_bubbles: list | None = None,
         text_free_boxes: list | None = None,
         min_area_ignore_ratio: float = 0.0,
-        text_free_only: bool = False,
+        caption_boxes_only: bool = False,
         panels: list | None = None,
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
     ):
@@ -438,7 +438,7 @@ class OutsideTextDetector:
             existing_bubbles: Optional speech-bubble detections used to suppress in-bubble hits.
             text_free_boxes: Optional narration/caption boxes exempt from bubble suppression.
             min_area_ignore_ratio: Minimum area ratio used for logging filtered count.
-            text_free_only: When True, only target `narration_block` detections (caption boxes).
+            caption_boxes_only: When True, only target `narration_block` detections (caption boxes).
 
         Returns:
             list: Detected regions outside bubbles as (bbox, confidence).
@@ -490,8 +490,8 @@ class OutsideTextDetector:
                 )
                 provided_bubble_boxes = None
 
-        target_classes = CAPTION_ONLY_CLASS_IDS if text_free_only else OSB_CLASS_IDS
-        if text_free_only:
+        target_classes = CAPTION_ONLY_CLASS_IDS if caption_boxes_only else OSB_CLASS_IDS
+        if caption_boxes_only:
             log_message(
                 "Using RF-DETR narration_block detections as OSB regions (caption-only mode)",
                 always_print=True,
@@ -573,7 +573,7 @@ class OutsideTextDetector:
             )
             final_results = filtered_results
 
-        if not text_free_only and len(final_results) >= 2:
+        if not caption_boxes_only and len(final_results) >= 2:
             effective_panels = (
                 panels
                 if panels is not None

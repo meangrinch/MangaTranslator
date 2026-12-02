@@ -1169,7 +1169,7 @@ def test_parking_twice_moves_the_text_sam_once(monkeypatch):
     assert model.moves == ["cpu", "cuda", "cpu"]
 
 
-def test_flux_low_vram_defaults_to_false_across_config_ui_and_cli(monkeypatch):
+def test_sdnq_low_vram_defaults_to_false_across_config_ui_and_cli(monkeypatch):
     import argparse
 
     import main
@@ -1177,10 +1177,10 @@ def test_flux_low_vram_defaults_to_false_across_config_ui_and_cli(monkeypatch):
     from ui.settings_manager import DEFAULT_SETTINGS
     from ui.ui_models import UIConfigState, UIOutsideTextSettings
 
-    assert OutsideTextConfig().flux_low_vram is False
-    assert UIOutsideTextSettings().flux_low_vram is False
-    assert DEFAULT_SETTINGS["outside_text_flux_low_vram"] is False
-    assert UIConfigState.from_dict({}).outside_text.flux_low_vram is False
+    assert OutsideTextConfig().sdnq_low_vram is False
+    assert UIOutsideTextSettings().sdnq_low_vram is False
+    assert DEFAULT_SETTINGS["outside_text_sdnq_low_vram"] is False
+    assert UIConfigState.from_dict({}).outside_text.sdnq_low_vram is False
 
     captured = {}
     real_parse_args = argparse.ArgumentParser.parse_args
@@ -1195,11 +1195,11 @@ def test_flux_low_vram_defaults_to_false_across_config_ui_and_cli(monkeypatch):
     monkeypatch.setattr(argparse.ArgumentParser, "parse_args", real_parse_args)
 
     parser = captured["parser"]
-    assert parser.parse_args(["--input", "page.png"]).osb_flux_low_vram is False
+    assert parser.parse_args(["--input", "page.png"]).osb_sdnq_low_vram is False
     assert (
         parser.parse_args(
-            ["--input", "page.png", "--osb-flux-low-vram"]
-        ).osb_flux_low_vram
+            ["--input", "page.png", "--osb-sdnq-low-vram"]
+        ).osb_sdnq_low_vram
         is True
     )
 

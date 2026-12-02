@@ -52,7 +52,10 @@ def test_clamp_settings_config_object():
     config.rendering.min_font_size = 1
     config.rendering.auto_font_size_scale = 2.0
     config.output.image_upscale_factor = 20.0
-    config.preprocessing.factor = 0.1
+    config.preprocessing.upscale_factor = 0.1
+    config.outside_text.inpainting_steps = 99
+    config.outside_text.page_filter_max_area_ratio = 0.5
+    config.outside_text.line_spacing_mult = 5.0
 
     assert clamp_settings(config) is config
     assert config.translation.temperature == 2.0
@@ -60,14 +63,17 @@ def test_clamp_settings_config_object():
     assert config.rendering.min_font_size == 4
     assert config.rendering.auto_font_size_scale == 1.5
     assert config.output.image_upscale_factor == 8.0
-    assert config.preprocessing.factor == 1.0
+    assert config.preprocessing.upscale_factor == 1.0
+    assert config.outside_text.inpainting_steps == 30
+    assert config.outside_text.page_filter_max_area_ratio == 0.2
+    assert config.outside_text.line_spacing_mult == 2.0
     assert config.parallel_requests == 20
 
 
 def test_validate_config_rejects_nunchaku_with_klein():
     config = _config()
     config.outside_text.inpainting_method = "flux_klein_4b"
-    config.outside_text.flux_backend = "nunchaku"
+    config.outside_text.inpainting_backend = "nunchaku"
     with pytest.raises(ValidationError):
         validate_config(config)
 
@@ -82,29 +88,29 @@ def test_validate_config_rejects_nunchaku_with_klein():
 def test_validate_config_multi_quant_sdnq_models(method):
     config = _config()
     config.outside_text.inpainting_method = method
-    config.outside_text.flux_backend = "nunchaku"
+    config.outside_text.inpainting_backend = "nunchaku"
     with pytest.raises(ValidationError):
         validate_config(config)
 
-    config.outside_text.flux_backend = "sdnq"
-    config.outside_text.flux_sdnq_quant = "4bit"
+    config.outside_text.inpainting_backend = "sdnq"
+    config.outside_text.sdnq_quant = "4bit"
     validate_config(config)
 
-    config.outside_text.flux_sdnq_quant = "8bit"
+    config.outside_text.sdnq_quant = "8bit"
     validate_config(config)
 
-    config.outside_text.flux_sdnq_quant = "bogus"
+    config.outside_text.sdnq_quant = "bogus"
     with pytest.raises(ValidationError):
         validate_config(config)
 
-    config.outside_text.flux_backend = "sdcpp"
+    config.outside_text.inpainting_backend = "sdcpp"
     validate_config(config)
 
 
 def test_validate_config_ignores_backend_for_non_diffusion_methods():
     config = _config()
     config.outside_text.inpainting_method = "lama_manga"
-    config.outside_text.flux_backend = "nunchaku"
+    config.outside_text.inpainting_backend = "nunchaku"
     validate_config(config)
 
 

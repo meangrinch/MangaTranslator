@@ -68,12 +68,12 @@ def generate_test_placeholders(
         min_font = osb_min_font if is_outside_text else main_min_font
         max_font = osb_max_font if is_outside_text else main_max_font
         line_spacing = (
-            config.outside_text.osb_line_spacing
+            config.outside_text.line_spacing_mult
             if is_outside_text
             else config.rendering.line_spacing_mult
         )
         use_ligs = (
-            config.outside_text.osb_use_ligatures
+            config.outside_text.use_ligatures
             if is_outside_text
             else config.rendering.use_ligatures
         )
@@ -92,17 +92,17 @@ def generate_test_placeholders(
             outline_ratio=(osb_outline_ratio if is_outside_text else 0.0),
             supersampling_factor=1,  # No supersampling for probe
             auto_vertical_text=(
-                config.outside_text.osb_auto_vertical_text
+                config.outside_text.auto_vertical_text
                 if is_outside_text
                 else config.rendering.auto_vertical_text
             ),
             vertical_line_spacing_mult=(
-                config.outside_text.osb_vertical_line_spacing_mult
+                config.outside_text.vertical_line_spacing_mult
                 if is_outside_text
                 else config.rendering.vertical_line_spacing_mult
             ),
             vertical_font_size_mult=(
-                config.outside_text.osb_vertical_font_size_mult
+                config.outside_text.vertical_font_size_mult
                 if is_outside_text
                 else config.rendering.vertical_font_size_mult
             ),
@@ -116,8 +116,8 @@ def generate_test_placeholders(
         ]
 
         font_dir = (
-            config.outside_text.osb_font_dir
-            if is_outside_text and config.outside_text.osb_font_dir
+            config.outside_text.font_dir
+            if is_outside_text and config.outside_text.font_dir
             else config.rendering.font_dir
         )
 

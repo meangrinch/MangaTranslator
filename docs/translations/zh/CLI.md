@@ -8,13 +8,13 @@
 # 单图处理，日译英，Google 服务商，对话框外文本管线，自定义对话框外文本字体
 python main.py --input <image_path> \
   --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
-  --osb-font-dir "fonts/Comicka" --osb-hf-token <...>
+  --osb-font-dir "fonts/Comicka" --hf-token <...>
 
 # 批量文件夹处理，韩译简体中文，OpenAI 兼容服务商 (llama.cpp)，对话框外文本管线，自定义对话框外文本字体
 python main.py --input <folder_path> --batch --font-dir "fonts/Noto Sans SC" \
   --input-language "Korean" --output-language "Chinese (Simplified)" \
   --provider OpenAI-Compatible --openai-compatible-url http://localhost:8080/v1 \
-  --output ./output --osb-font-dir "fonts/Noto Sans SC" --osb-hf-token <...>
+  --output ./output --osb-font-dir "fonts/Noto Sans SC" --hf-token <...>
 
 # 仅擦除模式（不翻译）
 python main.py --input <image_path> --cleaning-only

@@ -52,8 +52,8 @@ Only needed if you use gated models (FLUX.1 Kontext via Nunchaku or SAM 3). Crea
    - [SAM 3](https://huggingface.co/facebook/sam3) (if using SAM 3)
 3. In Hugging Face Settings, create an access token with "Read access to contents of public gated repos"
 4. Add the token to MangaTranslator:
-   - Web UI: Set `hf_token` in Config and click Save Config
-   - CLI: Pass `--osb-hf-token <...>`
+   - Web UI: Set `huggingface_token` (HuggingFace Token) in Config and click Save Config
+   - CLI: Pass `--hf-token <...>`
    - Env var: Set `HF_TOKEN`
 
 ---

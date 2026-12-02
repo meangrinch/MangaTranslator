@@ -52,8 +52,8 @@
    - [SAM 3](https://huggingface.co/facebook/sam3)（SAM 3を使用する場合）
 3. Hugging FaceのSettingsで、「Read access to contents of public gated repos」権限を持つアクセストークンを作成
 4. MangaTranslatorにトークンを追加：
-   - Web UI：Configで `hf_token` を設定し、「Save Config」をクリック
-   - CLI：`--osb-hf-token <...>` を指定
+   - Web UI：Configで `huggingface_token` を設定し、「Save Config」をクリック
+   - CLI：`--hf-token <...>` を指定
    - 環境変数：`HF_TOKEN` を設定
 
 ---

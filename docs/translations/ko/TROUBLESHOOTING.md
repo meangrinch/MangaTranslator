@@ -89,7 +89,7 @@
   - "컬러 말풍선에 인페인팅 모델 사용 (Use Inpainting Model for Colored Bubbles)" 옵션이 켜져 있는지 확인하세요.
 
 - **말풍선 분할(세그멘테이션) 품질이 떨어짐:**
-  - `sam3` 모델로 전환해 보세요 (`hf_token` 설정 필요).
+  - `sam3` 모델로 전환해 보세요 (`huggingface_token` 설정 필요).
 
 - **OSB 텍스트가 감지되지 않음:**
   - "OSB 텍스트 감지 신뢰도 (OSB Text Detection Confidence)"를 낮춥니다.
@@ -142,7 +142,7 @@
 
 - **말풍선 외 (OSB) 텍스트가 지워지지 않거나 인페인팅되지 않음:**
   - "OSB 텍스트 감지 활성화 (Enable OSB Text Detection)" 옵션이 켜져 있는지 확인하세요.
-  - `hf_token`이 설정되어 있는지 확인하세요 (설정/말풍선 외부 텍스트 설정 참고).
+  - `huggingface_token`이 설정되어 있는지 확인하세요 (설정/말풍선 외부 텍스트 설정 참고).
 
 - **VRAM 부족 / CUDA 에러 발생:**
   - "저비디오메모리 모드 (Low VRAM Mode)"를 활성화하세요 (SDNQ 전용).

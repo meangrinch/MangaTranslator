@@ -63,7 +63,7 @@ MLモデルを活用してマンガ、Webtoon（Manhwa）、中国漫画（Manhu
 - **Web UI：** Translator/Batchタブに画像をアップロードし、「Translate」をクリックします。
 - **CLI：**
   ```bash
-  python main.py --input "path/to/page.jpg" --input-language "Japanese" --output-language "English" --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> --osb-font-dir "fonts/Comicka" --osb-hf-token <...>
+  python main.py --input "path/to/page.jpg" --input-language "Japanese" --output-language "English" --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> --osb-font-dir "fonts/Comicka" --hf-token <...>
   ```
 
 *その他の使用例については [CLI](CLI.md) を参照してください。*

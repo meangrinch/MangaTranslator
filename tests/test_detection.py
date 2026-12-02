@@ -631,10 +631,10 @@ def test_detect_outside_text_routes_narration_and_sfx_and_caption_only_mode(
     page = Image.new("RGB", (250, 250), "white")
 
     all_osb = detector.detect_outside_text(
-        "page.png", confidence=0.45, image_override=page, text_free_only=False
+        "page.png", confidence=0.45, image_override=page, caption_boxes_only=False
     )
     caption_only = detector.detect_outside_text(
-        "page.png", confidence=0.45, image_override=page, text_free_only=True
+        "page.png", confidence=0.45, image_override=page, caption_boxes_only=True
     )
 
     assert len(model.calls) == 1  # shared layout cache reused between calls

@@ -182,7 +182,7 @@ def test_preserve_art_is_offered_for_every_model_but_lama(
     monkeypatch.setattr(
         layout.settings_manager,
         "get_saved_settings",
-        lambda: {"outside_text_flux_preserve_art": saved_choice},
+        lambda: {"outside_text_preserve_art": saved_choice},
     )
 
     preserve = handler(method, "sdcpp", "4bit", "", "", 4, False, text_segmentation)[10]
@@ -308,7 +308,7 @@ def test_missed_text_recovery_needs_text_segmentation_and_not_caption_boxes_only
     monkeypatch.setattr(
         layout.settings_manager,
         "get_saved_settings",
-        lambda: {"outside_text_osb_recover_missed_text": saved_choice},
+        lambda: {"outside_text_recover_missed_text": saved_choice},
     )
 
     update = handler(text_free_only, text_segmentation)
@@ -331,7 +331,7 @@ def test_saved_yolo_seg_model_migrates_to_rfdetr(tmp_path, monkeypatch):
     assert loaded["seg_model"] == "rfdetr"
     assert loaded["confidence"] == 0.45
     assert loaded["panel_confidence"] == 0.45
-    assert loaded["outside_text_osb_confidence"] == 0.45
+    assert loaded["outside_text_confidence"] == 0.45
 
 
 def test_auto_font_size_scale_slider_follows_auto_font_size_toggle_and_reset(
