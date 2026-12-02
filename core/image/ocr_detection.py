@@ -26,7 +26,7 @@ from core.ml.rfdetr_layout import (
     DEFAULT_LAYOUT_CACHE_FLOOR,
     detect_comic_layout,
 )
-from utils.exceptions import ImageProcessingError
+from utils.exceptions import CancellationError, ImageProcessingError
 from utils.logging import log_message
 
 OSB_BUBBLE_MATCH_IOA_THRESHOLD = (
@@ -502,21 +502,14 @@ class OutsideTextDetector:
                 log_message("Running RF-DETR OSB text detection...", always_print=True)
 
         floor_confidence = min(float(confidence), DEFAULT_LAYOUT_CACHE_FLOOR)
-        try:
-            layout_floor = detect_comic_layout(
-                image_pil,
-                self.manager,
-                self.cache,
-                floor_confidence,
-                token=self.hf_token,
-                verbose=verbose,
-            )
-        except Exception as e:
-            log_message(
-                f"RF-DETR layout model unavailable for OSB detection: {e}",
-                always_print=True,
-            )
-            return []
+        layout_floor = detect_comic_layout(
+            image_pil,
+            self.manager,
+            self.cache,
+            floor_confidence,
+            token=self.hf_token,
+            verbose=verbose,
+        )
         layout = layout_floor.filter(min_confidence=float(confidence))
 
         if provided_bubble_boxes is not None:
@@ -970,40 +963,35 @@ def extract_text_with_manga_ocr(
     if not images:
         return []
 
-    try:
-        model_manager = get_model_manager()
-        manga_ocr_instance = model_manager.get_manga_ocr(verbose=verbose)
+    model_manager = get_model_manager()
+    manga_ocr_instance = model_manager.get_manga_ocr(verbose=verbose)
 
-        extracted_texts = []
-        for i, img in enumerate(images):
-            try:
-                if img is None:
-                    log_message(
-                        f"Image {i + 1} is None (decode failure), skipping",
-                        always_print=True,
-                    )
-                    extracted_texts.append("[OCR FAILED]")
-                    continue
-
+    extracted_texts = []
+    for i, img in enumerate(images):
+        try:
+            if img is None:
                 log_message(
-                    f"Processing image {i + 1}/{len(images)} with manga-ocr",
-                    verbose=verbose,
-                )
-                text = manga_ocr_instance(img)
-
-                extracted_texts.append(text.strip() if text else "")
-
-            except Exception as e:
-                log_message(
-                    f"manga-ocr failed for image {i + 1}: {e}", always_print=True
+                    f"Image {i + 1} is None (decode failure), skipping",
+                    always_print=True,
                 )
                 extracted_texts.append("[OCR FAILED]")
+                continue
 
-        return extracted_texts
+            log_message(
+                f"Processing image {i + 1}/{len(images)} with manga-ocr",
+                verbose=verbose,
+            )
+            text = manga_ocr_instance(img)
 
-    except Exception as e:
-        log_message(f"Error with manga-ocr: {e}", always_print=True)
-        return ["[OCR FAILED]"] * len(images)
+            extracted_texts.append(text.strip() if text else "")
+
+        except CancellationError:
+            raise
+        except Exception as e:
+            log_message(f"manga-ocr failed for image {i + 1}: {e}", always_print=True)
+            extracted_texts.append("[OCR FAILED]")
+
+    return extracted_texts
 
 
 def _get_image_size_value(size_config, key: str):
@@ -1045,69 +1033,66 @@ def extract_text_with_paddle_ocr_vl(
     if not images:
         return []
 
-    try:
-        model_manager = get_model_manager()
-        processor, model = model_manager.get_paddle_ocr_vl(verbose=verbose)
+    model_manager = get_model_manager()
+    processor, model = model_manager.get_paddle_ocr_vl(verbose=verbose)
 
-        max_pixels = 1280 * 28 * 28
-        image_size = _get_paddle_ocr_vl_size(processor, max_pixels)
+    max_pixels = 1280 * 28 * 28
+    image_size = _get_paddle_ocr_vl_size(processor, max_pixels)
 
-        extracted_texts = []
-        for i, img in enumerate(images):
-            try:
-                if img is None:
-                    log_message(
-                        f"Image {i + 1} is None (decode failure), skipping",
-                        always_print=True,
-                    )
-                    extracted_texts.append("[OCR FAILED]")
-                    continue
-
+    extracted_texts = []
+    for i, img in enumerate(images):
+        try:
+            if img is None:
                 log_message(
-                    f"Processing image {i + 1}/{len(images)} with PaddleOCR-VL-1.6",
-                    verbose=verbose,
-                )
-
-                messages = [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "image", "image": img},
-                            {"type": "text", "text": "OCR:"},
-                        ],
-                    }
-                ]
-                inputs = processor.apply_chat_template(
-                    messages,
-                    add_generation_prompt=True,
-                    tokenize=True,
-                    return_dict=True,
-                    return_tensors="pt",
-                    processor_kwargs={
-                        "images_kwargs": {
-                            "size": image_size,
-                        },
-                    },
-                ).to(model.device)
-
-                # The checkpoint's generation config ships use_cache=False
-                outputs = model.generate(**inputs, max_new_tokens=1024, use_cache=True)
-
-                text = processor.decode(outputs[0][inputs["input_ids"].shape[-1] : -1])
-                extracted_texts.append(text.strip() if text else "")
-
-            except Exception as e:
-                log_message(
-                    f"PaddleOCR-VL-1.6 failed for image {i + 1}: {e}",
+                    f"Image {i + 1} is None (decode failure), skipping",
                     always_print=True,
                 )
                 extracted_texts.append("[OCR FAILED]")
+                continue
 
-        return extracted_texts
+            log_message(
+                f"Processing image {i + 1}/{len(images)} with PaddleOCR-VL-1.6",
+                verbose=verbose,
+            )
 
-    except Exception as e:
-        log_message(f"Error with PaddleOCR-VL-1.6: {e}", always_print=True)
-        return ["[OCR FAILED]"] * len(images)
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": img},
+                        {"type": "text", "text": "OCR:"},
+                    ],
+                }
+            ]
+            inputs = processor.apply_chat_template(
+                messages,
+                add_generation_prompt=True,
+                tokenize=True,
+                return_dict=True,
+                return_tensors="pt",
+                processor_kwargs={
+                    "images_kwargs": {
+                        "size": image_size,
+                    },
+                },
+            ).to(model.device)
+
+            # The checkpoint's generation config ships use_cache=False
+            outputs = model.generate(**inputs, max_new_tokens=1024, use_cache=True)
+
+            text = processor.decode(outputs[0][inputs["input_ids"].shape[-1] : -1])
+            extracted_texts.append(text.strip() if text else "")
+
+        except CancellationError:
+            raise
+        except Exception as e:
+            log_message(
+                f"PaddleOCR-VL-1.6 failed for image {i + 1}: {e}",
+                always_print=True,
+            )
+            extracted_texts.append("[OCR FAILED]")
+
+    return extracted_texts
 
 
 # Kana, CJK ideographs, CJK punctuation, and fullwidth forms (excluding Hangul \uac00-\ud7af so Korean word spaces are kept)
@@ -1139,64 +1124,59 @@ def extract_text_with_hayai_ocr(
     if not images:
         return []
 
-    try:
-        model_manager = get_model_manager()
-        image_processor, tokenizer, model = model_manager.get_hayai_ocr(verbose=verbose)
+    model_manager = get_model_manager()
+    image_processor, tokenizer, model = model_manager.get_hayai_ocr(verbose=verbose)
 
-        extracted_texts = []
-        for i, img in enumerate(images):
-            try:
-                if img is None:
-                    log_message(
-                        f"Image {i + 1} is None (decode failure), skipping",
-                        always_print=True,
-                    )
-                    extracted_texts.append("[OCR FAILED]")
-                    continue
-
+    extracted_texts = []
+    for i, img in enumerate(images):
+        try:
+            if img is None:
                 log_message(
-                    f"Processing image {i + 1}/{len(images)} with Hayai OCR v2.5 Nova",
-                    verbose=verbose,
-                )
-
-                rgb_img = img.convert("RGB") if img.mode != "RGB" else img
-                processed = image_processor(
-                    images=[rgb_img],
-                    max_num_patches=512,
-                    return_tensors="pt",
-                )
-                pixel_values = processed["pixel_values"].to(model.device)
-                pixel_attention_mask = processed["pixel_attention_mask"].to(
-                    model.device
-                )
-                spatial_shapes = processed["spatial_shapes"].to(model.device)
-
-                with torch.inference_mode():
-                    outputs = model.generate(
-                        pixel_values=pixel_values,
-                        pixel_attention_mask=pixel_attention_mask,
-                        spatial_shapes=spatial_shapes,
-                        tokenizer=tokenizer,
-                        max_new_tokens=128,
-                    )
-
-                raw_text = outputs[0] if outputs else ""
-                extracted_texts.append(
-                    _normalize_hayai_ocr_text(raw_text) if raw_text else ""
-                )
-
-            except Exception as e:
-                log_message(
-                    f"Hayai OCR v2.5 Nova failed for image {i + 1}: {e}",
+                    f"Image {i + 1} is None (decode failure), skipping",
                     always_print=True,
                 )
                 extracted_texts.append("[OCR FAILED]")
+                continue
 
-        return extracted_texts
+            log_message(
+                f"Processing image {i + 1}/{len(images)} with Hayai OCR v2.5 Nova",
+                verbose=verbose,
+            )
 
-    except Exception as e:
-        log_message(f"Error with Hayai OCR v2.5 Nova: {e}", always_print=True)
-        return ["[OCR FAILED]"] * len(images)
+            rgb_img = img.convert("RGB") if img.mode != "RGB" else img
+            processed = image_processor(
+                images=[rgb_img],
+                max_num_patches=512,
+                return_tensors="pt",
+            )
+            pixel_values = processed["pixel_values"].to(model.device)
+            pixel_attention_mask = processed["pixel_attention_mask"].to(model.device)
+            spatial_shapes = processed["spatial_shapes"].to(model.device)
+
+            with torch.inference_mode():
+                outputs = model.generate(
+                    pixel_values=pixel_values,
+                    pixel_attention_mask=pixel_attention_mask,
+                    spatial_shapes=spatial_shapes,
+                    tokenizer=tokenizer,
+                    max_new_tokens=128,
+                )
+
+            raw_text = outputs[0] if outputs else ""
+            extracted_texts.append(
+                _normalize_hayai_ocr_text(raw_text) if raw_text else ""
+            )
+
+        except CancellationError:
+            raise
+        except Exception as e:
+            log_message(
+                f"Hayai OCR v2.5 Nova failed for image {i + 1}: {e}",
+                always_print=True,
+            )
+            extracted_texts.append("[OCR FAILED]")
+
+    return extracted_texts
 
 
 def extract_text_with_baberu_ocr(
@@ -1214,103 +1194,98 @@ def extract_text_with_baberu_ocr(
     if not images:
         return []
 
-    try:
-        from transformers import LogitsProcessor, LogitsProcessorList
+    from transformers import LogitsProcessor, LogitsProcessorList
 
-        class _CapContentRun(LogitsProcessor):
-            """Symbol-aware run cap from Baberu OCR's canonical inference script."""
+    class _CapContentRun(LogitsProcessor):
+        """Symbol-aware run cap from Baberu OCR's canonical inference script."""
 
-            def __init__(
-                self,
-                content_ids: set[int],
-                max_run: int = 12,
-                max_symbol_run: int = 16,
-            ):
-                self.content_ids = content_ids
-                self.max_run = max_run
-                self.max_symbol_run = max_symbol_run
+        def __init__(
+            self,
+            content_ids: set[int],
+            max_run: int = 12,
+            max_symbol_run: int = 16,
+        ):
+            self.content_ids = content_ids
+            self.max_run = max_run
+            self.max_symbol_run = max_symbol_run
 
-            def __call__(self, input_ids, scores):
-                for b in range(input_ids.shape[0]):
-                    t = int(input_ids[b, -1])
-                    cap = (
-                        self.max_run
-                        if t in self.content_ids
-                        else self.max_symbol_run
-                        if t > 3
-                        else 0
-                    )
-                    if not cap:
-                        continue
-                    run, j = 0, input_ids.shape[1] - 1
-                    while j >= 0 and int(input_ids[b, j]) == t:
-                        run += 1
-                        j -= 1
-                        if run >= cap:
-                            break
-                    if run >= cap:
-                        scores[b, t] = float("-inf")
-                return scores
-
-        model_manager = get_model_manager()
-        image_processor, tokenizer, model, content_ids = model_manager.get_baberu_ocr(
-            verbose=verbose
-        )
-        logits_processor = LogitsProcessorList(
-            [_CapContentRun(content_ids, max_run=12, max_symbol_run=16)]
-        )
-
-        extracted_texts = []
-        for i, img in enumerate(images):
-            try:
-                if img is None:
-                    log_message(
-                        f"Image {i + 1} is None (decode failure), skipping",
-                        always_print=True,
-                    )
-                    extracted_texts.append("[OCR FAILED]")
+        def __call__(self, input_ids, scores):
+            for b in range(input_ids.shape[0]):
+                t = int(input_ids[b, -1])
+                cap = (
+                    self.max_run
+                    if t in self.content_ids
+                    else self.max_symbol_run
+                    if t > 3
+                    else 0
+                )
+                if not cap:
                     continue
+                run, j = 0, input_ids.shape[1] - 1
+                while j >= 0 and int(input_ids[b, j]) == t:
+                    run += 1
+                    j -= 1
+                    if run >= cap:
+                        break
+                if run >= cap:
+                    scores[b, t] = float("-inf")
+            return scores
 
+    model_manager = get_model_manager()
+    image_processor, tokenizer, model, content_ids = model_manager.get_baberu_ocr(
+        verbose=verbose
+    )
+    logits_processor = LogitsProcessorList(
+        [_CapContentRun(content_ids, max_run=12, max_symbol_run=16)]
+    )
+
+    extracted_texts = []
+    for i, img in enumerate(images):
+        try:
+            if img is None:
                 log_message(
-                    f"Processing image {i + 1}/{len(images)} with Baberu OCR",
-                    verbose=verbose,
-                )
-
-                rgb_img = img.convert("RGB") if img.mode != "RGB" else img
-                pixel_values = image_processor(rgb_img, return_tensors="pt")[
-                    "pixel_values"
-                ].to(model.device)
-                input_ids = torch.tensor(
-                    [[tokenizer.bos_token_id]], device=model.device
-                )
-
-                with torch.inference_mode():
-                    output_ids = model.generate(
-                        input_ids=input_ids,
-                        pixel_values=pixel_values,
-                        max_new_tokens=256,
-                        do_sample=False,
-                        repetition_penalty=1.2,
-                        logits_processor=logits_processor,
-                        eos_token_id=tokenizer.eos_token_id,
-                        pad_token_id=tokenizer.pad_token_id,
-                        bos_token_id=tokenizer.bos_token_id,
-                        use_cache=True,
-                    )
-
-                pred_ids = output_ids[0, input_ids.shape[1] :].detach().cpu().tolist()
-                text = tokenizer.decode(pred_ids, skip_special_tokens=True)
-                extracted_texts.append(text.strip() if text else "")
-
-            except Exception as e:
-                log_message(
-                    f"Baberu OCR failed for image {i + 1}: {e}",
+                    f"Image {i + 1} is None (decode failure), skipping",
                     always_print=True,
                 )
                 extracted_texts.append("[OCR FAILED]")
+                continue
 
-        return extracted_texts
+            log_message(
+                f"Processing image {i + 1}/{len(images)} with Baberu OCR",
+                verbose=verbose,
+            )
 
-    except Exception as e:
-        log_message(f"Error with Baberu OCR: {e}", always_print=True)
-        return ["[OCR FAILED]"] * len(images)
+            rgb_img = img.convert("RGB") if img.mode != "RGB" else img
+            pixel_values = image_processor(rgb_img, return_tensors="pt")[
+                "pixel_values"
+            ].to(model.device)
+            input_ids = torch.tensor([[tokenizer.bos_token_id]], device=model.device)
+
+            with torch.inference_mode():
+                output_ids = model.generate(
+                    input_ids=input_ids,
+                    pixel_values=pixel_values,
+                    max_new_tokens=256,
+                    do_sample=False,
+                    repetition_penalty=1.2,
+                    logits_processor=logits_processor,
+                    eos_token_id=tokenizer.eos_token_id,
+                    pad_token_id=tokenizer.pad_token_id,
+                    bos_token_id=tokenizer.bos_token_id,
+                    use_cache=True,
+                )
+
+            pred_ids = output_ids[0, input_ids.shape[1] :].detach().cpu().tolist()
+            text = tokenizer.decode(pred_ids, skip_special_tokens=True)
+            extracted_texts.append(text.strip() if text else "")
+
+        except CancellationError:
+            raise
+        except Exception as e:
+            log_message(
+                f"Baberu OCR failed for image {i + 1}: {e}",
+                always_print=True,
+            )
+            extracted_texts.append("[OCR FAILED]")
+
+    return extracted_texts

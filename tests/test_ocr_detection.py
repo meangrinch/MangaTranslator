@@ -423,3 +423,41 @@ def test_normalize_hayai_ocr_text_strips_inter_cjk_spaces_and_keeps_hangul_space
         _normalize_hayai_ocr_text("漢 字 テスト Hello World")
         == "漢字テスト Hello World"
     )
+
+
+def test_detect_outside_text_propagates_layout_model_errors(monkeypatch):
+    class BrokenLayout:
+        def predict(self, *args, **kwargs):
+            raise RuntimeError("rfdetr failed")
+
+    detector = _detector_with(BrokenLayout(), monkeypatch)
+    with pytest.raises(RuntimeError, match="rfdetr failed"):
+        detector.detect_outside_text(
+            "page.png",
+            image_override=Image.new("RGB", (100, 100), "white"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("fn_name", "loader_attr"),
+    [
+        ("extract_text_with_manga_ocr", "get_manga_ocr"),
+        ("extract_text_with_paddle_ocr_vl", "get_paddle_ocr_vl"),
+        ("extract_text_with_hayai_ocr", "get_hayai_ocr"),
+        ("extract_text_with_baberu_ocr", "get_baberu_ocr"),
+    ],
+)
+def test_local_ocr_extractors_propagate_model_load_errors(
+    monkeypatch, fn_name, loader_attr
+):
+    manager = SimpleNamespace(
+        **{
+            loader_attr: lambda **kwargs: (_ for _ in ()).throw(
+                RuntimeError("ocr weights missing")
+            )
+        }
+    )
+    monkeypatch.setattr(ocr, "get_model_manager", lambda: manager)
+    extractor = getattr(ocr, fn_name)
+    with pytest.raises(RuntimeError, match="ocr weights missing"):
+        extractor([Image.new("RGB", (32, 32), "white")])

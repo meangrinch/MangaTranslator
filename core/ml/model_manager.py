@@ -34,7 +34,6 @@ from core.ml.rfdetr_layout import (
 from core.ml.rtdetr_adapter import RTDetrYOLOAdapter
 from core.ml.sdcpp_server import SDCppServerManager
 from utils.cancellation import raise_if_cancelled
-from utils.download import download_file
 from utils.exceptions import ModelError
 from utils.logging import log_message
 from utils.model_metadata import (
@@ -938,14 +937,10 @@ class ModelManager:
             )
             path = self.model_paths[ModelType.UPSCALE]
 
-            # Try HF download first, fallback to direct URL
-            try:
-                hf_info = self.model_hf_repos[ModelType.UPSCALE]
-                path = self._ensure_hf_file(
-                    hf_info["repo_id"], hf_info["filename"], path, verbose=verbose
-                )
-            except Exception:
-                download_file(path, self.model_urls[ModelType.UPSCALE])
+            hf_info = self.model_hf_repos[ModelType.UPSCALE]
+            path = self._ensure_hf_file(
+                hf_info["repo_id"], hf_info["filename"], path, verbose=verbose
+            )
 
             if path.suffix == ".safetensors":
                 from safetensors import safe_open
@@ -978,14 +973,10 @@ class ModelManager:
             )
             path = self.model_paths[ModelType.UPSCALE_LITE]
 
-            # Try HF download first, fallback to direct URL
-            try:
-                hf_info = self.model_hf_repos[ModelType.UPSCALE_LITE]
-                path = self._ensure_hf_file(
-                    hf_info["repo_id"], hf_info["filename"], path, verbose=verbose
-                )
-            except Exception:
-                download_file(path, self.model_urls[ModelType.UPSCALE_LITE])
+            hf_info = self.model_hf_repos[ModelType.UPSCALE_LITE]
+            path = self._ensure_hf_file(
+                hf_info["repo_id"], hf_info["filename"], path, verbose=verbose
+            )
 
             if path.suffix == ".safetensors":
                 from safetensors import safe_open

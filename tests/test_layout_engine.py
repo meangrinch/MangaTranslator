@@ -193,3 +193,101 @@ def test_layout_rejects_glyph_ink_inside_padding():
 
     with pytest.raises(RenderingError):
         _real_font_layout(font_bytes, "A", font_size, safe_area_mask)
+
+
+def test_find_font_variants_raises_font_error_on_missing_or_empty_dir(tmp_path):
+    from core.text.font_manager import find_font_variants
+    from utils.exceptions import FontError
+
+    with pytest.raises(FontError, match="Font directory not found"):
+        find_font_variants(str(tmp_path / "does_not_exist"))
+
+    empty = tmp_path / "empty_pack"
+    empty.mkdir()
+    with pytest.raises(FontError, match="No font files found"):
+        find_font_variants(str(empty))
+
+
+def test_render_text_skia_raises_when_all_chars_stripped_by_font(tmp_path):
+    from PIL import Image
+
+    from core.text.text_renderer import render_text_skia
+
+    pack = tmp_path / "latin_only"
+    pack.mkdir()
+    (pack / "Regular.ttf").write_bytes(_single_glyph_font_bytes(BOX_GLYPH))
+    page = Image.new("RGB", (200, 200), "white")
+
+    with pytest.raises(RenderingError, match="unsupported by font"):
+        render_text_skia(
+            pil_image=page,
+            text="こんにちは",
+            bbox=(20, 20, 180, 180),
+            font_dir=str(pack),
+        )
+
+
+def test_check_fit_propagates_unexpected_shaping_errors(monkeypatch):
+    monkeypatch.setattr(
+        layout_engine,
+        "calculate_styled_line_width",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("harfbuzz crash")),
+    )
+    with pytest.raises(RuntimeError, match="harfbuzz crash"):
+        layout_engine.check_fit(
+            font_size=12,
+            text="Hello\nworld",
+            max_render_width=100,
+            max_render_height=100,
+            regular_hb_face=hb.Face(b""),
+            regular_typeface=skia.Typeface.MakeEmpty(),
+            loaded_hb_faces={},
+            features_to_enable={},
+            line_spacing_mult=1.0,
+            hyphenate_before_scaling=False,
+            hyphenation_min_word_length=8,
+            badness_exponent=3.0,
+            hyphenation_language="English",
+        )
+
+
+def test_draw_layout_raises_rendering_error_when_segment_shaping_fails(monkeypatch):
+    from core.text import drawing_engine
+
+    font_bytes = _single_glyph_font_bytes(BOX_GLYPH)
+    hb_face = hb.Face(font_bytes)
+    typeface = _typeface(font_bytes)
+    metrics = skia.Font(typeface, 20).getMetrics()
+    surface = skia.Surface(100, 100)
+    layout_data = {
+        "font_size": 20,
+        "lines": [
+            {
+                "text_with_markers": "A",
+                "width": 20.0,
+                "segments": [("A", "regular")],
+            }
+        ],
+        "metrics": metrics,
+        "max_line_width": 20.0,
+        "line_height": 20.0,
+        "block_height": 20.0,
+    }
+    monkeypatch.setattr(
+        drawing_engine,
+        "shape_line",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("shape boom")),
+    )
+    with pytest.raises(RenderingError, match="shape boom"):
+        drawing_engine.draw_layout(
+            surface=surface,
+            layout_data=layout_data,
+            target_center_x=50.0,
+            target_center_y=50.0,
+            loaded_typefaces={"regular": typeface},
+            loaded_hb_faces={"regular": hb_face},
+            regular_typeface=typeface,
+            regular_hb_face=hb_face,
+            features_to_enable={},
+            text_color=skia.ColorBLACK,
+        )

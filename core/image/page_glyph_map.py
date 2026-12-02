@@ -63,24 +63,14 @@ class PageGlyphMap:
         return self.prob
 
     def _compute(self, manager) -> None:
-        try:
-            # No local reference to the model, so unloading it frees its memory
-            self.prob = page_glyph_probability(
-                self.image,
-                partial(
-                    predict_text_probability,
-                    manager.load_text_sam(verbose=self.verbose),
-                ),
-            )
-        except CancellationError:
-            raise
-        except Exception as e:
-            self.failed = True
-            log_message(
-                f"Text segmentation unavailable ({e}); cleaning and inpainting "
-                "without glyph masks, and using heuristic tilt",
-                always_print=True,
-            )
+        # No local reference to the model, so unloading it frees its memory
+        self.prob = page_glyph_probability(
+            self.image,
+            partial(
+                predict_text_probability,
+                manager.load_text_sam(verbose=self.verbose),
+            ),
+        )
 
     def box_probability(self, box: tuple[int, int, int, int]) -> np.ndarray | None:
         """Text probability inside `box` at twice the text scale, or None when that

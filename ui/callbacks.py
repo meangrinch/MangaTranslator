@@ -1260,7 +1260,7 @@ def handle_save_config_click(*args: Any) -> str:
             use_otsu_threshold=otsu,
             scale_threshold_to_background=auto_threshold,
             inpaint_colored_bubbles=inpaint_colored_bubbles,
-            roi_shrink_px=int(max(0, min(8, roi_shrink_px))),
+            roi_shrink_px=int(max(0, min(10, roi_shrink_px))),
             text_segmentation=bool(text_segmentation_val),
         ),
         outside_text=UIOutsideTextSettings(

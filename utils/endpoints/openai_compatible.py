@@ -257,7 +257,7 @@ def call_openai_compatible_endpoint(
         if reasoning_effort not in ("none", "auto"):
             reasoning_config["effort"] = reasoning_effort
         payload["reasoning"] = reasoning_config
-    elif reasoning_effort and reasoning_effort != "none":
+    elif reasoning_effort:
         payload["reasoning_effort"] = reasoning_effort
 
     supports_verbosity = metadata.get("supports_verbosity", False) or metadata.get(

@@ -14,6 +14,7 @@ from .openai_compatible import (
 )
 
 _OPENROUTER_MODELS_META: dict[str, dict[str, Any]] = {}
+_OPENROUTER_MODELS_META_FAILED: bool = False
 
 
 def _ensure_openrouter_models_meta_loaded(debug: bool = False) -> None:
@@ -21,7 +22,8 @@ def _ensure_openrouter_models_meta_loaded(debug: bool = False) -> None:
 
     Populates a mapping of model id -> model dict (including description/architecture).
     """
-    if _OPENROUTER_MODELS_META:
+    global _OPENROUTER_MODELS_META_FAILED
+    if _OPENROUTER_MODELS_META or _OPENROUTER_MODELS_META_FAILED:
         return
     try:
         response = requests.get("https://openrouter.ai/api/v1/models", timeout=15)
@@ -33,7 +35,7 @@ def _ensure_openrouter_models_meta_loaded(debug: bool = False) -> None:
             if mid:
                 _OPENROUTER_MODELS_META[mid] = model
     except Exception as e:
-        # Do not raise; lack of metadata should not block translations
+        _OPENROUTER_MODELS_META_FAILED = True
         log_message(
             f"Could not load OpenRouter models metadata: {e}", always_print=True
         )
@@ -63,7 +65,11 @@ def openrouter_is_reasoning_model(model_name: str, debug: bool = False) -> bool:
 
 
 def _reasoning_config(
-    reasoning_effort: str | None, metadata: dict[str, Any], is_reasoning_model: bool
+    reasoning_effort: str | None,
+    metadata: dict[str, Any],
+    is_reasoning_model: bool,
+    *,
+    meta_unavailable: bool = False,
 ) -> dict[str, Any]:
     """Build OpenRouter's `reasoning` object; empty leaves reasoning at the model default."""
     if not reasoning_effort:
@@ -80,6 +86,12 @@ def _reasoning_config(
         on = reasoning_effort != "none" and not omit_thinking
         return {"enabled": True} if on else {}
     if is_reasoning_model:
+        return {"effort": reasoning_effort}
+    if meta_unavailable:
+        log_message(
+            f"Warning: OpenRouter model metadata unavailable; forwarding explicit reasoning_effort='{reasoning_effort}'",
+            always_print=True,
+        )
         return {"effort": reasoning_effort}
     return {}
 
@@ -169,10 +181,12 @@ def call_openrouter_endpoint(
     elif supports_verbosity and generation_config.get("verbosity"):
         payload["verbosity"] = generation_config["verbosity"]
 
+    is_reasoning = openrouter_is_reasoning_model(model_name, debug=debug)
     reasoning_config = _reasoning_config(
         generation_config.get("reasoning_effort"),
         metadata,
-        openrouter_is_reasoning_model(model_name, debug=debug),
+        is_reasoning,
+        meta_unavailable=_OPENROUTER_MODELS_META_FAILED and not _OPENROUTER_MODELS_META,
     )
 
     # Claude rejects a custom temperature while thinking is on

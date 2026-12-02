@@ -714,11 +714,13 @@ _EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 def _nearest_effort(effort: str, accepted: tuple[str, ...]) -> str:
     """Pick the accepted reasoning effort nearest to `effort`, the stronger one on a tie.
 
-    An effort outside the scale, such as "auto", counts as "high". With nothing
+    "auto" maps as "high". Unrecognized strings raise ValueError. With nothing
     accepted, the effort is returned as it is.
     """
     if not accepted or effort in accepted:
         return effort
+    if effort != "auto" and effort not in _EFFORT_ORDER:
+        raise ValueError(f"Unsupported reasoning effort: '{effort}'")
     rank = _EFFORT_ORDER.index
     target = rank(effort if effort in _EFFORT_ORDER else "high")
     return max(accepted, key=lambda e: (-abs(rank(e) - target), rank(e)))

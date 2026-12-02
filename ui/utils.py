@@ -321,14 +321,11 @@ def refresh_models_and_fonts(fonts_base_dir: Path):
         batch_font_result = gr.update(choices=font_packs, value=selected_batch_font_val)
 
         current_osb_font = saved_settings.get("outside_text_font_pack")
+        osb_choices = ["", *font_packs]
         selected_osb_font_val = (
-            current_osb_font
-            if current_osb_font in font_packs
-            else (font_packs[0] if font_packs else None)
+            current_osb_font if current_osb_font in osb_choices else ""
         )
-        osb_font_result = gr.update(
-            choices=["", *font_packs], value=selected_osb_font_val
-        )
+        osb_font_result = gr.update(choices=osb_choices, value=selected_osb_font_val)
 
         font_count = len(font_packs)
         font_text = "1 font pack" if font_count == 1 else f"{font_count} font packs"

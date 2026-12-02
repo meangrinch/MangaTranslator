@@ -380,8 +380,9 @@ def process_batch_logic(
 
                 if skipped_files:
                     log_message(
-                        f"Skipped {len(skipped_files)} invalid files from directory upload",
-                        verbose=config.verbose,
+                        f"Warning: Skipped {len(skipped_files)} invalid files from directory upload: "
+                        f"{', '.join(skipped_files)}",
+                        always_print=True,
                     )
 
             process_dir = combined_temp_dir
@@ -406,8 +407,9 @@ def process_batch_logic(
 
             if skipped_files:
                 log_message(
-                    f"Preparing {len(image_files_to_copy)} files (skipped {len(skipped_files)} invalid files)",
-                    verbose=config.verbose,
+                    f"Warning: Preparing {len(image_files_to_copy)} files "
+                    f"(skipped {len(skipped_files)} invalid files: {', '.join(skipped_files)})",
+                    always_print=True,
                 )
             else:
                 log_message(

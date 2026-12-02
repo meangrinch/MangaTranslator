@@ -696,16 +696,43 @@ def save_config(incoming_settings: dict[str, Any]):
             changed_setting_keys.append("provider_models")
         config_to_write["provider_models"] = provider_models_to_save
 
+        nullable_keys = {
+            "model_name",
+            "max_tokens",
+            "reasoning_effort",
+            "font_pack",
+            "batch_font_pack",
+        }
+        # Hidden provider-specific controls send None; keep their on-disk value.
+        preserve_when_none_keys = {"effort", "verbosity"}
+
         for key in known_keys:
             if key == "provider_models":
                 continue
+            has_incoming = key in incoming_settings
             incoming_value = incoming_settings.get(key)
             current_value_on_disk = current_config_on_disk.get(key)
             default_value = all_defaults.get(key)
 
-            value_to_write = (
-                incoming_value if incoming_value is not None else default_value
-            )
+            if has_incoming and incoming_value is None:
+                if key in preserve_when_none_keys:
+                    value_to_write = (
+                        current_value_on_disk
+                        if key in current_config_on_disk
+                        else default_value
+                    )
+                elif key in nullable_keys:
+                    value_to_write = None
+                else:
+                    value_to_write = default_value
+            elif incoming_value is not None:
+                value_to_write = incoming_value
+            else:
+                value_to_write = (
+                    current_value_on_disk
+                    if key in current_config_on_disk
+                    else default_value
+                )
             config_to_write[key] = value_to_write
 
             changed = False
@@ -842,38 +869,25 @@ def get_saved_settings() -> dict[str, Any]:
             )
             saved_model_for_provider = provider_models_dict.get(loaded_provider)
 
-            if loaded_provider in {"OpenRouter", "OpenAI-Compatible", "OpenCode"}:
+            if (
+                loaded_provider in {"OpenRouter", "OpenAI-Compatible", "OpenCode"}
+                or saved_model_for_provider
+            ):
                 settings["model_name"] = saved_model_for_provider
             else:
                 valid_models = PROVIDER_MODELS.get(loaded_provider, [])
+                default_model_for_provider = DEFAULT_SETTINGS["provider_models"].get(
+                    loaded_provider
+                )
                 if (
-                    saved_model_for_provider
-                    and saved_model_for_provider in valid_models
+                    default_model_for_provider
+                    and default_model_for_provider in valid_models
                 ):
-                    settings["model_name"] = saved_model_for_provider
+                    settings["model_name"] = default_model_for_provider
+                elif valid_models:
+                    settings["model_name"] = valid_models[0]
                 else:
-                    default_model_for_provider = DEFAULT_SETTINGS[
-                        "provider_models"
-                    ].get(loaded_provider)
-                    if (
-                        default_model_for_provider
-                        and default_model_for_provider in valid_models
-                    ):
-                        settings["model_name"] = default_model_for_provider
-                    elif valid_models:
-                        settings["model_name"] = valid_models[0]
-                    else:
-                        settings["model_name"] = None
-                    if (
-                        saved_model_for_provider
-                        and saved_model_for_provider != settings["model_name"]
-                    ):  # Only warn if there *was* a saved value that's now invalid/different
-                        log_message(
-                            f"Warning: Saved model '{saved_model_for_provider}' not valid "
-                            f"or available for provider '{loaded_provider}'. "
-                            f"Using '{settings['model_name']}'.",
-                            always_print=True,
-                        )
+                    settings["model_name"] = None
 
     except json.JSONDecodeError:
         log_message(
@@ -913,8 +927,14 @@ def reset_to_defaults() -> dict[str, Any]:
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 current_saved = json.load(f)
-        except Exception:
-            pass
+        except Exception as e:
+            raise RuntimeError(
+                f"Could not read {CONFIG_FILE} to preserve API keys: {e}"
+            ) from e
+        if not isinstance(current_saved, dict):
+            raise RuntimeError(
+                f"Could not read {CONFIG_FILE} to preserve API keys: expected a JSON object"
+            )
 
         preserved_keys = [
             "google_api_key",

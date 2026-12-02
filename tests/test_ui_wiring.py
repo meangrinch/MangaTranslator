@@ -209,3 +209,40 @@ def test_reading_direction_wired_independently_for_translate_and_batch(app):
         ).llm_settings.reading_direction
         == "rtl"
     )
+
+
+def test_refresh_models_and_fonts_keeps_empty_osb_font_meaning_main_font(
+    tmp_path, monkeypatch
+):
+    from ui import settings_manager
+    from ui import utils as ui_utils
+
+    (tmp_path / "Alpha").mkdir()
+    (tmp_path / "Alpha" / "a.ttf").write_bytes(b"")
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        '{"font_pack": "Alpha", "batch_font_pack": "Alpha", "outside_text_font_pack": ""}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    _, _, osb_update = ui_utils.refresh_models_and_fonts(tmp_path)
+    assert osb_update["value"] == ""
+
+
+def test_save_config_click_allows_roi_shrink_px_up_to_10(app, tmp_path, monkeypatch):
+    from ui import settings_manager
+
+    config_file = tmp_path / "config.json"
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+    events = _events_by_name(app)
+    save_inputs = events["handle_save_config_click"].inputs
+    args = [
+        10
+        if getattr(c, "label", "") == "Shrink Threshold ROI (px)"
+        else getattr(c, "value", None)
+        for c in save_inputs
+    ]
+    callbacks.handle_save_config_click(*args)
+    saved = settings_manager.get_saved_settings()
+    assert saved["roi_shrink_px"] == 10

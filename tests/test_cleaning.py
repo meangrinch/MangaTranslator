@@ -343,3 +343,33 @@ def test_colored_bubbles_take_the_whole_redraw_without_preserve_art(monkeypatch)
     _, cleaned, _ = _clean_colored(monkeypatch, "flux_klein_4b", preserve_art=False)
 
     assert cleaned[100, 60].tolist() == [255, 255, 255]
+
+
+@pytest.mark.parametrize("coordinator", [None, _InlineCoordinator()])
+def test_colored_bubble_inpainting_failure_raises_instead_of_solid_fill(
+    monkeypatch, coordinator
+):
+    from core.image import cleaning
+    from core.image.page_glyph_map import PageGlyphMap
+
+    class _FailingInpainter:
+        def inpaint_mask(self, *args, **kwargs):
+            raise RuntimeError("VRAM OOM")
+
+    page, detections, prob = _colored_bubbles_page()
+    monkeypatch.setattr(
+        cleaning, "make_flux_inpainter", lambda *a, **k: _FailingInpainter()
+    )
+    glyph_map = PageGlyphMap(page, prob=prob)
+
+    from utils.exceptions import CleaningError
+
+    with pytest.raises(CleaningError, match="VRAM OOM"):
+        clean_speech_bubbles(
+            page,
+            pre_computed_detections=detections,
+            inpaint_colored_bubbles=True,
+            inpaint_method="lama_manga",
+            glyph_map=glyph_map,
+            request_coordinator=coordinator,
+        )

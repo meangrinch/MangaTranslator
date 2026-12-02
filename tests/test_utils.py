@@ -118,6 +118,20 @@ def test_last_seen_version_round_trip_preserves_other_keys(tmp_path):
     assert '"theme": "dark"' in config.read_text(encoding="utf-8")
 
 
+def test_update_checker_does_not_wipe_unreadable_config(tmp_path):
+    config = tmp_path / "config.json"
+    corrupt = '{"google_api_key": "secret", bad json'
+    config.write_text(corrupt, encoding="utf-8")
+
+    update_checker.set_last_seen_version("1.2.3", config)
+    assert config.read_text(encoding="utf-8") == corrupt
+
+    assert (
+        update_checker.check_and_display_changelog("1.2.3", config_file=config) is False
+    )
+    assert config.read_text(encoding="utf-8") == corrupt
+
+
 def test_read_image_paths_from_txt_keeps_existing_images(tmp_path):
     pages = tmp_path / "pages"
     pages.mkdir()

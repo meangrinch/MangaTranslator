@@ -195,3 +195,78 @@ def test_partial_provider_ocr_error_is_sanitized_in_context_out():
     assert texts == ["Hello", "[OCR FAILED]"]
     assert ocr_texts == ["こんにちは", "[Google-OCR: Missing item 2]"]
     assert ocr_texts_out == ["こんにちは → Hello", "[OCR FAILED]"]
+
+
+def test_detect_page_bubbles_propagates_errors_and_cancellation(monkeypatch):
+    from pathlib import Path
+
+    from PIL import Image
+
+    def broken_detect(*_, **__):
+        raise RuntimeError("model missing")
+
+    monkeypatch.setattr(pipeline, "detect_speech_bubbles", broken_detect)
+    with pytest.raises(RuntimeError, match="model missing"):
+        pipeline._detect_page_bubbles(
+            Path("p.png"), Image.new("RGB", (8, 8)), _config()
+        )
+
+    def cancelled_detect(*_, **__):
+        raise CancellationError("cancelled")
+
+    monkeypatch.setattr(pipeline, "detect_speech_bubbles", cancelled_detect)
+    with pytest.raises(CancellationError):
+        pipeline._detect_page_bubbles(
+            Path("p.png"), Image.new("RGB", (8, 8)), _config()
+        )
+
+
+def test_clean_speech_bubbles_for_page_propagates_cleaning_errors(monkeypatch):
+    from PIL import Image
+
+    from utils.exceptions import CleaningError
+
+    def broken_clean(*_, **__):
+        raise CleaningError("bad mask")
+
+    monkeypatch.setattr(pipeline, "clean_speech_bubbles", broken_clean)
+    with pytest.raises(CleaningError, match="bad mask"):
+        pipeline._clean_speech_bubbles_for_page(
+            Image.new("RGB", (8, 8)),
+            [{"bbox": (0, 0, 8, 8)}],
+            _config(),
+            torch.device("cpu"),
+            1.0,
+            False,
+        )
+
+
+def test_osb_render_attempts_respects_auto_vertical_text_false():
+    config = _config()
+    config.outside_text.auto_vertical_text = False
+    config.outside_text.follow_tilt = True
+    sizes = pipeline._scaled_render_sizes(config, 1.0)
+    bubble = {
+        "bbox": (0, 0, 100, 50),
+        "tilt_deg": 12.0,
+        "tilt_conf": 0.9,
+    }
+    attempts = pipeline._osb_render_attempts(bubble, config, sizes)
+    assert all(not vertical for _, vertical, _ in attempts)
+
+
+def test_render_outside_text_returns_none_when_all_attempts_fail():
+    from PIL import Image
+
+    page = Image.new("RGB", (60, 60), "white")
+    bubble = {
+        "bbox": (10, 10, 50, 50),
+        "is_outside_text": True,
+        "original_crop_pil": page.crop((10, 10, 50, 50)),
+    }
+    config = _config()
+    sizes = pipeline._scaled_render_sizes(config, 1.0)
+    assert (
+        pipeline._render_outside_text(page, bubble, "HELLO", "1", config, sizes, [])
+        is None
+    )

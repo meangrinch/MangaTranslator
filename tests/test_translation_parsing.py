@@ -195,3 +195,42 @@ def test_bubble_crop_is_clamped_when_bbox_starts_off_the_page():
     png = base64.b64decode(prepared[0]["image_b64"])
     crop = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_UNCHANGED)
     assert crop.shape[:2] == (30, 40)
+
+
+def test_run_ocr_step_rejects_unknown_ocr_method():
+    from core.config import TranslationConfig
+    from core.services.translation import _run_ocr_step
+    from utils.exceptions import ValidationError
+
+    config = TranslationConfig(ocr_method="typo-ocr")
+    with pytest.raises(ValidationError, match="Unknown ocr_method"):
+        _run_ocr_step(config, ["AAAA"], ["image/png"], None, False, None)
+
+
+def test_split_one_step_lines_missing_separator_keeps_translation_renderable():
+    from core import pipeline
+    from core.services.translation import _split_one_step_lines
+
+    ocr_texts, translations = _split_one_step_lines(["Hello world"])
+    assert translations == ["Hello world"]
+    assert ocr_texts == [""]
+    bubble = {"ocr_text": ocr_texts[0]}
+    assert (
+        pipeline._render_action(
+            bubble, translations[0], pipeline._provider_error_prefixes("Google")
+        )
+        == "render"
+    )
+
+
+def test_prepare_bubble_images_raises_on_encode_failure(monkeypatch):
+    from utils.exceptions import ImageProcessingError
+
+    monkeypatch.setattr(cv2, "imencode", lambda *a, **k: (False, None))
+    page = np.full((100, 100, 3), 200, np.uint8)
+    bubbles = [{"bbox": (10, 10, 40, 40)}]
+
+    with pytest.raises(ImageProcessingError, match="Failed to encode bubble"):
+        prepare_bubble_images_for_translation(
+            bubbles, page, None, None, "image/png", 0, upscale_method="none"
+        )

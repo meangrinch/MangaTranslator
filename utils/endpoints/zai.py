@@ -61,10 +61,15 @@ def call_zai_endpoint(
         "Accept-Language": "en-US,en",
     }
 
-    if image_parts and is_zai_vision_model(model_name):
+    if image_parts and not is_zai_vision_model(model_name):
+        raise ValidationError(
+            f"Z.ai model '{model_name}' does not support vision image inputs."
+        )
+
+    if image_parts:
         messages = build_chat_messages(parts, system_prompt, "Z.ai")
     else:
-        # Non-vision models, and a prompt with nothing else, get plain text content
+        # Prompt with no images gets plain text content
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})

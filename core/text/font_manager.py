@@ -522,21 +522,14 @@ def find_font_variants(font_dir: str, verbose: bool = False) -> dict[str, Path |
                 font_dir_path.glob("*.otf")
             )
         else:
-            log_message(f"Font directory not found: {font_dir_path}", always_print=True)
-            _font_variants_cache[resolved_dir] = font_variants
-            return font_variants
+            raise FontError(f"Font directory not found: {font_dir_path}")
+    except FontError:
+        raise
     except Exception as e:
-        log_message(f"Font directory access error: {e}", always_print=True)
-        _font_variants_cache[resolved_dir] = font_variants
-        return font_variants
+        raise FontError(f"Font directory access error for {resolved_dir}: {e}") from e
 
     if not font_files:
-        log_message(
-            f"No font files found in {os.path.basename(resolved_dir)}",
-            always_print=True,
-        )
-        _font_variants_cache[resolved_dir] = font_variants
-        return font_variants
+        raise FontError(f"No font files found in {os.path.basename(resolved_dir)}")
 
     var_variants = auto_map_variable_fonts(font_files, verbose=verbose)
     if var_variants and var_variants.get("regular"):

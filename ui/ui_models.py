@@ -408,14 +408,7 @@ class UIConfigState:
             "batch_parallel_within_pages": self.batch_parallel_within_pages,
             "batch_overlap_llm_with_inpaint": self.batch_overlap_llm_with_inpaint,
             "batch_retry_failed_once": self.batch_retry_failed_once,
-            "batch_previous_context_image_count": (
-                self.batch_previous_context_image_count
-                if (
-                    self.llm_settings.send_full_page_context
-                    and self.llm_settings.ocr_method == "LLM"
-                )
-                else 0
-            ),
+            "batch_previous_context_image_count": self.batch_previous_context_image_count,
             "batch_previous_context_text_count": self.batch_previous_context_text_count,
             "batch_terminology_memory": self.batch_terminology_memory,
         }

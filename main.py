@@ -1237,6 +1237,7 @@ def main():
     if not args.model_name:
         log_message(f"Using default model for {provider}: {model_name}", verbose=True)
 
+    from core.device import get_best_device
     from core.ml.model_manager import get_model_manager, migrate_model_dirs
 
     models_dir = Path(args.models).resolve()
@@ -1244,17 +1245,7 @@ def main():
     migrate_model_dirs(models_dir)
     get_model_manager().set_models_dir(models_dir)
 
-    target_device = (
-        torch.device("cpu")
-        if args.cpu
-        else torch.device(
-            "cuda"
-            if torch.cuda.is_available()
-            else "mps"
-            if torch.backends.mps.is_available()
-            else "cpu"
-        )
-    )
+    target_device = torch.device("cpu") if args.cpu else get_best_device()
     if args.cpu:
         get_model_manager().set_device(target_device)
     if args.hf_cache:

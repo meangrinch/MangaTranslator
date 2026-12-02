@@ -42,7 +42,7 @@ from core.image.tilt_detection import (
 )
 from core.ml.model_manager import get_model_manager
 from utils.cancellation import raise_if_cancelled
-from utils.exceptions import CancellationError
+from utils.exceptions import CancellationError, ImageProcessingError
 from utils.logging import log_message
 from utils.model_metadata import FLUX_SDNQ_QUANT_LABELS, flux_method_backends
 
@@ -232,32 +232,34 @@ def _build_outside_text_data(
 
         try:
             is_success, buffer = cv2.imencode(cv2_ext, outside_text_image_cv)
-            if is_success:
-                image_b64 = base64.b64encode(buffer).decode("utf-8")
-                outside_text_data.append(
-                    {
-                        "bbox": bbox_tuple,
-                        "original_bbox": raw_bbox_tuple,
-                        "confidence": conf,
-                        "is_outside_text": True,
-                        "image_b64": image_b64,
-                        "mime_type": mime_type,
-                        "is_dark_text": original_text_colors.get(raw_bbox_tuple, True),
-                        "text_color_rgb": extracted_text_colors.get(raw_bbox_tuple),
-                        "aspect_ratio": aspect_ratio,
-                        "needs_text_background": needs_text_bg,
-                        "original_crop_pil": original_crop_pil,
-                        "tilt_deg": angle_deg,
-                        "tilt_conf": tilt_conf,
-                        "tilt_axis": tilt_axis,
-                        "oriented_dimensions": obb_dims,
-                    }
-                )
         except Exception as e:
-            log_message(
-                f"Error encoding outside text bbox {(x1, y1, x2, y2)}: {e}",
-                verbose=verbose,
+            raise ImageProcessingError(
+                f"Error encoding outside text bbox {(x1, y1, x2, y2)}: {e}"
+            ) from e
+        if not is_success:
+            raise ImageProcessingError(
+                f"Failed to encode outside text bbox {(x1, y1, x2, y2)}"
             )
+        image_b64 = base64.b64encode(buffer).decode("utf-8")
+        outside_text_data.append(
+            {
+                "bbox": bbox_tuple,
+                "original_bbox": raw_bbox_tuple,
+                "confidence": conf,
+                "is_outside_text": True,
+                "image_b64": image_b64,
+                "mime_type": mime_type,
+                "is_dark_text": original_text_colors.get(raw_bbox_tuple, True),
+                "text_color_rgb": extracted_text_colors.get(raw_bbox_tuple),
+                "aspect_ratio": aspect_ratio,
+                "needs_text_background": needs_text_bg,
+                "original_crop_pil": original_crop_pil,
+                "tilt_deg": angle_deg,
+                "tilt_conf": tilt_conf,
+                "tilt_axis": tilt_axis,
+                "oriented_dimensions": obb_dims,
+            }
+        )
 
     return outside_text_data
 
@@ -856,157 +858,145 @@ def prepare_outside_text_work(
 
     log_message("Detecting text outside speech bubbles...", verbose=verbose)
 
-    try:
-        if glyph_map is None:
-            glyph_map = PageGlyphMap.for_page(pil_image, config, verbose)
+    if glyph_map is None:
+        glyph_map = PageGlyphMap.for_page(pil_image, config, verbose)
 
-        outside_detector = OutsideTextDetector(
-            device=config.device, hf_token=config.huggingface_token
-        )
-        detect = partial(
-            outside_detector.detect_outside_text,
-            str(image_path),
-            verbose=verbose,
-            image_override=pil_image,
-            existing_bubbles=bubble_data,
-            text_free_boxes=text_free_boxes,
-            min_area_ignore_ratio=config.outside_text.min_area_ignore_ratio,
-            caption_boxes_only=config.outside_text.caption_boxes_only,
-            panels=panels,
-            get_glyph_prob=glyph_map.get,
-        )
-        osb_confidence = config.outside_text.confidence
-        outside_text_results = detect(confidence=osb_confidence)
+    outside_detector = OutsideTextDetector(
+        device=config.device, hf_token=config.huggingface_token
+    )
+    detect = partial(
+        outside_detector.detect_outside_text,
+        str(image_path),
+        verbose=verbose,
+        image_override=pil_image,
+        existing_bubbles=bubble_data,
+        text_free_boxes=text_free_boxes,
+        min_area_ignore_ratio=config.outside_text.min_area_ignore_ratio,
+        caption_boxes_only=config.outside_text.caption_boxes_only,
+        panels=panels,
+        get_glyph_prob=glyph_map.get,
+    )
+    osb_confidence = config.outside_text.confidence
+    outside_text_results = detect(confidence=osb_confidence)
 
-        if _recovers_missed_text(config):
-            glyph_prob = glyph_map.get()
-            if glyph_prob is not None:
-                try:
-                    # Text a raised OSB confidence filtered out stays out
-                    rejected = []
-                    if osb_confidence > OSB_RECOVERY_REFERENCE_CONFIDENCE:
-                        log_message(
-                            f"Checking reference OSB detections at "
-                            f"{OSB_RECOVERY_REFERENCE_CONFIDENCE} confidence to "
-                            f"exclude from missed-text recovery...",
-                            verbose=verbose,
-                        )
-                        rejected = detect(
-                            confidence=OSB_RECOVERY_REFERENCE_CONFIDENCE,
-                            log_info=False,
-                        )
-                    outside_text_results = list(
-                        outside_text_results
-                    ) + _recover_missed_osb_text(
-                        pil_image,
-                        outside_text_results,
-                        bubble_data,
-                        glyph_prob,
-                        outside_detector,
-                        verbose,
-                        confidence=_recovery_confidence(osb_confidence),
-                        rejected_results=rejected,
-                    )
-                except CancellationError:
-                    raise
-                except Exception as e:
-                    # The OSB model's own results are still usable
+    if _recovers_missed_text(config):
+        glyph_prob = glyph_map.get()
+        if glyph_prob is not None:
+            try:
+                # Text a raised OSB confidence filtered out stays out
+                rejected = []
+                if osb_confidence > OSB_RECOVERY_REFERENCE_CONFIDENCE:
                     log_message(
-                        f"Missed OSB text recovery failed: {e}", always_print=True
+                        f"Checking reference OSB detections at "
+                        f"{OSB_RECOVERY_REFERENCE_CONFIDENCE} confidence to "
+                        f"exclude from missed-text recovery...",
+                        verbose=verbose,
                     )
+                    rejected = detect(
+                        confidence=OSB_RECOVERY_REFERENCE_CONFIDENCE,
+                        log_info=False,
+                    )
+                outside_text_results = list(
+                    outside_text_results
+                ) + _recover_missed_osb_text(
+                    pil_image,
+                    outside_text_results,
+                    bubble_data,
+                    glyph_prob,
+                    outside_detector,
+                    verbose,
+                    confidence=_recovery_confidence(osb_confidence),
+                    rejected_results=rejected,
+                )
+            except CancellationError:
+                raise
+            except Exception as e:
+                # The OSB model's own results are still usable
+                log_message(f"Missed OSB text recovery failed: {e}", always_print=True)
 
+    if not outside_text_results:
+        log_message("No outside text regions found", verbose=verbose)
+        return None
+
+    img_w, img_h = pil_image.size
+
+    min_ignore = max(0.0, min(0.05, config.outside_text.min_area_ignore_ratio))
+    if min_ignore > 0.0:
+        outside_text_results = _drop_small_osb_regions(
+            outside_text_results, min_ignore, img_w, img_h, verbose
+        )
         if not outside_text_results:
-            log_message("No outside text regions found", verbose=verbose)
+            log_message(
+                "No outside text regions remaining after min area filter",
+                verbose=verbose,
+            )
             return None
 
-        img_w, img_h = pil_image.size
-
-        min_ignore = max(0.0, min(0.05, config.outside_text.min_area_ignore_ratio))
-        if min_ignore > 0.0:
-            outside_text_results = _drop_small_osb_regions(
-                outside_text_results, min_ignore, img_w, img_h, verbose
-            )
-            if not outside_text_results:
-                log_message(
-                    "No outside text regions remaining after min area filter",
-                    verbose=verbose,
-                )
-                return None
-
-        if config.outside_text.enable_page_number_filtering and outside_text_results:
-            outside_text_results = _drop_page_numbers(
-                pil_image, outside_text_results, config, img_w, img_h, verbose
-            )
-
-        raw_outside_text_results = outside_text_results.copy()
-
-        outside_text_results = _expand_osb_bboxes(
-            outside_text_results, config, img_w, img_h, bubble_data, panels, verbose
-        )
-        total_bubble_mask = _build_total_bubble_mask(bubble_data, img_w, img_h, verbose)
-
-        mime_type = (
-            "image/png"
-            if image_format and image_format.upper() == "PNG"
-            else "image/jpeg"
-        )
-        cv2_ext = ".png" if image_format and image_format.upper() == "PNG" else ".jpg"
-
-        original_text_colors = _probe_original_text_colors(
-            pil_image, raw_outside_text_results, verbose
+    if config.outside_text.enable_page_number_filtering and outside_text_results:
+        outside_text_results = _drop_page_numbers(
+            pil_image, outside_text_results, config, img_w, img_h, verbose
         )
 
-        mask_groups, _ = outside_detector.get_text_masks(
-            str(image_path),
-            bbox_expansion_percent_width=config.outside_text.bbox_expansion_percent_width,
-            bbox_expansion_percent_height=config.outside_text.bbox_expansion_percent_height,
-            text_box_proximity_ratio=config.outside_text.text_box_proximity_ratio,
-            verbose=verbose,
-            image_override=pil_image,
-            existing_results=raw_outside_text_results,
-        )
+    raw_outside_text_results = outside_text_results.copy()
 
-        outside_text_data = _build_outside_text_data(
-            pil_image=pil_image,
-            outside_text_results=outside_text_results,
-            raw_outside_text_results=raw_outside_text_results,
-            original_text_colors=original_text_colors,
-            extracted_text_colors={},
-            none_skipped_clip_bboxes=set(),
-            mime_type=mime_type,
-            cv2_ext=cv2_ext,
-            config=config,
-            verbose=verbose,
-            glyph_map=glyph_map,
-        )
+    outside_text_results = _expand_osb_bboxes(
+        outside_text_results, config, img_w, img_h, bubble_data, panels, verbose
+    )
+    total_bubble_mask = _build_total_bubble_mask(bubble_data, img_w, img_h, verbose)
 
-        return OutsideTextWork(
-            pil_image=pil_image,
-            config=config,
-            image_path=image_path,
-            image_format=image_format,
-            verbose=verbose,
-            outside_text_results=outside_text_results,
-            raw_outside_text_results=raw_outside_text_results,
-            original_text_colors=original_text_colors,
-            total_bubble_mask=total_bubble_mask,
-            outside_detector=outside_detector,
-            mask_groups=mask_groups,
-            img_w=img_w,
-            img_h=img_h,
-            mime_type=mime_type,
-            cv2_ext=cv2_ext,
-            outside_text_data=outside_text_data,
-            is_color_page=_is_color_page(pil_image),
-            glyph_map=glyph_map,
-        )
+    mime_type = (
+        "image/png" if image_format and image_format.upper() == "PNG" else "image/jpeg"
+    )
+    cv2_ext = ".png" if image_format and image_format.upper() == "PNG" else ".jpg"
 
-    except Exception as e:
-        log_message(
-            f"Error during outside text detection: {e}",
-            always_print=True,
-        )
-        return None
+    original_text_colors = _probe_original_text_colors(
+        pil_image, raw_outside_text_results, verbose
+    )
+
+    mask_groups, _ = outside_detector.get_text_masks(
+        str(image_path),
+        bbox_expansion_percent_width=config.outside_text.bbox_expansion_percent_width,
+        bbox_expansion_percent_height=config.outside_text.bbox_expansion_percent_height,
+        text_box_proximity_ratio=config.outside_text.text_box_proximity_ratio,
+        verbose=verbose,
+        image_override=pil_image,
+        existing_results=raw_outside_text_results,
+    )
+
+    outside_text_data = _build_outside_text_data(
+        pil_image=pil_image,
+        outside_text_results=outside_text_results,
+        raw_outside_text_results=raw_outside_text_results,
+        original_text_colors=original_text_colors,
+        extracted_text_colors={},
+        none_skipped_clip_bboxes=set(),
+        mime_type=mime_type,
+        cv2_ext=cv2_ext,
+        config=config,
+        verbose=verbose,
+        glyph_map=glyph_map,
+    )
+
+    return OutsideTextWork(
+        pil_image=pil_image,
+        config=config,
+        image_path=image_path,
+        image_format=image_format,
+        verbose=verbose,
+        outside_text_results=outside_text_results,
+        raw_outside_text_results=raw_outside_text_results,
+        original_text_colors=original_text_colors,
+        total_bubble_mask=total_bubble_mask,
+        outside_detector=outside_detector,
+        mask_groups=mask_groups,
+        img_w=img_w,
+        img_h=img_h,
+        mime_type=mime_type,
+        cv2_ext=cv2_ext,
+        outside_text_data=outside_text_data,
+        is_color_page=_is_color_page(pil_image),
+        glyph_map=glyph_map,
+    )
 
 
 def _effective_osb_tilt(item: dict[str, Any], config: MangaTranslatorConfig) -> float:
@@ -1176,50 +1166,45 @@ def _create_osb_inpainter(config: MangaTranslatorConfig, verbose: bool):
     if inpainting_method in model_labels:
         osb = config.outside_text
         label = model_labels[inpainting_method]
-        try:
-            inpainter = make_flux_inpainter(
-                inpainting_method,
-                device=config.device,
-                huggingface_token=config.huggingface_token,
-                num_inference_steps=osb.inpainting_steps,
-                backend=osb.inpainting_backend,
-                low_vram=osb.sdnq_low_vram,
-                sdnq_quant=osb.sdnq_quant,
-                residual_diff_threshold=osb.kontext_residual_diff_threshold,
-                luminance_correction=osb.luminance_correction,
-                upscale_small_crops=osb.upscale_small_crops,
-                sdcpp_cache_mode=osb.sdcpp_cache_mode,
-                sdcpp_diffusion_quant=osb.sdcpp_diffusion_quant,
-                sdcpp_text_encoder_quant=osb.sdcpp_text_encoder_quant,
-                verbose=verbose,
-            )
-            if flux_method_backends(inpainting_method):
-                backend_label = {
-                    "sdnq": "SDNQ",
-                    "sdcpp": "sd.cpp",
-                    "nunchaku": "Nunchaku",
-                }.get(osb.inpainting_backend, osb.inpainting_backend)
-                sdnq_quant = getattr(inpainter, "sdnq_quant", "")
-                if osb.inpainting_backend == "sdnq" and sdnq_quant:
-                    quant_label = FLUX_SDNQ_QUANT_LABELS.get(sdnq_quant, sdnq_quant)
-                    backend_label = f"{backend_label} {quant_label}"
-                label = f"{label} ({backend_label})"
-            log_message(f"Using {label} for inpainting", verbose=verbose)
-        except Exception as e:
-            log_message(
-                f"{label} unavailable ({e}), falling back to OpenCV",
-                verbose=verbose,
-            )
+        inpainter = make_flux_inpainter(
+            inpainting_method,
+            device=config.device,
+            huggingface_token=config.huggingface_token,
+            num_inference_steps=osb.inpainting_steps,
+            backend=osb.inpainting_backend,
+            low_vram=osb.sdnq_low_vram,
+            sdnq_quant=osb.sdnq_quant,
+            residual_diff_threshold=osb.kontext_residual_diff_threshold,
+            luminance_correction=osb.luminance_correction,
+            upscale_small_crops=osb.upscale_small_crops,
+            sdcpp_cache_mode=osb.sdcpp_cache_mode,
+            sdcpp_diffusion_quant=osb.sdcpp_diffusion_quant,
+            sdcpp_text_encoder_quant=osb.sdcpp_text_encoder_quant,
+            verbose=verbose,
+        )
+        if flux_method_backends(inpainting_method):
+            backend_label = {
+                "sdnq": "SDNQ",
+                "sdcpp": "sd.cpp",
+                "nunchaku": "Nunchaku",
+            }.get(osb.inpainting_backend, osb.inpainting_backend)
+            sdnq_quant = getattr(inpainter, "sdnq_quant", "")
+            if osb.inpainting_backend == "sdnq" and sdnq_quant:
+                quant_label = FLUX_SDNQ_QUANT_LABELS.get(sdnq_quant, sdnq_quant)
+                backend_label = f"{backend_label} {quant_label}"
+            label = f"{label} ({backend_label})"
+        log_message(f"Using {label} for inpainting", verbose=verbose)
+        return inpainter
     if inpainting_method == "none":
-        inpainter = None
         log_message(
             "Using text background mode (no inpainting for non-solid regions)",
             verbose=verbose,
         )
-    elif inpainting_method == "opencv" or inpainter is None:
-        inpainter = None
+        return None
+    if inpainting_method == "opencv":
         log_message("Using OpenCV simple fill for inpainting", verbose=verbose)
-    return inpainter
+        return None
+    raise ValueError(f"Unknown OSB inpainting method: '{inpainting_method}'")
 
 
 def _border_pixels(
@@ -1889,46 +1874,31 @@ def _run_grouped_flux(
             f"Running grouped Flux inpainting for {len(candidates)} OSB regions",
             verbose=verbose,
         )
-        try:
-            inpaint_kwargs = {
-                "seed": seed,
-                "verbose": verbose,
-                "strict_mask_clipping": True,
-                "ocr_params": {
-                    "type": "outside_text_group",
-                    "regions": len(candidates),
-                },
-            }
-            if request_coordinator is not None:
-                inpainted_image = request_coordinator.run(
-                    inpainter.inpaint_mask,
-                    image,
-                    grouped_mask,
-                    **inpaint_kwargs,
-                )
-            else:
-                inpainted_image = inpainter.inpaint_mask(
-                    image,
-                    grouped_mask,
-                    **inpaint_kwargs,
-                )
-            if inpainted_image is image:
-                raise RuntimeError("Flux returned original image (no inpaint)")
-            return inpainted_image, len(candidates), 0
-        except CancellationError:
-            raise
-        except Exception as e:
-            log_message(
-                f"Grouped Flux inpainting failed ({e}); falling back to CV2 fill",
-                always_print=True,
+        inpaint_kwargs = {
+            "seed": seed,
+            "verbose": verbose,
+            "strict_mask_clipping": True,
+            "ocr_params": {
+                "type": "outside_text_group",
+                "regions": len(candidates),
+            },
+        }
+        if request_coordinator is not None:
+            inpainted_image = request_coordinator.run(
+                inpainter.inpaint_mask,
+                image,
+                grouped_mask,
+                **inpaint_kwargs,
             )
-            for candidate in candidates:
-                image = _fill_mask(
-                    image,
-                    candidate["fill_mask"],
-                    candidate["fallback_color"],
-                )
-        return image, 0, len(candidates)
+        else:
+            inpainted_image = inpainter.inpaint_mask(
+                image,
+                grouped_mask,
+                **inpaint_kwargs,
+            )
+        if inpainted_image is image:
+            raise RuntimeError("Flux returned original image (no inpaint)")
+        return inpainted_image, len(candidates), 0
     return image, 0, 0
 
 
@@ -1939,26 +1909,21 @@ def _try_flux_inpaint(
     seed: int,
     composite_clip_bbox,
     verbose: bool,
-) -> tuple[Image.Image | None, str | None]:
-    """Inpaint one OSB region with Flux; returns (image, None) or (None, failure reason)."""
+) -> Image.Image:
+    """Inpaint one OSB region with Flux; raises on failure."""
     if inpainter is None:
-        return None, "Flux inpainter unavailable"
-    try:
-        inpainted_image = inpainter.inpaint_mask(
-            image,
-            mask,
-            seed=seed,
-            verbose=verbose,
-            strict_mask_clipping=True,
-            composite_clip_bbox=composite_clip_bbox,
-        )
-    except CancellationError:
-        raise
-    except Exception as e:
-        return None, f"Flux inpainting error: {e}"
+        raise RuntimeError("Flux inpainter unavailable")
+    inpainted_image = inpainter.inpaint_mask(
+        image,
+        mask,
+        seed=seed,
+        verbose=verbose,
+        strict_mask_clipping=True,
+        composite_clip_bbox=composite_clip_bbox,
+    )
     if inpainted_image is image:
-        return None, "Flux returned original image (no inpaint)"
-    return inpainted_image, None
+        raise RuntimeError("Flux returned original image (no inpaint)")
+    return inpainted_image
 
 
 def _run_flux_waves(
@@ -1966,18 +1931,15 @@ def _run_flux_waves(
     candidates: list[dict[str, Any]],
     inpainter,
     request_coordinator,
-    fill_candidate,
     composite_candidate,
     verbose: bool,
-) -> tuple[Image.Image, int, int]:
+) -> tuple[Image.Image, int]:
     """Run queued per-region Flux jobs in non-overlapping waves via the coordinator.
 
-    Each result goes through `composite_candidate(before, after, candidate)`; regions
-    whose job fails get `fill_candidate(image, candidate, color)` instead.
-    Returns the image and the number of regions done by Flux and by CV2.
+    Each result goes through `composite_candidate(before, after, candidate)`.
+    Returns the image and the number of regions done by Flux.
     """
     flux_count = 0
-    cv2_count = 0
     waves = partition_non_overlapping_waves(
         candidates,
         lambda candidate: candidate["context_bbox"],
@@ -1993,30 +1955,20 @@ def _run_flux_waves(
         def make_job(candidate, base_img=base_image):
             def job():
                 image_for_job = base_img.copy()
-                try:
-                    result_image = inpainter.inpaint_mask(
-                        image_for_job,
-                        candidate["mask"],
-                        seed=candidate["seed"],
-                        verbose=verbose,
-                        strict_mask_clipping=True,
-                        composite_clip_bbox=candidate["composite_clip_bbox"],
-                    )
-                    if result_image is image_for_job:
-                        raise RuntimeError("Flux returned original image (no inpaint)")
-                    return {
-                        "candidate": candidate,
-                        "image": result_image,
-                        "error": None,
-                    }
-                except CancellationError:
-                    raise
-                except Exception as e:
-                    return {
-                        "candidate": candidate,
-                        "image": None,
-                        "error": e,
-                    }
+                result_image = inpainter.inpaint_mask(
+                    image_for_job,
+                    candidate["mask"],
+                    seed=candidate["seed"],
+                    verbose=verbose,
+                    strict_mask_clipping=True,
+                    composite_clip_bbox=candidate["composite_clip_bbox"],
+                )
+                if result_image is image_for_job:
+                    raise RuntimeError("Flux returned original image (no inpaint)")
+                return {
+                    "candidate": candidate,
+                    "image": result_image,
+                }
 
             return job
 
@@ -2025,18 +1977,6 @@ def _run_flux_waves(
         )
         for result in results:
             candidate = result["candidate"]
-            if result["error"] is not None:
-                fallback_color_to_use = candidate["fallback_color"]
-                log_message(
-                    f"Flux failed for OSB region {candidate['index']}"
-                    f" (Flux inpainting error: {result['error']}); "
-                    f"falling back to CV2 fill ({fallback_color_to_use})",
-                    always_print=True,
-                )
-                image = fill_candidate(image, candidate, fallback_color_to_use)
-                cv2_count += 1
-                continue
-
             result_image = composite_candidate(base_image, result["image"], candidate)
             context_bbox = candidate["context_bbox"]
             if context_bbox is None:
@@ -2048,7 +1988,7 @@ def _run_flux_waves(
                     context_bbox,
                 )
             flux_count += 1
-    return image, flux_count, cv2_count
+    return image, flux_count
 
 
 def finish_outside_text_work(
@@ -2069,304 +2009,261 @@ def finish_outside_text_work(
     none_skipped_clip_bboxes = set()
     current_image = pil_image
 
-    try:
-        log_message("Inpainting outside text regions...", verbose=verbose)
+    log_message("Inpainting outside text regions...", verbose=verbose)
 
-        inpainting_method = config.outside_text.inpainting_method
-        inpainter = _create_osb_inpainter(config, verbose)
-        current_image = pil_image
-        none_skipped_clip_bboxes = set()
-        if mask_groups:
-            base_seed = (
-                random.randint(1, 999999)
-                if config.outside_text.seed == -1
-                else config.outside_text.seed
+    inpainting_method = config.outside_text.inpainting_method
+    inpainter = _create_osb_inpainter(config, verbose)
+    if mask_groups:
+        base_seed = (
+            random.randint(1, 999999)
+            if config.outside_text.seed == -1
+            else config.outside_text.seed
+        )
+
+        flux_inpaints = 0
+        cv2_inpaints = 0
+        none_skips = 0
+        group_flux_regions = bool(config.outside_text.group_inpainting_regions)
+        grouped_flux_candidates = []
+        request_coordinator = getattr(config, "request_coordinator", None)
+        pending_flux_candidates = []
+
+        def simple_fill(image, color, group, combined_mask, original_bbox_dict, bounds):
+            """Fill the group's (tilt-aware) text boxes, else its whole mask.
+
+            Boxes whose text gets rendered are left to the renderer, which paints
+            them at the angle the translation is drawn at.
+            """
+            mask_indices = group.get("mask_indices", [])
+            rect_mask = _build_osb_simple_fill_mask(
+                img_w=img_w,
+                img_h=img_h,
+                mask_indices=mask_indices,
+                outside_text_results=outside_text_results,
+                outside_text_data=outside_text_data,
+                config=config,
+                fallback_bounds=bounds if original_bbox_dict else None,
+                total_bubble_mask=total_bubble_mask,
+            )
+            boxes = _osb_fill_boxes(mask_indices, outside_text_results, img_w, img_h)
+            if (
+                rect_mask is not None
+                and boxes
+                and all(idx < len(outside_text_data) for idx, _ in boxes)
+            ):
+                for idx, box in boxes:
+                    item = outside_text_data[idx]
+                    item["pending_fill"] = _PendingOsbFill(
+                        color,
+                        box,
+                        _effective_osb_tilt(item, config),
+                        total_bubble_mask,
+                    )
+                return image
+            return _fill_mask(
+                image, combined_mask if rect_mask is None else rect_mask, color
             )
 
-            extracted_text_colors = {}
-            flux_inpaints = 0
-            cv2_inpaints = 0
-            none_skips = 0
-            group_flux_regions = bool(config.outside_text.group_inpainting_regions)
-            grouped_flux_candidates = []
-            request_coordinator = getattr(config, "request_coordinator", None)
-            pending_flux_candidates = []
+        def flush_pending_flux_candidates():
+            nonlocal current_image, flux_inpaints
+            if not pending_flux_candidates:
+                return
 
-            def simple_fill(
-                image, color, group, combined_mask, original_bbox_dict, bounds
-            ):
-                """Fill the group's (tilt-aware) text boxes, else its whole mask.
+            candidates = list(pending_flux_candidates)
+            pending_flux_candidates.clear()
+            current_image, flux_done = _run_flux_waves(
+                current_image,
+                candidates,
+                inpainter,
+                request_coordinator,
+                lambda before, after, candidate: _composite_to_glyphs(
+                    work, before, after, candidate["box_mask"]
+                ),
+                verbose,
+            )
+            flux_inpaints += flux_done
 
-                Boxes whose text gets rendered are left to the renderer, which paints
-                them at the angle the translation is drawn at.
-                """
-                mask_indices = group.get("mask_indices", [])
-                rect_mask = _build_osb_simple_fill_mask(
-                    img_w=img_w,
-                    img_h=img_h,
-                    mask_indices=mask_indices,
-                    outside_text_results=outside_text_results,
-                    outside_text_data=outside_text_data,
-                    config=config,
-                    fallback_bounds=bounds if original_bbox_dict else None,
-                    total_bubble_mask=total_bubble_mask,
-                )
-                boxes = _osb_fill_boxes(
-                    mask_indices, outside_text_results, img_w, img_h
-                )
-                if (
-                    rect_mask is not None
-                    and boxes
-                    and all(idx < len(outside_text_data) for idx, _ in boxes)
-                ):
-                    for idx, box in boxes:
-                        item = outside_text_data[idx]
-                        item["pending_fill"] = _PendingOsbFill(
-                            color,
-                            box,
-                            _effective_osb_tilt(item, config),
-                            total_bubble_mask,
-                        )
-                    return image
-                return _fill_mask(
-                    image, combined_mask if rect_mask is None else rect_mask, color
-                )
-
-            def apply_candidate_simple_fill(image, candidate, color_to_use):
-                return simple_fill(
-                    image,
-                    color_to_use,
-                    candidate["group"],
-                    candidate["fill_mask"],
-                    candidate["original_bbox_dict"],
-                    candidate["original_bounds"],
-                )
-
-            def flush_pending_flux_candidates():
-                nonlocal current_image, flux_inpaints, cv2_inpaints
-                if not pending_flux_candidates:
-                    return
-
-                candidates = list(pending_flux_candidates)
-                pending_flux_candidates.clear()
-                current_image, flux_done, cv2_done = _run_flux_waves(
-                    current_image,
-                    candidates,
-                    inpainter,
-                    request_coordinator,
-                    apply_candidate_simple_fill,
-                    lambda before, after, candidate: _composite_to_glyphs(
-                        work, before, after, candidate["box_mask"]
-                    ),
-                    verbose,
-                )
-                flux_inpaints += flux_done
-                cv2_inpaints += cv2_done
-
-            for i, group in enumerate(mask_groups):
-                raise_if_cancelled()
+        for i, group in enumerate(mask_groups):
+            raise_if_cancelled()
+            log_message(
+                f"Inpainting outside text region {i + 1}/{len(mask_groups)}",
+                verbose=verbose,
+            )
+            combined_mask = group["combined_mask"]
+            combined_mask = np.logical_and(
+                combined_mask, np.logical_not(total_bubble_mask)
+            )
+            if not np.any(combined_mask):
                 log_message(
-                    f"Inpainting outside text region {i + 1}/{len(mask_groups)}",
+                    "Skipping outside text region after bubble masking (no remaining area)",
                     verbose=verbose,
                 )
-                combined_mask = group["combined_mask"]
-                combined_mask = np.logical_and(
-                    combined_mask, np.logical_not(total_bubble_mask)
-                )
-                if not np.any(combined_mask):
-                    log_message(
-                        "Skipping outside text region after bubble masking (no remaining area)",
-                        verbose=verbose,
-                    )
-                    continue
-                region_seed = base_seed + i if base_seed > 0 else base_seed
+                continue
+            region_seed = base_seed + i if base_seed > 0 else base_seed
 
-                original_bbox_dict = group.get("original_bbox")
-                region = _decide_osb_region_fill(
-                    work, current_image, group, region_number=i + 1
-                )
-                composite_clip_bbox = region.composite_clip_bbox
-                fill_color = region.fill_color
-                fallback_fill_color = region.fallback_fill_color
-                if region.text_color is not None:
-                    extracted_text_colors[composite_clip_bbox] = region.text_color
+            original_bbox_dict = group.get("original_bbox")
+            region = _decide_osb_region_fill(
+                work, current_image, group, region_number=i + 1
+            )
+            composite_clip_bbox = region.composite_clip_bbox
+            fill_color = region.fill_color
+            fallback_fill_color = region.fallback_fill_color
+            if region.text_color is not None:
+                extracted_text_colors[composite_clip_bbox] = region.text_color
 
-                region_fill_args = (
-                    group,
-                    combined_mask,
-                    original_bbox_dict,
-                    region.original_bounds,
-                )
-
-                if fill_color is not None:
-                    flush_pending_flux_candidates()
-                    current_image = simple_fill(
-                        current_image, fill_color, *region_fill_args
-                    )
-                    cv2_inpaints += 1
-                    continue
-
-                if inpainting_method == "none":
-                    if composite_clip_bbox:
-                        none_skipped_clip_bboxes.add(composite_clip_bbox)
-                    none_skips += 1
-                    log_message(
-                        f"Skipping inpaint for non-solid OSB region {i + 1} (none mode)",
-                        verbose=verbose,
-                    )
-                    continue
-
-                # LaMa erases every masked pixel, so give it only the letters. The edit
-                # models still see the box; when they are composited through the
-                # glyphs, the map is built here, before their weights load.
-                inpaint_mask = combined_mask
-                inpaint_clip_bbox = composite_clip_bbox
-                box_mask = _clip_mask_to_bbox(combined_mask, composite_clip_bbox)
-                if inpainting_method == "lama_manga" and inpainter is not None:
-                    inpaint_mask, inpaint_clip_bbox = _glyph_inpaint_mask(
-                        work, combined_mask, composite_clip_bbox
-                    )
-                elif inpainter is not None and _composites_glyphs(config):
-                    work.glyph_map.get()
-
-                if group_flux_regions and inpainter is not None:
-                    flush_pending_flux_candidates()
-                    grouped_mask = _clip_mask_to_bbox(inpaint_mask, inpaint_clip_bbox)
-
-                    if not np.any(grouped_mask):
-                        log_message(
-                            f"Skipping OSB region {i + 1} after grouped clip (no remaining area)",
-                            verbose=verbose,
-                        )
-                        continue
-
-                    grouped_flux_candidates.append(
-                        {
-                            "index": i + 1,
-                            "mask": grouped_mask,
-                            "fill_mask": box_mask,
-                            "fallback_color": (
-                                fallback_fill_color
-                                if fallback_fill_color
-                                else (255, 255, 255)
-                            ),
-                        }
-                    )
-                    log_message(
-                        f"Queued OSB region {i + 1} for grouped Flux inpainting",
-                        verbose=verbose,
-                    )
-                    continue
-
-                if request_coordinator is not None and inpainter is not None:
-                    fallback_color_to_use = (
-                        fallback_fill_color if fallback_fill_color else (255, 255, 255)
-                    )
-                    pending_flux_candidates.append(
-                        {
-                            "index": i + 1,
-                            "mask": inpaint_mask.copy(),
-                            "fill_mask": combined_mask.copy(),
-                            "box_mask": box_mask,
-                            "seed": region_seed,
-                            "composite_clip_bbox": inpaint_clip_bbox,
-                            "fallback_color": fallback_color_to_use,
-                            "group": group,
-                            "original_bbox_dict": original_bbox_dict,
-                            "original_bounds": region.original_bounds,
-                            "context_bbox": expanded_mask_bbox(
-                                inpaint_mask, current_image.size
-                            ),
-                        }
-                    )
-                    log_message(
-                        f"Queued OSB region {i + 1} for intra-page Flux scheduling",
-                        verbose=verbose,
-                    )
-                    continue
-
-                inpainted_image, flux_fail_reason = _try_flux_inpaint(
-                    inpainter,
-                    current_image,
-                    inpaint_mask,
-                    region_seed,
-                    inpaint_clip_bbox,
-                    verbose,
-                )
-
-                if flux_fail_reason is not None:
-                    fallback_color_to_use = (
-                        fallback_fill_color if fallback_fill_color else (255, 255, 255)
-                    )
-                    log_message(
-                        f"Flux failed for OSB region {i + 1} ({flux_fail_reason})"
-                        f"; falling back to CV2 fill ({fallback_color_to_use})",
-                        always_print=True,
-                    )
-                    current_image = simple_fill(
-                        current_image, fallback_color_to_use, *region_fill_args
-                    )
-                    cv2_inpaints += 1
-                    continue
-
-                flux_inpaints += 1
-                current_image = _composite_to_glyphs(
-                    work, current_image, inpainted_image, box_mask
-                )
-
-            flush_pending_flux_candidates()
-
-            if grouped_flux_candidates:
-                before_grouped = current_image
-                current_image, grouped_flux, grouped_cv2 = _run_grouped_flux(
-                    current_image,
-                    grouped_flux_candidates,
-                    inpainter,
-                    base_seed,
-                    request_coordinator,
-                    img_w,
-                    img_h,
-                    verbose,
-                )
-                flux_inpaints += grouped_flux
-                cv2_inpaints += grouped_cv2
-                if grouped_flux:
-                    current_image = _composite_to_glyphs(
-                        work,
-                        before_grouped,
-                        current_image,
-                        np.logical_or.reduce(
-                            [c["fill_mask"] for c in grouped_flux_candidates]
-                        ),
-                    )
-
-            log_message("Outside text inpainting completed", verbose=verbose)
-            parts = [
-                f"Model: {flux_inpaints}",
-                f"CV2: {cv2_inpaints}",
-            ]
-            if none_skips:
-                parts.append(f"Skipped (none): {none_skips}")
-            log_message(
-                f"Inpainted {len(mask_groups)} outside text regions ({', '.join(parts)})",
-                always_print=True,
+            region_fill_args = (
+                group,
+                combined_mask,
+                original_bbox_dict,
+                region.original_bounds,
             )
 
-        _apply_inpaint_render_metadata(
-            outside_text_data,
-            extracted_text_colors,
-            none_skipped_clip_bboxes,
-        )
-        return current_image, outside_text_data
+            if fill_color is not None:
+                flush_pending_flux_candidates()
+                current_image = simple_fill(
+                    current_image, fill_color, *region_fill_args
+                )
+                cv2_inpaints += 1
+                continue
 
-    except CancellationError:
-        raise
-    except Exception as e:
+            if inpainting_method == "none":
+                if composite_clip_bbox:
+                    none_skipped_clip_bboxes.add(composite_clip_bbox)
+                none_skips += 1
+                log_message(
+                    f"Skipping inpaint for non-solid OSB region {i + 1} (none mode)",
+                    verbose=verbose,
+                )
+                continue
+
+            if inpainting_method == "opencv":
+                flush_pending_flux_candidates()
+                current_image = simple_fill(
+                    current_image,
+                    fallback_fill_color if fallback_fill_color else (255, 255, 255),
+                    *region_fill_args,
+                )
+                cv2_inpaints += 1
+                continue
+
+            # LaMa erases every masked pixel, so give it only the letters. The edit
+            # models still see the box; when they are composited through the
+            # glyphs, the map is built here, before their weights load.
+            inpaint_mask = combined_mask
+            inpaint_clip_bbox = composite_clip_bbox
+            box_mask = _clip_mask_to_bbox(combined_mask, composite_clip_bbox)
+            if inpainting_method == "lama_manga":
+                inpaint_mask, inpaint_clip_bbox = _glyph_inpaint_mask(
+                    work, combined_mask, composite_clip_bbox
+                )
+            elif _composites_glyphs(config):
+                work.glyph_map.get()
+
+            if group_flux_regions:
+                flush_pending_flux_candidates()
+                grouped_mask = _clip_mask_to_bbox(inpaint_mask, inpaint_clip_bbox)
+
+                if not np.any(grouped_mask):
+                    log_message(
+                        f"Skipping OSB region {i + 1} after grouped clip (no remaining area)",
+                        verbose=verbose,
+                    )
+                    continue
+
+                grouped_flux_candidates.append(
+                    {
+                        "index": i + 1,
+                        "mask": grouped_mask,
+                        "fill_mask": box_mask,
+                    }
+                )
+                log_message(
+                    f"Queued OSB region {i + 1} for grouped Flux inpainting",
+                    verbose=verbose,
+                )
+                continue
+
+            if request_coordinator is not None:
+                pending_flux_candidates.append(
+                    {
+                        "index": i + 1,
+                        "mask": inpaint_mask.copy(),
+                        "fill_mask": combined_mask.copy(),
+                        "box_mask": box_mask,
+                        "seed": region_seed,
+                        "composite_clip_bbox": inpaint_clip_bbox,
+                        "group": group,
+                        "original_bbox_dict": original_bbox_dict,
+                        "original_bounds": region.original_bounds,
+                        "context_bbox": expanded_mask_bbox(
+                            inpaint_mask, current_image.size
+                        ),
+                    }
+                )
+                log_message(
+                    f"Queued OSB region {i + 1} for intra-page Flux scheduling",
+                    verbose=verbose,
+                )
+                continue
+
+            inpainted_image = _try_flux_inpaint(
+                inpainter,
+                current_image,
+                inpaint_mask,
+                region_seed,
+                inpaint_clip_bbox,
+                verbose,
+            )
+
+            flux_inpaints += 1
+            current_image = _composite_to_glyphs(
+                work, current_image, inpainted_image, box_mask
+            )
+
+        flush_pending_flux_candidates()
+
+        if grouped_flux_candidates:
+            before_grouped = current_image
+            current_image, grouped_flux, grouped_cv2 = _run_grouped_flux(
+                current_image,
+                grouped_flux_candidates,
+                inpainter,
+                base_seed,
+                request_coordinator,
+                img_w,
+                img_h,
+                verbose,
+            )
+            flux_inpaints += grouped_flux
+            cv2_inpaints += grouped_cv2
+            if grouped_flux:
+                current_image = _composite_to_glyphs(
+                    work,
+                    before_grouped,
+                    current_image,
+                    np.logical_or.reduce(
+                        [c["fill_mask"] for c in grouped_flux_candidates]
+                    ),
+                )
+
+        log_message("Outside text inpainting completed", verbose=verbose)
+        parts = [
+            f"Model: {flux_inpaints}",
+            f"CV2: {cv2_inpaints}",
+        ]
+        if none_skips:
+            parts.append(f"Skipped (none): {none_skips}")
         log_message(
-            f"Error during outside text inpainting: {e}",
+            f"Inpainted {len(mask_groups)} outside text regions ({', '.join(parts)})",
             always_print=True,
         )
-        return pil_image, outside_text_data
+
+    _apply_inpaint_render_metadata(
+        outside_text_data,
+        extracted_text_colors,
+        none_skipped_clip_bboxes,
+    )
+    return current_image, outside_text_data
 
 
 def process_outside_text(

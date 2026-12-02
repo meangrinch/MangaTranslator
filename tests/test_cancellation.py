@@ -1,7 +1,6 @@
 import threading
 import time
 
-import numpy as np
 import pytest
 import torch
 from PIL import Image
@@ -122,7 +121,6 @@ def test_page_cleaning_lets_a_cancel_through_instead_of_falling_back(monkeypatch
             torch.device("cpu"),
             1.0,
             False,
-            np.zeros((8, 8, 3), dtype=np.uint8),
         )
 
 

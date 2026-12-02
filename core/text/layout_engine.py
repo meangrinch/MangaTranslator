@@ -473,227 +473,53 @@ def check_fit(
     Returns:
         Dict containing fit data if successful, None if doesn't fit
     """
-    try:
-        hb_font = hb.Font(regular_hb_face)
-        hb_font.ptem = float(font_size)
+    hb_font = hb.Font(regular_hb_face)
+    hb_font.ptem = float(font_size)
 
-        # Standard HarfBuzz scaling: font_size * 64 (for 26.6 fixed point coordinates)
-        hb_scale = int(font_size * 64)
-        hb_font.scale = (hb_scale, hb_scale)
+    # Standard HarfBuzz scaling: font_size * 64 (for 26.6 fixed point coordinates)
+    hb_scale = int(font_size * 64)
+    hb_font.scale = (hb_scale, hb_scale)
 
-        skia_font_test = skia.Font(regular_typeface, font_size)
-        try:
-            metrics = skia_font_test.getMetrics()
-            single_line_height = (
-                -metrics.fAscent + metrics.fDescent + metrics.fLeading
-            ) * line_spacing_mult
-            if single_line_height <= 0:
-                single_line_height = font_size * 1.2 * line_spacing_mult
-        except Exception as e:
-            log_message(
-                f"Font metrics unavailable at size {font_size}: {e}",
-                verbose=verbose,
-            )
-            single_line_height = font_size * 1.2 * line_spacing_mult
+    skia_font_test = skia.Font(regular_typeface, font_size)
+    metrics = skia_font_test.getMetrics()
+    single_line_height = (
+        -metrics.fAscent + metrics.fDescent + metrics.fLeading
+    ) * line_spacing_mult
+    if single_line_height <= 0:
+        single_line_height = font_size * 1.2 * line_spacing_mult
 
-        if vertical_stack:
-            return _build_vertical_layout(
-                text,
-                font_size,
-                max_render_width,
-                max_render_height,
-                loaded_hb_faces,
-                features_to_enable,
-                line_spacing_mult,
-                metrics,
-            )
-
-        # Respect explicit newlines as hard line breaks
-        if "\n" in text:
-            explicit_lines = text.split("\n")
-            current_max_line_width = 0.0
-            lines_data_at_size = []
-            for line_text in explicit_lines:
-                width = calculate_styled_line_width(
-                    line_text, font_size, loaded_hb_faces, features_to_enable
-                )
-                lines_data_at_size.append(
-                    {"text_with_markers": line_text, "width": width}
-                )
-                current_max_line_width = max(current_max_line_width, width)
-
-            total_block_height = (-metrics.fAscent + metrics.fDescent) + (
-                len(explicit_lines) - 1
-            ) * single_line_height
-
-            if (
-                current_max_line_width <= max_render_width
-                and total_block_height <= max_render_height
-            ):
-                return {
-                    "lines": lines_data_at_size,
-                    "metrics": metrics,
-                    "max_line_width": current_max_line_width,
-                    "line_height": single_line_height,
-                    "block_height": total_block_height,
-                }
-            return None
-
-        tokens: list[tuple[str, bool]] = tokenize_styled_text(
-            text, detach_trailing_punctuation
-        )
-        augmented_tokens: list[str] = []
-
-        if hyphenate_before_scaling:
-            for token_text, is_styled in tokens:
-                marker = ""
-                core_text = token_text
-
-                if is_styled:
-                    styled_match = STYLE_PATTERN.match(token_text)
-                    if not styled_match:
-                        augmented_tokens.append(token_text)
-                        continue
-                    marker = styled_match.group(1)
-                    core_text = styled_match.group(2)
-
-                match = WORD_CORE_PATTERN.match(core_text)
-                core_word_length = len(match.group(2)) if match else len(core_text)
-
-                if core_word_length >= hyphenation_min_word_length:
-                    word_width = calculate_styled_line_width(
-                        token_text, font_size, loaded_hb_faces, features_to_enable
-                    )
-
-                    if word_width > max_render_width:
-
-                        def wrap_part(part: str, m: str = marker) -> str:
-                            no_space_before = part.startswith(NO_SPACE_BEFORE_MARKER)
-                            clean_part = strip_no_space_before_marker(part)
-                            wrapped = f"{m}{clean_part}{m}" if m else clean_part
-                            if no_space_before:
-                                return f"{NO_SPACE_BEFORE_MARKER}{wrapped}"
-                            return wrapped
-
-                        def width_test_func(part: str) -> bool:
-                            wrapped = wrap_part(part)
-                            w = calculate_styled_line_width(
-                                wrapped, font_size, loaded_hb_faces, features_to_enable
-                            )
-                            return w <= max_render_width
-
-                        split_parts = split_hangul_word_for_wrapping(core_text)
-                        if split_parts is None:
-                            split_parts = split_thai_word_for_wrapping(core_text)
-                        if split_parts is None:
-                            split_parts = try_hyphenate_word(
-                                core_text,
-                                hyphenation_min_word_length,
-                                width_test_func,
-                                hyphenation_language,
-                            )
-
-                        if split_parts:
-                            augmented_tokens.extend(wrap_part(p) for p in split_parts)
-                        else:
-                            augmented_tokens.append(token_text)
-                    else:
-                        augmented_tokens.append(token_text)
-                else:
-                    augmented_tokens.append(token_text)
-        else:
-            augmented_tokens = [t for t, _ in tokens]
-
-        try:
-            GLUE_TRAILING_PUNCT_RE = re.compile(r"^[,.;:!?…]+$")
-            GLUE_CLOSERS_RE = re.compile(r"^[\)\]\}\u2019\u201D\'\"]+$")
-
-            def _glue_trailing_punctuation(
-                tokens_list: list[str], _detach: bool = True
-            ) -> list[str]:
-                glued: list[str] = []
-                for tok in tokens_list:
-                    clean_tok = strip_no_space_before_marker(tok)
-                    match = STYLE_PATTERN.match(clean_tok)
-                    content = match.group(2) if match else clean_tok
-
-                    if _detach and is_detached_trailing_punctuation(content):
-                        glued.append(tok)
-                        continue
-
-                    if glued and (
-                        GLUE_TRAILING_PUNCT_RE.match(content)
-                        or GLUE_CLOSERS_RE.match(content)
-                    ):
-                        glued[-1] = glued[-1] + clean_tok
-                    else:
-                        glued.append(tok)
-                return glued
-
-            augmented_tokens = _glue_trailing_punctuation(
-                augmented_tokens, detach_trailing_punctuation
-            )
-        except Exception:
-            pass
-
-        def word_width_func(word: str) -> float:
-            if word_width_cache is not None:
-                cached_key = (word, font_size)
-                if cached_key in word_width_cache:
-                    return word_width_cache[cached_key]
-
-            clean_word = strip_no_space_before_marker(word)
-            width_val = calculate_styled_line_width(
-                clean_word, font_size, loaded_hb_faces, features_to_enable
-            )
-
-            if word_width_cache is not None:
-                word_width_cache[(word, font_size)] = width_val
-
-            return width_val
-
-        space_width = calculate_styled_line_width(
-            " ", font_size, loaded_hb_faces, features_to_enable
-        )
-
-        wrapped_lines_text = find_optimal_breaks_dp(
-            augmented_tokens,
+    if vertical_stack:
+        return _build_vertical_layout(
+            text,
+            font_size,
             max_render_width,
-            word_width_func,
-            space_width,
-            badness_exponent,
-            detach_trailing_punctuation,
+            max_render_height,
+            loaded_hb_faces,
+            features_to_enable,
+            line_spacing_mult,
+            metrics,
         )
 
-        if not wrapped_lines_text:
-            return None
-
-        current_max_line_width = 0
+    # Respect explicit newlines as hard line breaks
+    if "\n" in text:
+        explicit_lines = text.split("\n")
+        current_max_line_width = 0.0
         lines_data_at_size = []
-        for line_text_with_markers in wrapped_lines_text:
+        for line_text in explicit_lines:
             width = calculate_styled_line_width(
-                line_text_with_markers, font_size, loaded_hb_faces, features_to_enable
+                line_text, font_size, loaded_hb_faces, features_to_enable
             )
-            lines_data_at_size.append(
-                {"text_with_markers": line_text_with_markers, "width": width}
-            )
+            lines_data_at_size.append({"text_with_markers": line_text, "width": width})
             current_max_line_width = max(current_max_line_width, width)
 
         total_block_height = (-metrics.fAscent + metrics.fDescent) + (
-            len(wrapped_lines_text) - 1
+            len(explicit_lines) - 1
         ) * single_line_height
-
-        log_message(
-            f"Size {font_size}: {current_max_line_width:.0f}x{total_block_height:.0f} "
-            f"(max {max_render_width:.0f}x{max_render_height:.0f})",
-            verbose=verbose,
-        )
 
         if (
             current_max_line_width <= max_render_width
             and total_block_height <= max_render_height
         ):
-            log_message(f"Size {font_size} fits", verbose=verbose)
             return {
                 "lines": lines_data_at_size,
                 "metrics": metrics,
@@ -701,12 +527,168 @@ def check_fit(
                 "line_height": single_line_height,
                 "block_height": total_block_height,
             }
-
         return None
 
-    except Exception as e:
-        log_message(f"Fit check failed at size {font_size}: {e}", verbose=verbose)
+    tokens: list[tuple[str, bool]] = tokenize_styled_text(
+        text, detach_trailing_punctuation
+    )
+    augmented_tokens: list[str] = []
+
+    if hyphenate_before_scaling:
+        for token_text, is_styled in tokens:
+            marker = ""
+            core_text = token_text
+
+            if is_styled:
+                styled_match = STYLE_PATTERN.match(token_text)
+                if not styled_match:
+                    augmented_tokens.append(token_text)
+                    continue
+                marker = styled_match.group(1)
+                core_text = styled_match.group(2)
+
+            match = WORD_CORE_PATTERN.match(core_text)
+            core_word_length = len(match.group(2)) if match else len(core_text)
+
+            if core_word_length >= hyphenation_min_word_length:
+                word_width = calculate_styled_line_width(
+                    token_text, font_size, loaded_hb_faces, features_to_enable
+                )
+
+                if word_width > max_render_width:
+
+                    def wrap_part(part: str, m: str = marker) -> str:
+                        no_space_before = part.startswith(NO_SPACE_BEFORE_MARKER)
+                        clean_part = strip_no_space_before_marker(part)
+                        wrapped = f"{m}{clean_part}{m}" if m else clean_part
+                        if no_space_before:
+                            return f"{NO_SPACE_BEFORE_MARKER}{wrapped}"
+                        return wrapped
+
+                    def width_test_func(part: str) -> bool:
+                        wrapped = wrap_part(part)
+                        w = calculate_styled_line_width(
+                            wrapped, font_size, loaded_hb_faces, features_to_enable
+                        )
+                        return w <= max_render_width
+
+                    split_parts = split_hangul_word_for_wrapping(core_text)
+                    if split_parts is None:
+                        split_parts = split_thai_word_for_wrapping(core_text)
+                    if split_parts is None:
+                        split_parts = try_hyphenate_word(
+                            core_text,
+                            hyphenation_min_word_length,
+                            width_test_func,
+                            hyphenation_language,
+                        )
+
+                    if split_parts:
+                        augmented_tokens.extend(wrap_part(p) for p in split_parts)
+                    else:
+                        augmented_tokens.append(token_text)
+                else:
+                    augmented_tokens.append(token_text)
+            else:
+                augmented_tokens.append(token_text)
+    else:
+        augmented_tokens = [t for t, _ in tokens]
+
+    GLUE_TRAILING_PUNCT_RE = re.compile(r"^[,.;:!?…]+$")
+    GLUE_CLOSERS_RE = re.compile(r"^[\)\]\}\u2019\u201D\'\"]+$")
+
+    def _glue_trailing_punctuation(
+        tokens_list: list[str], _detach: bool = True
+    ) -> list[str]:
+        glued: list[str] = []
+        for tok in tokens_list:
+            clean_tok = strip_no_space_before_marker(tok)
+            match = STYLE_PATTERN.match(clean_tok)
+            content = match.group(2) if match else clean_tok
+
+            if _detach and is_detached_trailing_punctuation(content):
+                glued.append(tok)
+                continue
+
+            if glued and (
+                GLUE_TRAILING_PUNCT_RE.match(content) or GLUE_CLOSERS_RE.match(content)
+            ):
+                glued[-1] = glued[-1] + clean_tok
+            else:
+                glued.append(tok)
+        return glued
+
+    augmented_tokens = _glue_trailing_punctuation(
+        augmented_tokens, detach_trailing_punctuation
+    )
+
+    def word_width_func(word: str) -> float:
+        if word_width_cache is not None:
+            cached_key = (word, font_size)
+            if cached_key in word_width_cache:
+                return word_width_cache[cached_key]
+
+        clean_word = strip_no_space_before_marker(word)
+        width_val = calculate_styled_line_width(
+            clean_word, font_size, loaded_hb_faces, features_to_enable
+        )
+
+        if word_width_cache is not None:
+            word_width_cache[(word, font_size)] = width_val
+
+        return width_val
+
+    space_width = calculate_styled_line_width(
+        " ", font_size, loaded_hb_faces, features_to_enable
+    )
+
+    wrapped_lines_text = find_optimal_breaks_dp(
+        augmented_tokens,
+        max_render_width,
+        word_width_func,
+        space_width,
+        badness_exponent,
+        detach_trailing_punctuation,
+    )
+
+    if not wrapped_lines_text:
         return None
+
+    current_max_line_width = 0
+    lines_data_at_size = []
+    for line_text_with_markers in wrapped_lines_text:
+        width = calculate_styled_line_width(
+            line_text_with_markers, font_size, loaded_hb_faces, features_to_enable
+        )
+        lines_data_at_size.append(
+            {"text_with_markers": line_text_with_markers, "width": width}
+        )
+        current_max_line_width = max(current_max_line_width, width)
+
+    total_block_height = (-metrics.fAscent + metrics.fDescent) + (
+        len(wrapped_lines_text) - 1
+    ) * single_line_height
+
+    log_message(
+        f"Size {font_size}: {current_max_line_width:.0f}x{total_block_height:.0f} "
+        f"(max {max_render_width:.0f}x{max_render_height:.0f})",
+        verbose=verbose,
+    )
+
+    if (
+        current_max_line_width <= max_render_width
+        and total_block_height <= max_render_height
+    ):
+        log_message(f"Size {font_size} fits", verbose=verbose)
+        return {
+            "lines": lines_data_at_size,
+            "metrics": metrics,
+            "max_line_width": current_max_line_width,
+            "line_height": single_line_height,
+            "block_height": total_block_height,
+        }
+
+    return None
 
 
 def _check_collision(

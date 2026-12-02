@@ -278,3 +278,11 @@ def test_text_layout_control_interactivity(
         text_layout_control_interactivity(*languages, hyphenate_before_scaling)
         == expected
     )
+
+
+def test_find_optimal_breaks_dp_propagates_callback_exceptions():
+    def broken_width(_token: str) -> float:
+        raise RuntimeError("shaper exploded")
+
+    with pytest.raises(RuntimeError, match="shaper exploded"):
+        find_optimal_breaks_dp(["hello"], 100, broken_width, 5)

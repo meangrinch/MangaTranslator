@@ -133,38 +133,28 @@ def _inpaint_colored_bubbles_with_coordinator(
         def make_job(candidate, base_img=base_image):
             def job():
                 image_for_job = base_img.copy()
-                try:
-                    result_image = inpainter.inpaint_mask(
-                        image_for_job,
-                        candidate["inpaint_mask"],
-                        seed=candidate["seed"],
-                        verbose=verbose,
-                        ocr_params={
-                            "type": "colored_bubble",
-                            "bbox": candidate["bbox_tuple"],
-                        },
-                    )
-                    result_image = _composite_bubble(
-                        base_img,
-                        result_image,
-                        candidate["mask"],
-                        glyph_map,
-                        inpaint_method,
-                        preserve_art,
-                    )
-                    return {
-                        "candidate": candidate,
-                        "image": result_image,
-                        "error": None,
-                    }
-                except CancellationError:
-                    raise
-                except Exception as e:
-                    return {
-                        "candidate": candidate,
-                        "image": None,
-                        "error": e,
-                    }
+                result_image = inpainter.inpaint_mask(
+                    image_for_job,
+                    candidate["inpaint_mask"],
+                    seed=candidate["seed"],
+                    verbose=verbose,
+                    ocr_params={
+                        "type": "colored_bubble",
+                        "bbox": candidate["bbox_tuple"],
+                    },
+                )
+                result_image = _composite_bubble(
+                    base_img,
+                    result_image,
+                    candidate["mask"],
+                    glyph_map,
+                    inpaint_method,
+                    preserve_art,
+                )
+                return {
+                    "candidate": candidate,
+                    "image": result_image,
+                }
 
             return job
 
@@ -172,14 +162,6 @@ def _inpaint_colored_bubbles_with_coordinator(
         for result in results:
             candidate = result["candidate"]
             bubble_info = candidate["bubble_info"]
-            if result["error"] is not None:
-                log_message(
-                    f"Flux inpainting failed for bubble {candidate['bbox_tuple']}: "
-                    f"{result['error']}; falling back to standard fill",
-                    always_print=True,
-                )
-                continue
-
             result_image = result["image"]
             context_bbox = candidate["context_bbox"]
             if context_bbox is None:
@@ -921,102 +903,83 @@ def clean_speech_bubbles(
                     if inpainting_seed == -1
                     else max(0, int(inpainting_seed))
                 )
-                try:
-                    inpainter = make_flux_inpainter(
+                inpainter = make_flux_inpainter(
+                    inpaint_method,
+                    device=device,
+                    huggingface_token=hf_token,
+                    num_inference_steps=inpainting_steps,
+                    backend=inpainting_backend,
+                    low_vram=sdnq_low_vram,
+                    sdnq_quant=sdnq_quant,
+                    residual_diff_threshold=kontext_residual_diff_threshold,
+                    luminance_correction=luminance_correction,
+                    upscale_small_crops=upscale_small_crops,
+                    sdcpp_cache_mode=sdcpp_cache_mode,
+                    sdcpp_diffusion_quant=sdcpp_diffusion_quant,
+                    sdcpp_text_encoder_quant=sdcpp_text_encoder_quant,
+                    verbose=verbose,
+                )
+                if request_coordinator is not None and len(colored_bubbles) > 1:
+                    pil_working = _inpaint_colored_bubbles_with_coordinator(
+                        pil_working,
+                        colored_bubbles,
+                        inpainter,
+                        base_seed,
+                        verbose,
+                        request_coordinator,
+                        glyph_map,
                         inpaint_method,
-                        device=device,
-                        huggingface_token=hf_token,
-                        num_inference_steps=inpainting_steps,
-                        backend=inpainting_backend,
-                        low_vram=sdnq_low_vram,
-                        sdnq_quant=sdnq_quant,
-                        residual_diff_threshold=kontext_residual_diff_threshold,
-                        luminance_correction=luminance_correction,
-                        upscale_small_crops=upscale_small_crops,
-                        sdcpp_cache_mode=sdcpp_cache_mode,
-                        sdcpp_diffusion_quant=sdcpp_diffusion_quant,
-                        sdcpp_text_encoder_quant=sdcpp_text_encoder_quant,
-                        verbose=verbose,
+                        preserve_art,
                     )
-                    if request_coordinator is not None and len(colored_bubbles) > 1:
-                        pil_working = _inpaint_colored_bubbles_with_coordinator(
+                else:
+                    for idx, bubble_info in enumerate(colored_bubbles):
+                        raise_if_cancelled()
+                        mask_np = bubble_info["mask"]
+                        mask_bool = mask_np.astype(bool)
+                        inpaint_mask = _bubble_inpaint_mask(
+                            mask_bool, glyph_map, inpaint_method
+                        )
+                        before = pil_working
+                        region_seed = base_seed + idx if base_seed > 0 else base_seed
+                        bbox_tuple = bubble_info.get("bbox")
+                        ocr_params = {
+                            "type": "colored_bubble",
+                            "bbox": bbox_tuple,
+                        }
+                        inpaint_call = inpainter.inpaint_mask
+                        if request_coordinator is not None:
+                            pil_working = request_coordinator.run(
+                                inpaint_call,
+                                pil_working,
+                                inpaint_mask,
+                                seed=region_seed,
+                                verbose=verbose,
+                                ocr_params=ocr_params,
+                            )
+                        else:
+                            pil_working = inpaint_call(
+                                pil_working,
+                                inpaint_mask,
+                                seed=region_seed,
+                                verbose=verbose,
+                                ocr_params=ocr_params,
+                            )
+                        pil_working = _composite_bubble(
+                            before,
                             pil_working,
-                            colored_bubbles,
-                            inpainter,
-                            base_seed,
-                            verbose,
-                            request_coordinator,
+                            mask_bool,
                             glyph_map,
                             inpaint_method,
                             preserve_art,
                         )
-                    else:
-                        for idx, bubble_info in enumerate(colored_bubbles):
-                            raise_if_cancelled()
-                            mask_np = bubble_info["mask"]
-                            mask_bool = mask_np.astype(bool)
-                            inpaint_mask = _bubble_inpaint_mask(
-                                mask_bool, glyph_map, inpaint_method
-                            )
-                            before = pil_working
-                            region_seed = (
-                                base_seed + idx if base_seed > 0 else base_seed
-                            )
-                            bbox_tuple = bubble_info.get("bbox")
-                            ocr_params = {
-                                "type": "colored_bubble",
-                                "bbox": bbox_tuple,
-                            }
-                            try:
-                                inpaint_call = inpainter.inpaint_mask
-                                if request_coordinator is not None:
-                                    pil_working = request_coordinator.run(
-                                        inpaint_call,
-                                        pil_working,
-                                        inpaint_mask,
-                                        seed=region_seed,
-                                        verbose=verbose,
-                                        ocr_params=ocr_params,
-                                    )
-                                else:
-                                    pil_working = inpaint_call(
-                                        pil_working,
-                                        inpaint_mask,
-                                        seed=region_seed,
-                                        verbose=verbose,
-                                        ocr_params=ocr_params,
-                                    )
-                                pil_working = _composite_bubble(
-                                    before,
-                                    pil_working,
-                                    mask_bool,
-                                    glyph_map,
-                                    inpaint_method,
-                                    preserve_art,
-                                )
-                                bubble_info["inpainted"] = True
-                                _resample_inpainted_bubble_color(
-                                    pil_working, bubble_info, mask_bool
-                                )
-                            except CancellationError:
-                                raise
-                            except Exception as e:
-                                log_message(
-                                    f"Flux inpainting failed for bubble {bbox_tuple}: {e}; falling back to standard fill",
-                                    always_print=True,
-                                )
-                                continue
+                        bubble_info["inpainted"] = True
+                        _resample_inpainted_bubble_color(
+                            pil_working, bubble_info, mask_bool
+                        )
 
-                    cleaned_image = cv2.cvtColor(
-                        np.array(pil_working.convert("RGB")), cv2.COLOR_RGB2BGR
-                    )
-                except CancellationError:
-                    raise
-                except Exception as e:
-                    log_message(
-                        f"Flux inpainting aborted; falling back to standard fill: {e}",
-                        always_print=True,
-                    )
+                cleaned_image = cv2.cvtColor(
+                    np.array(pil_working.convert("RGB")), cv2.COLOR_RGB2BGR
+                )
 
         # Group masks by color for efficient batch processing (skip already inpainted regions)
         if processed_bubbles:

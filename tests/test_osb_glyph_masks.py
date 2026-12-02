@@ -258,24 +258,21 @@ def test_lama_keeps_glyph_masks_without_preserve_art(patched):
     assert mask[128, 180] and not mask[150, 120]
 
 
-def test_edit_models_composite_the_whole_box_when_the_text_model_fails(patched):
+def test_edit_models_raise_when_the_text_model_fails(patched):
     patched(_FakeInpainter(), _FakeManager(fail=True))
     work = _work("flux_klein_4b")
 
-    result, _ = otp.finish_outside_text_work(work)
+    with pytest.raises(OSError, match="offline"):
+        otp.finish_outside_text_work(work)
 
-    assert (np.asarray(result)[_box_mask()] == 255).all()
 
-
-def test_lama_falls_back_to_box_masks_when_the_text_model_fails(patched):
+def test_lama_raises_when_the_text_model_fails(patched):
     inpainter, manager = _FakeInpainter(), _FakeManager(fail=True)
     patched(inpainter, manager)
     work = _work("lama_manga")
 
-    otp.finish_outside_text_work(work)
-
-    (mask,) = inpainter.masks
-    np.testing.assert_array_equal(mask, _box_mask())
+    with pytest.raises(OSError, match="offline"):
+        otp.finish_outside_text_work(work)
 
 
 def test_lama_inpaints_whole_boxes_with_text_segmentation_off(patched):
@@ -302,15 +299,13 @@ def test_edit_models_paste_the_whole_box_with_text_segmentation_off(patched):
 
 
 @pytest.mark.parametrize("mode", ["direct", "grouped", "waves"])
-def test_failed_lama_fills_the_whole_box(patched, mode):
+def test_failed_lama_raises_instead_of_falling_back_to_solid_fill(patched, mode):
     inpainter, manager = _FakeInpainter(succeed=False), _FakeManager()
     patched(inpainter, manager)
     work = _work("lama_manga", mode)
 
-    result, _ = otp.finish_outside_text_work(work)
-
-    filled = np.asarray(result)[_box_mask()]
-    assert (filled == filled[0]).all()
+    with pytest.raises(RuntimeError, match="original image"):
+        otp.finish_outside_text_work(work)
 
 
 TILT_RAW_BOX = (80, 100, 320, 200)
@@ -387,13 +382,13 @@ def test_tilt_is_measured_on_the_glyph_map(patched):
     assert manager.loads == 1
 
 
-@pytest.mark.parametrize("reason", ["segmentation_off", "model_failure", "no_map"])
+@pytest.mark.parametrize("reason", ["segmentation_off", "no_map"])
 def test_tilt_falls_back_to_the_ink_heuristic(patched, reason):
-    manager = _FakeManager(fail=(reason == "model_failure"))
+    manager = _FakeManager()
     patched(_FakeInpainter(), manager)
     image = _tilted_text_page()
 
-    item, glyph_map = _tilt_data(
+    item, _ = _tilt_data(
         image,
         text_segmentation=(reason != "segmentation_off"),
         glyph_map=None if reason == "no_map" else _AUTO_GLYPH_MAP,
@@ -405,10 +400,15 @@ def test_tilt_falls_back_to_the_ink_heuristic(patched, reason):
         conf,
         axis,
     )
-    if reason == "model_failure":
-        assert glyph_map.failed
-    else:
-        assert manager.loads == 0
+    assert manager.loads == 0
+
+
+def test_tilt_propagates_text_model_failure(patched):
+    patched(_FakeInpainter(), _FakeManager(fail=True))
+    image = _tilted_text_page()
+
+    with pytest.raises(OSError, match="offline"):
+        _tilt_data(image)
 
 
 def test_page_map_is_built_once_for_tilt_and_lama(patched):

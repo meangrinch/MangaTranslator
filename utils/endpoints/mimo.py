@@ -57,6 +57,11 @@ def call_mimo_endpoint(
 
     is_multimodal = is_mimo_multimodal_model(model_name)
 
+    if image_parts and not is_multimodal:
+        raise ValidationError(
+            f"MiMo model '{model_name}' does not support multimodal/vision image inputs."
+        )
+
     if is_multimodal and image_parts:
         content_list = []
         for part in image_parts:

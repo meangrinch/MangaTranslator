@@ -50,7 +50,7 @@ from utils.endpoints import (
     call_zai_endpoint,
     openrouter_is_reasoning_model,
 )
-from utils.exceptions import TranslationError
+from utils.exceptions import ImageProcessingError, TranslationError, ValidationError
 from utils.logging import log_message
 from utils.model_metadata import (
     NO_WEB_SEARCH_PROVIDERS,
@@ -387,6 +387,20 @@ def _image_part(
     return part
 
 
+def _clamp_effort_logged(
+    model_name: str,
+    requested: str | None,
+    clamped: str,
+    label: str = "reasoning_effort",
+) -> str:
+    if requested and requested != "auto" and clamped != requested:
+        log_message(
+            f"Warning: {label}='{requested}' is not supported by {model_name}; using '{clamped}'.",
+            always_print=True,
+        )
+    return clamped
+
+
 def _gemini_thinking_config(
     model_name: str, reasoning_effort: str | None, max_tokens: int
 ) -> dict[str, Any] | None:
@@ -394,8 +408,9 @@ def _gemini_thinking_config(
     if is_gemini_3_plus_model(model_name) or is_gemma_model(model_name):
         if not reasoning_effort:
             return {"thinkingLevel": default_gemini_thinking_level(model_name)}
+        clamped = clamp_gemini_reasoning_effort(model_name, reasoning_effort)
         return {
-            "thinkingLevel": clamp_gemini_reasoning_effort(model_name, reasoning_effort)
+            "thinkingLevel": _clamp_effort_logged(model_name, reasoning_effort, clamped)
         }
     if not is_google_reasoning_model(model_name):
         return None
@@ -562,8 +577,11 @@ def _openai_generation_config(
     generation_config["image_detail"] = _normalized_image_detail(model_name, config)
     is_chat = is_gpt5_chat_variant(model_name)
     if is_openai_reasoning_model(model_name) and not is_chat:
-        generation_config["reasoning_effort"] = clamp_openai_reasoning_effort(
+        clamped = clamp_openai_reasoning_effort(
             model_name, config.reasoning_effort or "medium"
+        )
+        generation_config["reasoning_effort"] = _clamp_effort_logged(
+            model_name, config.reasoning_effort, clamped
         )
         if is_openai_virtual_pro(model_name):
             generation_config["reasoning_mode"] = "pro"
@@ -613,8 +631,11 @@ def _xai_generation_config(
     if prompt_cache_key:
         generation_config["prompt_cache_key"] = prompt_cache_key
     if supports_xai_reasoning_parameter(model_name):
-        generation_config["reasoning_effort"] = clamp_xai_reasoning_effort(
+        clamped = clamp_xai_reasoning_effort(
             model_name, config.reasoning_effort or "medium"
+        )
+        generation_config["reasoning_effort"] = _clamp_effort_logged(
+            model_name, config.reasoning_effort, clamped
         )
     return generation_config
 
@@ -643,8 +664,11 @@ def _zai_generation_config(
         if "glm-5.3" in model_name.lower():
             # GLM-5.3 keeps thinking on and takes only "low", "high" and "max"
             generation_config["thinking"] = {"type": "enabled"}
-            generation_config["reasoning_effort"] = clamp_zai_reasoning_effort(
+            clamped = clamp_zai_reasoning_effort(
                 model_name, config.reasoning_effort or "high"
+            )
+            generation_config["reasoning_effort"] = _clamp_effort_logged(
+                model_name, config.reasoning_effort, clamped
             )
         else:
             takes_effort = supports_zai_reasoning_effort(model_name)
@@ -666,8 +690,11 @@ def _moonshot_generation_config(
     generation_config = _sampling_config(config, max_tokens, 1.0)
     if supports_moonshot_reasoning_effort(model_name):
         # Kimi K3 takes an effort instead of the thinking switch
-        reasoning_effort = clamp_moonshot_reasoning_effort(
+        clamped = clamp_moonshot_reasoning_effort(
             model_name, config.reasoning_effort or "high"
+        )
+        reasoning_effort = _clamp_effort_logged(
+            model_name, config.reasoning_effort, clamped
         )
         generation_config["reasoning_effort"] = reasoning_effort
         log_message(
@@ -702,8 +729,9 @@ def _qwencloud_generation_config(
             config.reasoning_effort or default_qwencloud_reasoning_effort(model_name)
         )
         if takes_effort:
-            reasoning_effort = clamp_qwencloud_reasoning_effort(
-                model_name, reasoning_effort
+            clamped = clamp_qwencloud_reasoning_effort(model_name, reasoning_effort)
+            reasoning_effort = _clamp_effort_logged(
+                model_name, config.reasoning_effort, clamped
             )
         generation_config["thinking"] = _thinking_toggle(reasoning_effort)
         if takes_effort and reasoning_effort not in ("auto", "none"):
@@ -733,11 +761,7 @@ def _opencode_generation_config(
     max_tokens: int,
 ) -> dict[str, Any]:
     generation_config = _sampling_config(config, max_tokens)
-    if (
-        is_opencode_reasoning_model(model_name)
-        and config.reasoning_effort
-        and config.reasoning_effort != "none"
-    ):
+    if is_opencode_reasoning_model(model_name) and config.reasoning_effort:
         generation_config["reasoning_effort"] = config.reasoning_effort
     return generation_config
 
@@ -1817,6 +1841,8 @@ def _run_ocr_step(
         return _perform_baberu_ocr(images_b64, bubble_metadata, debug)
     if config.ocr_method == "paddleocr-vl-1.6":
         return _perform_paddle_ocr_vl(images_b64, bubble_metadata, debug)
+    if config.ocr_method != "LLM":
+        raise ValidationError(f"Unknown ocr_method: '{config.ocr_method}'")
     return _perform_llm_ocr(
         config,
         images_b64,
@@ -1875,9 +1901,9 @@ def _split_one_step_lines(raw_lines: list[str]) -> tuple[list[str], list[str]]:
             ocr_texts.append(parts[0].strip())
             translations.append(parts[1].strip())
         else:
-            # Model violated the format — keep the line as the translation
-            # and mark OCR as failed so it isn't reused as prior context.
-            ocr_texts.append("[OCR FAILED]")
+            # Model omitted "||" — keep the line as the translation, and leave OCR
+            # empty so it isn't reused as prior context without triggering crop restore.
+            ocr_texts.append("")
             translations.append(line)
     return ocr_texts, translations
 
@@ -2372,22 +2398,19 @@ def prepare_bubble_images_for_translation(
 
         try:
             is_success, buffer = cv2.imencode(cv2_ext, final_bubble_cv)
-            if is_success:
-                image_b64 = base64.b64encode(buffer).decode("utf-8")
-                prepared_bubble["image_b64"] = image_b64
-                prepared_bubble["mime_type"] = mime_type
-                log_message(
-                    f"Bubble {x1},{y1} ({final_bubble_pil.size[0]}x{final_bubble_pil.size[1]})",
-                    verbose=verbose,
-                )
-            else:
-                log_message(
-                    f"Failed to encode bubble {bubble['bbox']}", verbose=verbose
-                )
-                prepared_bubble["image_b64"] = None
         except Exception as e:
-            log_message(f"Error encoding bubble {bubble['bbox']}: {e}", verbose=verbose)
-            prepared_bubble["image_b64"] = None
+            raise ImageProcessingError(
+                f"Error encoding bubble {bubble['bbox']}: {e}"
+            ) from e
+        if not is_success:
+            raise ImageProcessingError(f"Failed to encode bubble {bubble['bbox']}")
+        image_b64 = base64.b64encode(buffer).decode("utf-8")
+        prepared_bubble["image_b64"] = image_b64
+        prepared_bubble["mime_type"] = mime_type
+        log_message(
+            f"Bubble {x1},{y1} ({final_bubble_pil.size[0]}x{final_bubble_pil.size[1]})",
+            verbose=verbose,
+        )
 
         prepared_bubbles.append(prepared_bubble)
 

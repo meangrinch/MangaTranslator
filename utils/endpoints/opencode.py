@@ -106,7 +106,7 @@ def call_opencode_endpoint(
         payload["top_p"] = top_p
 
     reasoning_effort = generation_config.get("reasoning_effort")
-    if reasoning_effort and reasoning_effort != "none":
+    if reasoning_effort:
         payload["reasoning_effort"] = reasoning_effort
 
     payload = {k: v for k, v in payload.items() if v is not None}

@@ -8,6 +8,7 @@ from core.image.inpainting import (
     make_flux_inpainter,
 )
 from core.image.ocr_detection import OutsideTextDetector
+from utils.exceptions import ModelError
 
 
 def test_klein_inpaints_masks_wider_than_its_max_resolution(monkeypatch):
@@ -407,7 +408,8 @@ def test_only_diffusion_inpainters_park_the_text_model_before_loading(
     mask = np.zeros((300, 400), dtype=bool)
     mask[100:140, 150:250] = True
 
-    inpainter.inpaint_mask(page, mask, seed=-1)
+    with pytest.raises(ModelError):
+        inpainter.inpaint_mask(page, mask, seed=-1)
 
     assert calls == (["park", "load"] if parks else ["load"])
 
@@ -628,3 +630,23 @@ def test_flux_klein_inpainter_casts_latents_for_fp32_vae_decode(monkeypatch):
     assert seen["decode_return_dict"] is False
     assert seen["postprocess_dtype"] == torch.float32
     assert seen["postprocess_output_type"] == "pil"
+
+
+def test_make_flux_inpainter_rejects_unknown_method():
+    with pytest.raises(ValueError, match="Unknown inpainting method"):
+        _make("not_a_real_method")
+
+
+@pytest.mark.parametrize("method", ["flux_kontext", "flux_klein_4b"])
+def test_inpaint_mask_raises_model_error_when_pipeline_unavailable(monkeypatch, method):
+    from utils.exceptions import ModelError
+
+    inpainter = _make(method)
+    monkeypatch.setattr(inpainter, "load_models", lambda: None)
+    inpainter.pipeline = None
+    page = Image.new("RGB", (400, 300), "black")
+    mask = np.zeros((300, 400), dtype=bool)
+    mask[100:140, 150:250] = True
+
+    with pytest.raises(ModelError, match="pipeline"):
+        inpainter.inpaint_mask(page, mask, seed=-1)

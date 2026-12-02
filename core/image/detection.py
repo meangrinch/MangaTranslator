@@ -898,9 +898,12 @@ def _get_detection_metadata(
 ):
     """Return confidence/class metadata for a detection source."""
     if source == "primary" and primary_layout is not None and len(primary_layout) > 0:
-        safe_idx = min(orig_idx, len(primary_layout) - 1)
-        conf = float(primary_layout.confidence[safe_idx])
-        cls_id = int(primary_layout.class_id[safe_idx])
+        if not 0 <= orig_idx < len(primary_layout):
+            raise IndexError(
+                f"Primary detection index {orig_idx} out of bounds for {len(primary_layout)} detections"
+            )
+        conf = float(primary_layout.confidence[orig_idx])
+        cls_id = int(primary_layout.class_id[orig_idx])
         return conf, primary_layout.class_name(cls_id)
 
     if (
@@ -908,9 +911,12 @@ def _get_detection_metadata(
         and secondary_results is not None
         and len(secondary_results.boxes) > 0
     ):
-        safe_idx = min(orig_idx, len(secondary_results.boxes.conf) - 1)
-        conf = float(secondary_results.boxes.conf[safe_idx])
-        cls_id = int(secondary_results.boxes.cls[safe_idx])
+        if not 0 <= orig_idx < len(secondary_results.boxes.conf):
+            raise IndexError(
+                f"Secondary detection index {orig_idx} out of bounds for {len(secondary_results.boxes.conf)} detections"
+            )
+        conf = float(secondary_results.boxes.conf[orig_idx])
+        cls_id = int(secondary_results.boxes.cls[orig_idx])
         cls_name = (
             secondary_results.names.get(cls_id, "speech_bubble")
             if hasattr(secondary_results, "names")
@@ -1435,80 +1441,68 @@ def detect_speech_bubbles(
     split_text_boxes_np: np.ndarray | None = None
     use_sam = seg_model in ("sam2", "sam3")
     if conjoined_detection:
-        try:
-            secondary_model = model_manager.load_rtdetr_conjoined_bubble()
-            log_message(
-                "Loaded secondary RT-DETR model for conjoined/fallback detection",
-                verbose=verbose,
+        secondary_model = model_manager.load_rtdetr_conjoined_bubble()
+        log_message(
+            "Loaded secondary RT-DETR model for conjoined/fallback detection",
+            verbose=verbose,
+        )
+
+        # RT-DETR-v2 (ogkalu) was trained at 640; handles conjoined splitting + missed-bubble fallback.
+        secondary_results = secondary_model(
+            image_cv,
+            conf=conjoined_confidence,
+            device=_device,
+            verbose=False,
+            imgsz=640,
+        )[0]
+        raw_secondary_boxes = (
+            secondary_results.boxes.xyxy
+            if secondary_results.boxes is not None
+            else torch.tensor([])
+        )
+        raw_secondary_sources = [
+            ("secondary", idx) for idx in range(len(raw_secondary_boxes))
+        ]
+
+        if len(raw_secondary_boxes) > 0 and hasattr(secondary_model, "names"):
+            secondary_boxes, secondary_sources, split_text_boxes_np = (
+                _split_secondary_classes(
+                    secondary_model.names,
+                    secondary_results.boxes.cls,
+                    raw_secondary_boxes,
+                    raw_secondary_sources,
+                )
             )
+        else:
+            secondary_boxes = raw_secondary_boxes
+            secondary_sources = raw_secondary_sources
 
-            # RT-DETR-v2 (ogkalu) was trained at 640; handles conjoined splitting + missed-bubble fallback.
-            secondary_results = secondary_model(
-                image_cv,
-                conf=conjoined_confidence,
-                device=_device,
-                verbose=False,
-                imgsz=640,
-            )[0]
-            raw_secondary_boxes = (
-                secondary_results.boxes.xyxy
-                if secondary_results.boxes is not None
-                else torch.tensor([])
+        if len(secondary_boxes) > 1:
+            orig_sec_count = len(secondary_boxes)
+            secondary_boxes, secondary_sources = _remove_contained_boxes(
+                secondary_boxes, secondary_sources
             )
-            raw_secondary_sources = [
-                ("secondary", idx) for idx in range(len(raw_secondary_boxes))
-            ]
-
-            if len(raw_secondary_boxes) > 0 and hasattr(secondary_model, "names"):
-                secondary_boxes, secondary_sources, split_text_boxes_np = (
-                    _split_secondary_classes(
-                        secondary_model.names,
-                        secondary_results.boxes.cls,
-                        raw_secondary_boxes,
-                        raw_secondary_sources,
-                    )
-                )
-            else:
-                secondary_boxes = raw_secondary_boxes
-                secondary_sources = raw_secondary_sources
-
-            if len(secondary_boxes) > 1:
-                orig_sec_count = len(secondary_boxes)
-                secondary_boxes, secondary_sources = _remove_contained_boxes(
-                    secondary_boxes, secondary_sources
-                )
-                if len(secondary_boxes) < orig_sec_count:
-                    log_message(
-                        f"Removed {orig_sec_count - len(secondary_boxes)} contained secondary detections",
-                        verbose=verbose,
-                    )
-
-            if len(secondary_boxes) > 0:
-                secondary_confs = (
-                    secondary_results.boxes.conf
-                    if secondary_results is not None
-                    and secondary_results.boxes is not None
-                    else None
-                )
-                primary_boxes, primary_sources = _add_missed_secondary_boxes(
-                    primary_boxes,
-                    primary_sources,
-                    secondary_boxes,
-                    secondary_sources,
-                    secondary_confs,
-                    text_free_boxes,
-                    min_confidence=confidence,
+            if len(secondary_boxes) < orig_sec_count:
+                log_message(
+                    f"Removed {orig_sec_count - len(secondary_boxes)} contained secondary detections",
+                    verbose=verbose,
                 )
 
-        except Exception as e:
-            log_message(
-                f"Warning: Could not load/run secondary RT-DETR model: {e}. "
-                "Proceeding without conjoined/fallback detection.",
-                verbose=verbose,
+        if len(secondary_boxes) > 0:
+            secondary_confs = (
+                secondary_results.boxes.conf
+                if secondary_results is not None and secondary_results.boxes is not None
+                else None
             )
-            secondary_boxes = torch.tensor([])
-            secondary_sources = []
-            split_text_boxes_np = None
+            primary_boxes, primary_sources = _add_missed_secondary_boxes(
+                primary_boxes,
+                primary_sources,
+                secondary_boxes,
+                secondary_sources,
+                secondary_confs,
+                text_free_boxes,
+                min_confidence=confidence,
+            )
 
     if len(primary_boxes) == 0:
         log_message("No detections found", verbose=verbose)
@@ -1588,63 +1582,48 @@ def detect_speech_bubbles(
         return build_detections(), text_free_boxes
 
     sam_model_name = "SAM 3" if seg_model == "sam3" else "SAM 2.1"
-    try:
-        log_message(
-            f"Applying {sam_model_name} segmentation refinement", verbose=verbose
-        )
-        sam_cache_key = cache.get_sam_cache_key(
-            image_pil,
-            primary_boxes,
-            seg_model,
-            conjoined_detection,
-            conjoined_confidence,
-        )
-        cached_sam = cache.get_sam_masks(sam_cache_key)
+    log_message(f"Applying {sam_model_name} segmentation refinement", verbose=verbose)
+    sam_cache_key = cache.get_sam_cache_key(
+        image_pil,
+        primary_boxes,
+        seg_model,
+        conjoined_detection,
+        conjoined_confidence,
+    )
+    cached_sam = cache.get_sam_masks(sam_cache_key)
 
-        if cached_sam is not None:
-            log_message("  - Using cached SAM masks", always_print=True)
-            return cached_sam, text_free_boxes
+    if cached_sam is not None:
+        log_message("  - Using cached SAM masks", always_print=True)
+        return cached_sam, text_free_boxes
 
-        if seg_model == "sam3":
-            processor, sam_model_instance = model_manager.load_sam3(
-                token=hf_token, verbose=verbose
-            )
-        else:
-            processor, sam_model_instance = model_manager.load_sam2(verbose=verbose)
-
-        sam_masks_for_primary = _sam_masks_for_boxes(
-            image_pil,
-            primary_boxes,
-            secondary_boxes,
-            simple_indices,
-            conjoined_indices,
-            synthetic_conjoined_groups,
-            processor,
-            sam_model_instance,
-            _device,
-            img_h,
-            img_w,
-            sam_model_name,
-            verbose,
+    if seg_model == "sam3":
+        processor, sam_model_instance = model_manager.load_sam3(
+            token=hf_token, verbose=verbose
         )
-        detections = build_detections(sam_masks_for_primary)
+    else:
+        processor, sam_model_instance = model_manager.load_sam2(verbose=verbose)
 
-        log_message(
-            f"{sam_model_name} segmentation completed successfully", verbose=verbose
-        )
-        cache.set_sam_masks(sam_cache_key, detections)
+    sam_masks_for_primary = _sam_masks_for_boxes(
+        image_pil,
+        primary_boxes,
+        secondary_boxes,
+        simple_indices,
+        conjoined_indices,
+        synthetic_conjoined_groups,
+        processor,
+        sam_model_instance,
+        _device,
+        img_h,
+        img_w,
+        sam_model_name,
+        verbose,
+    )
+    detections = build_detections(sam_masks_for_primary)
 
-    except Exception as e:
-        log_message(
-            f"{sam_model_name} segmentation failed: {e}. Falling back to RF-DETR segmentation masks.",
-            always_print=True,
-        )
-        detections = build_detections()
-
-        log_message(
-            f"Fallback segmentation used {len(detections)} boxes",
-            verbose=verbose,
-        )
+    log_message(
+        f"{sam_model_name} segmentation completed successfully", verbose=verbose
+    )
+    cache.set_sam_masks(sam_cache_key, detections)
 
     return detections, text_free_boxes
 

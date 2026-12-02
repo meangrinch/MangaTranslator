@@ -289,7 +289,7 @@ def calculate_reasoning_budget(total_tokens: int, effort_level: str) -> int:
         - "minimal": 10% of total_tokens
         - "auto" or "none": Returns 0 (caller should handle these cases separately)
     """
-    if effort_level == "high":
+    if effort_level in ("high", "xhigh", "max"):
         return int(total_tokens * 0.8)
     elif effort_level == "medium":
         return int(total_tokens * 0.5)
@@ -297,5 +297,7 @@ def calculate_reasoning_budget(total_tokens: int, effort_level: str) -> int:
         return int(total_tokens * 0.2)
     elif effort_level == "minimal":
         return int(total_tokens * 0.1)
-    else:
+    elif effort_level in ("auto", "none"):
         return 0
+    else:
+        raise ValueError(f"Unsupported reasoning effort level: '{effort_level}'")

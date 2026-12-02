@@ -339,11 +339,9 @@ def draw_layout(
                         if not infos:
                             continue
                     except Exception as e:
-                        log_message(
-                            f"Shaping failed for '{segment_text}': {e}",
-                            always_print=True,
-                        )
-                        continue
+                        raise RenderingError(
+                            f"Shaping failed for '{segment_text}': {e}"
+                        ) from e
 
                     HB_26_6_SCALE_FACTOR = 64.0
                     left = line_data.get("left", 0.0)
@@ -392,11 +390,16 @@ def draw_layout(
                                 f"Rendered vertical '{segment_text}' ({style_name})",
                                 verbose=verbose,
                             )
+                        else:
+                            raise RenderingError(
+                                f"TextBlob build failed for vertical '{segment_text}'"
+                            )
+                    except RenderingError:
+                        raise
                     except Exception as e:
-                        log_message(
-                            f"Skia rendering error for '{segment_text}': {e}",
-                            always_print=True,
-                        )
+                        raise RenderingError(
+                            f"Skia rendering error for '{segment_text}': {e}"
+                        ) from e
 
             else:
                 current_baseline_y = first_baseline_y
@@ -458,11 +461,9 @@ def draw_layout(
                                 )
                                 continue
                         except Exception as e:
-                            log_message(
-                                f"Shaping failed for '{segment_text}': {e}",
-                                always_print=True,
-                            )
-                            continue
+                            raise RenderingError(
+                                f"Shaping failed for '{segment_text}': {e}"
+                            ) from e
 
                         builder = skia.TextBlobBuilder()
                         glyph_ids = [info.codepoint for info in infos]
@@ -508,17 +509,15 @@ def draw_layout(
                                     verbose=verbose,
                                 )
                             else:
-                                log_message(
-                                    f"TextBlob build failed for '{segment_text}'",
-                                    verbose=verbose,
+                                raise RenderingError(
+                                    f"TextBlob build failed for '{segment_text}'"
                                 )
+                        except RenderingError:
+                            raise
                         except Exception as e:
-                            log_message(
-                                f"Skia rendering error for '{segment_text}': {e}",
-                                always_print=True,
-                            )
-                            if not is_line_rtl:
-                                cursor_x += segment_width_calculated
+                            raise RenderingError(
+                                f"Skia rendering error for '{segment_text}': {e}"
+                            ) from e
 
                     current_baseline_y += final_line_height
 
@@ -527,6 +526,8 @@ def draw_layout(
 
         return True
 
+    except RenderingError:
+        raise
     except Exception as e:
         log_message(f"Drawing failed: {e}", always_print=True)
         return False

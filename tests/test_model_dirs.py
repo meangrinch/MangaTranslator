@@ -195,3 +195,37 @@ def test_ensure_hf_repo_does_not_prune_outside_models_dir(tmp_path):
     finally:
         manager.use_hf_cache = original_use_hf_cache
         manager.set_models_dir(original)
+
+
+def test_load_upscale_propagates_hf_error_instead_of_silent_direct_download(
+    tmp_path, monkeypatch
+):
+    import pytest
+
+    import utils.download as download_mod
+
+    manager = get_model_manager()
+    original_dir = manager.models_dir
+    download_called = False
+
+    def fake_download(*args, **kwargs):
+        nonlocal download_called
+        download_called = True
+
+    monkeypatch.setattr(download_mod, "download_file", fake_download)
+    monkeypatch.setattr(
+        manager,
+        "_ensure_hf_file",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("hf offline")),
+    )
+    try:
+        manager.set_models_dir(tmp_path)
+        manager.models.pop(ModelType.UPSCALE, None)
+        manager.models.pop(ModelType.UPSCALE_LITE, None)
+        with pytest.raises(RuntimeError, match="hf offline"):
+            manager.load_upscale()
+        with pytest.raises(RuntimeError, match="hf offline"):
+            manager.load_upscale_lite()
+        assert not download_called
+    finally:
+        manager.set_models_dir(original_dir)

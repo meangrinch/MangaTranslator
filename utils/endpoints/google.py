@@ -39,8 +39,6 @@ def _extract_text(
         part["text"] if "text" in part and not part.get("thought") else "\n"
         for part in parts
     ).strip()
-    # Fall back to the first part when every text part is a thought
-    text = text or (parts[0].get("text", "").strip() if parts else "")
     if not text:
         log_message(
             f"No text content in Google response. Finish reason: {candidate.get('finishReason') or 'unknown'}",

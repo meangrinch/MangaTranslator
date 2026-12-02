@@ -172,3 +172,8 @@ def test_nearest_effort_picks_closest_and_breaks_ties_upward():
     # Non-scale values such as "auto" map as "high"
     assert _nearest_effort("auto", ("low", "high", "max")) == "high"
     assert _nearest_effort("high", ()) == "high"
+
+
+def test_nearest_effort_rejects_unrecognized_effort_string():
+    with pytest.raises(ValueError, match="Unsupported reasoning effort"):
+        _nearest_effort("bogus", ("low", "high"))

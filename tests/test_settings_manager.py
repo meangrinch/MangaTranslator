@@ -229,3 +229,77 @@ def test_migrate_config_handles_missing_and_minimal_configs_quietly(
         "config_version": settings_manager.CURRENT_CONFIG_VERSION,
     }
     assert logged == []
+
+
+def test_reset_to_defaults_raises_when_existing_config_unreadable(
+    tmp_path, monkeypatch
+):
+    config_file = tmp_path / "config.json"
+    config_file.write_text("{corrupt", encoding="utf-8")
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    with pytest.raises(RuntimeError, match="preserve API keys"):
+        settings_manager.reset_to_defaults()
+
+
+def test_get_saved_settings_preserves_custom_model_name_for_static_provider(
+    tmp_path, monkeypatch
+):
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "config_version": settings_manager.CURRENT_CONFIG_VERSION,
+                "provider": "Google",
+                "provider_models": {"Google": "gemini-custom-preview"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    loaded = settings_manager.get_saved_settings()
+    assert loaded["model_name"] == "gemini-custom-preview"
+
+
+def test_save_config_preserves_none_and_hidden_settings(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "config_version": settings_manager.CURRENT_CONFIG_VERSION,
+                "effort": "high",
+                "verbosity": "high",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    settings_manager.save_config(
+        {
+            "provider": "OpenRouter",
+            "model_name": None,
+            "max_tokens": None,
+            "effort": None,
+            "verbosity": None,
+        }
+    )
+    on_disk = json.loads(config_file.read_text(encoding="utf-8"))
+    assert on_disk["model_name"] is None
+    assert on_disk["max_tokens"] is None
+    assert on_disk["effort"] == "high"
+    assert on_disk["verbosity"] == "high"
+
+
+def test_to_save_dict_preserves_batch_previous_context_image_count():
+    from ui.ui_models import UIConfigState
+
+    state = UIConfigState.from_dict(
+        {
+            "send_full_page_context": False,
+            "ocr_method": "manga-ocr",
+            "batch_previous_context_image_count": 3,
+        }
+    )
+    assert state.to_save_dict()["batch_previous_context_image_count"] == 3

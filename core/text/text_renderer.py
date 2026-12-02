@@ -488,11 +488,9 @@ def render_text_skia(
         layout_text, str(regular_font_path), verbose=verbose
     )
     if not layout_text.strip():
-        log_message(
-            "All text characters unsupported by font, skipping render",
-            always_print=True,
+        raise RenderingError(
+            "All text characters are unsupported by font and were stripped"
         )
-        return pil_image
 
     try:
         _, regular_typeface, regular_hb_face = load_font_resources(

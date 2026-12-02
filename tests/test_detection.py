@@ -507,3 +507,72 @@ def test_synthetic_conjoined_groups_union_rfdetr_masks_when_sam_disabled(monkeyp
     # a rectangular fallback would mark it foreground, whereas unioning RF-DETR masks won't.
     assert not combined[62, 22]
     assert combined[100, 60] and combined[100, 110]
+
+
+def test_get_detection_metadata_raises_on_out_of_bounds_index():
+    from core.image.detection import _get_detection_metadata
+
+    layout = RFDETRComicLayoutDetector._from_arrays(
+        xyxy=np.array([[10.0, 10.0, 50.0, 50.0]], dtype=np.float32),
+        confidence=np.array([0.9], dtype=np.float32),
+        class_id=np.array([CLASS_SPEECH_BUBBLE], dtype=np.int64),
+        masks=None,
+        orig_shape=(100, 100),
+        min_confidence=0.45,
+    )
+    with pytest.raises(IndexError):
+        _get_detection_metadata("primary", 5, layout, None, 0.35)
+
+
+def test_detect_speech_bubbles_propagates_secondary_rtdetr_and_sam_failures(
+    monkeypatch,
+):
+    import core.image.detection as det_mod
+
+    mask_a = np.zeros((200, 200), dtype=bool)
+    mask_a[20:100, 20:100] = True
+
+    class FakeLayout:
+        def predict(self, image, threshold=0.45):
+            return RFDETRComicLayoutDetector._from_arrays(
+                xyxy=np.array([[20.0, 20.0, 100.0, 100.0]], dtype=np.float32),
+                confidence=np.array([0.9], dtype=np.float32),
+                class_id=np.array([CLASS_SPEECH_BUBBLE], dtype=np.int64),
+                masks=np.stack([mask_a], axis=0),
+                orig_shape=(image.height, image.width),
+                min_confidence=threshold,
+            )
+
+    manager = SimpleNamespace(
+        model_paths={ModelType.RFDETR_COMIC_LAYOUT: "models/layout.safetensors"},
+        load_rfdetr_comic_layout=lambda token=None, verbose=False: FakeLayout(),
+        load_rtdetr_conjoined_bubble=lambda: (_ for _ in ()).throw(
+            RuntimeError("rtdetr broken")
+        ),
+        load_sam2=lambda verbose=False: (_ for _ in ()).throw(
+            RuntimeError("sam2 broken")
+        ),
+    )
+    monkeypatch.setattr(det_mod, "get_model_manager", lambda: manager)
+    monkeypatch.setattr(det_mod, "get_cache", lambda: UnifiedCache())
+
+    page = Image.new("RGB", (200, 200), "white")
+    with pytest.raises(RuntimeError, match="rtdetr broken"):
+        detect_speech_bubbles(
+            image_path=det_mod.Path("page.png"),
+            confidence=0.45,
+            device=torch.device("cpu"),
+            seg_model="rfdetr",
+            conjoined_detection=True,
+            image_override=page,
+        )
+
+    with pytest.raises(RuntimeError, match="sam2 broken"):
+        detect_speech_bubbles(
+            image_path=det_mod.Path("page.png"),
+            confidence=0.45,
+            device=torch.device("cpu"),
+            seg_model="sam2",
+            conjoined_detection=False,
+            image_override=page,
+        )

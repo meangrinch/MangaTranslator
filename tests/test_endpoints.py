@@ -549,3 +549,85 @@ def test_unreadable_body_raises_translation_error(net):
         TranslationError, match="Error processing successful Test API response"
     ):
         retrying_post()
+
+
+def test_gemini_thought_only_response_returns_empty_not_thoughts(post):
+    post.body = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [{"text": "internal chain of thought", "thought": True}]
+                },
+                "finishReason": "MAX_TOKENS",
+            }
+        ]
+    }
+    assert call_gemini_endpoint("key", "gemini-4-argon", [{"text": "go"}], {}) == ""
+
+
+def test_mimo_and_zai_reject_images_for_non_vision_models(post):
+    from utils.endpoints import call_mimo_endpoint, call_zai_endpoint
+    from utils.exceptions import ValidationError
+
+    parts = [IMAGE, {"text": "transcribe"}]
+    with pytest.raises(ValidationError, match="vision|multimodal"):
+        call_mimo_endpoint("key", "mimo-v2-text-only", parts, {})
+    with pytest.raises(ValidationError, match="vision|multimodal"):
+        call_zai_endpoint("key", "glm-5.3", parts, {})
+
+
+def test_opencode_and_openai_compatible_send_reasoning_effort_none(post):
+    from utils.endpoints import call_opencode_endpoint
+
+    post.body = {"choices": [{"message": {"content": "ok"}}]}
+    call_opencode_endpoint(
+        "key", "deepseek-v4", [{"text": "go"}], {"reasoning_effort": "none"}
+    )
+    assert post.sent["reasoning_effort"] == "none"
+
+    call_openai_compatible_endpoint(
+        "http://localhost:1/v1",
+        None,
+        "gpt-5.5",
+        [{"text": "go"}],
+        {"reasoning_effort": "none", "_metadata": {"is_openai_reasoning": True}},
+    )
+    assert post.sent["reasoning_effort"] == "none"
+
+
+def test_openrouter_caches_metadata_failure_and_keeps_explicit_reasoning_effort(
+    post, monkeypatch
+):
+    from utils.endpoints import openrouter
+
+    monkeypatch.setattr(openrouter, "_OPENROUTER_MODELS_META", {})
+    monkeypatch.setattr(
+        openrouter, "_OPENROUTER_MODELS_META_FAILED", False, raising=False
+    )
+    get_calls = 0
+
+    def failing_get(*args, **kwargs):
+        nonlocal get_calls
+        get_calls += 1
+        raise requests.exceptions.Timeout("timed out")
+
+    monkeypatch.setattr(requests, "get", failing_get)
+    post.body = {"choices": [{"message": {"content": "ok"}}]}
+
+    call_openrouter_endpoint(
+        "key",
+        "google/gemini-4-argon",
+        [{"text": "go"}],
+        {"reasoning_effort": "high"},
+    )
+    assert post.sent["reasoning"] == {"effort": "high", "exclude": True}
+    assert get_calls == 1
+
+    # Second call should not stall retrying the failed metadata fetch
+    call_openrouter_endpoint(
+        "key",
+        "google/gemini-4-argon",
+        [{"text": "go"}],
+        {"reasoning_effort": "high"},
+    )
+    assert get_calls == 1

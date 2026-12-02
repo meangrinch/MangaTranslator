@@ -69,3 +69,25 @@ def test_default_effort_where_supported(provider, model, key, expected):
     generation_config = _build_generation_config(provider, model, config)
     sent = generation_config.get("thinkingConfig", generation_config)
     assert sent.get(key) == expected
+
+
+@pytest.mark.parametrize("effort", ["xhigh", "max"])
+def test_gemini_25_flash_lite_xhigh_and_max_use_high_budget_not_zero(effort):
+    config = TranslationConfig(reasoning_effort=effort, max_tokens=4096)
+    generation_config = _build_generation_config(
+        "Google", "gemini-2.5-flash-lite", config
+    )
+    assert generation_config["thinkingConfig"]["thinkingBudget"] == int(4096 * 0.8)
+
+
+def test_calculate_reasoning_budget_rejects_unknown_effort():
+    from core.config import calculate_reasoning_budget
+
+    with pytest.raises(ValueError, match="Unsupported reasoning effort"):
+        calculate_reasoning_budget(4096, "bogus")
+
+
+def test_opencode_keeps_explicit_reasoning_effort_none():
+    config = TranslationConfig(reasoning_effort="none", max_tokens=4096)
+    generation_config = _build_generation_config("OpenCode", "deepseek-v4", config)
+    assert generation_config["reasoning_effort"] == "none"

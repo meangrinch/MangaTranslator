@@ -63,30 +63,44 @@ def get_release_notes(
         return None
 
 
-def get_last_seen_version(config_file: Path | None = None) -> str | None:
-    """Retrieve last_seen_version from config.json, or None if not set."""
-    target = _resolve_config_file(config_file)
+def _read_config_dict(target: Path) -> dict | None:
+    """Read config.json as a dict; returns {} if missing, or None if unreadable/invalid."""
     if not target.exists():
-        return None
+        return {}
     try:
         with open(target, "r", encoding="utf-8") as f:
             data = json.load(f)
-            version = data.get("last_seen_version")
-            return str(version).strip() if version else None
-    except Exception:
+    except Exception as e:
+        log_message(
+            f"Warning: Could not read {target} ({e}); skipping last_seen_version update.",
+            always_print=True,
+        )
         return None
+    if not isinstance(data, dict):
+        log_message(
+            f"Warning: {target} is not a JSON object; skipping last_seen_version update.",
+            always_print=True,
+        )
+        return None
+    return data
+
+
+def get_last_seen_version(config_file: Path | None = None) -> str | None:
+    """Retrieve last_seen_version from config.json, or None if not set."""
+    target = _resolve_config_file(config_file)
+    data = _read_config_dict(target)
+    if not data:
+        return None
+    version = data.get("last_seen_version")
+    return str(version).strip() if version else None
 
 
 def set_last_seen_version(version: str, config_file: Path | None = None) -> None:
     """Save last_seen_version to config.json, creating or updating the file."""
     target = _resolve_config_file(config_file)
-    data = {}
-    if target.exists():
-        try:
-            with open(target, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            data = {}
+    data = _read_config_dict(target)
+    if data is None:
+        return
     data["last_seen_version"] = version.strip()
     # Write then swap, so a failed write can't truncate the user's saved settings
     tmp_file = target.with_name(target.name + ".tmp")
@@ -95,8 +109,11 @@ def set_last_seen_version(version: str, config_file: Path | None = None) -> None
         with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         os.replace(tmp_file, target)
-    except Exception:
-        pass
+    except Exception as e:
+        log_message(
+            f"Warning: Failed to save last_seen_version to {target}: {e}",
+            always_print=True,
+        )
     finally:
         tmp_file.unlink(missing_ok=True)
 

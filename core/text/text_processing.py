@@ -822,62 +822,58 @@ def find_optimal_breaks_dp(
     Returns:
         List of lines (strings) if successful, None if impossible to fit
     """
-    try:
-        if not tokens:
-            return []
+    if not tokens:
+        return []
 
-        token_w: list[float] = [word_width_func(t) for t in tokens]
-        thai_cluster_cache: dict = {}
+    token_w: list[float] = [word_width_func(t) for t in tokens]
+    thai_cluster_cache: dict = {}
 
-        N = len(tokens)
-        min_cost: list[float] = [float("inf")] * (N + 1)
-        path: list[int] = [0] * (N + 1)
-        min_cost[0] = 0.0
+    N = len(tokens)
+    min_cost: list[float] = [float("inf")] * (N + 1)
+    path: list[int] = [0] * (N + 1)
+    min_cost[0] = 0.0
 
-        for i in range(1, N + 1):
-            line_width = 0.0
-            for j in range(i - 1, -1, -1):
-                # Add space only if needed between this token and the previous one on the line
-                if j < i - 1 and _needs_space_between(
-                    tokens[j], tokens[j + 1], detach_trailing_punctuation
-                ):
-                    line_width += space_width
-                line_width += token_w[j]
+    for i in range(1, N + 1):
+        line_width = 0.0
+        for j in range(i - 1, -1, -1):
+            # Add space only if needed between this token and the previous one on the line
+            if j < i - 1 and _needs_space_between(
+                tokens[j], tokens[j + 1], detach_trailing_punctuation
+            ):
+                line_width += space_width
+            line_width += token_w[j]
 
-                if line_width > max_width:
-                    break
+            if line_width > max_width:
+                break
 
-                slack = max_width - line_width
-                badness = pow(slack, badness_exponent)
+            slack = max_width - line_width
+            badness = pow(slack, badness_exponent)
 
-                # Avoid orphaning short Thai tokens at the start of a new line.
-                if j > 0:
-                    badness += _thai_short_line_start_cost(
-                        tokens[j],
-                        thai_short_line_start_penalty,
-                        thai_short_line_start_max_clusters,
-                        thai_cluster_cache,
-                    )
+            # Avoid orphaning short Thai tokens at the start of a new line.
+            if j > 0:
+                badness += _thai_short_line_start_cost(
+                    tokens[j],
+                    thai_short_line_start_penalty,
+                    thai_short_line_start_max_clusters,
+                    thai_cluster_cache,
+                )
 
-                total_cost = min_cost[j] + badness
-                if total_cost < min_cost[i]:
-                    min_cost[i] = total_cost
-                    path[i] = j
+            total_cost = min_cost[j] + badness
+            if total_cost < min_cost[i]:
+                min_cost[i] = total_cost
+                path[i] = j
 
-        if not np.isfinite(min_cost[N]):
-            return None
-
-        lines: list[str] = []
-        current_break = N
-        while current_break > 0:
-            prev_break = path[current_break]
-            line = _join_tokens_smart(
-                tokens[prev_break:current_break], detach_trailing_punctuation
-            )
-            lines.insert(0, line)
-            current_break = prev_break
-
-        return lines
-
-    except Exception:
+    if not np.isfinite(min_cost[N]):
         return None
+
+    lines: list[str] = []
+    current_break = N
+    while current_break > 0:
+        prev_break = path[current_break]
+        line = _join_tokens_smart(
+            tokens[prev_break:current_break], detach_trailing_punctuation
+        )
+        lines.insert(0, line)
+        current_break = prev_break
+
+    return lines

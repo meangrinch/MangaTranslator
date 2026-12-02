@@ -29,7 +29,6 @@ from core.validation import validate_config
 from utils.archive import copy_comic_info
 from utils.exceptions import (
     CancellationError,
-    CleaningError,
     FontError,
     ImageProcessingError,
     RenderingError,
@@ -206,57 +205,46 @@ def _clean_speech_bubbles_for_page(
     device,
     processing_scale: float,
     verbose: bool,
-    fallback_cv_image: np.ndarray,
     glyph_map: PageGlyphMap | None = None,
 ) -> tuple[np.ndarray, list[dict[str, Any]]]:
     """Clean bubbles (including optional colored-bubble Flux). Returns (cv_image, info)."""
-    try:
-        use_otsu = config.cleaning.use_otsu_threshold
-        if _inpaints_colored_bubbles(config):
-            log_message(
-                "Inpainting enabled for colored bubbles",
-                verbose=verbose,
-            )
-
-        cleaned_image_cv, processed_bubbles_info = clean_speech_bubbles(
-            pil_image_processed,
-            config.detection.confidence,
-            pre_computed_detections=bubble_data,
-            device=device,
-            thresholding_value=config.cleaning.thresholding_value,
-            use_otsu_threshold=use_otsu,
-            scale_threshold_to_background=config.cleaning.scale_threshold_to_background,
-            roi_shrink_px=config.cleaning.roi_shrink_px,
+    use_otsu = config.cleaning.use_otsu_threshold
+    if _inpaints_colored_bubbles(config):
+        log_message(
+            "Inpainting enabled for colored bubbles",
             verbose=verbose,
-            processing_scale=processing_scale,
-            conjoined_confidence=config.detection.conjoined_confidence,
-            inpaint_colored_bubbles=_inpaints_colored_bubbles(config),
-            hf_token=config.huggingface_token,
-            inpainting_steps=config.outside_text.inpainting_steps,
-            kontext_residual_diff_threshold=config.outside_text.kontext_residual_diff_threshold,
-            inpainting_seed=config.outside_text.seed,
-            inpaint_method=config.outside_text.inpainting_method,
-            inpainting_backend=config.outside_text.inpainting_backend,
-            sdnq_low_vram=config.outside_text.sdnq_low_vram,
-            sdnq_quant=config.outside_text.sdnq_quant,
-            sdcpp_cache_mode=config.outside_text.sdcpp_cache_mode,
-            sdcpp_diffusion_quant=config.outside_text.sdcpp_diffusion_quant,
-            sdcpp_text_encoder_quant=config.outside_text.sdcpp_text_encoder_quant,
-            luminance_correction=config.outside_text.luminance_correction,
-            upscale_small_crops=config.outside_text.upscale_small_crops,
-            request_coordinator=getattr(config, "request_coordinator", None),
-            preserve_art=config.outside_text.preserve_art,
-            glyph_map=glyph_map,
         )
-        return cleaned_image_cv, processed_bubbles_info
-    except CleaningError as e:
-        log_message(f"Cleaning failed: {e}", always_print=True)
-        return fallback_cv_image.copy(), []
-    except CancellationError:
-        raise
-    except Exception as e:
-        log_message(f"Error during cleaning: {e}", always_print=True)
-        return fallback_cv_image.copy(), []
+
+    return clean_speech_bubbles(
+        pil_image_processed,
+        config.detection.confidence,
+        pre_computed_detections=bubble_data,
+        device=device,
+        thresholding_value=config.cleaning.thresholding_value,
+        use_otsu_threshold=use_otsu,
+        scale_threshold_to_background=config.cleaning.scale_threshold_to_background,
+        roi_shrink_px=config.cleaning.roi_shrink_px,
+        verbose=verbose,
+        processing_scale=processing_scale,
+        conjoined_confidence=config.detection.conjoined_confidence,
+        inpaint_colored_bubbles=_inpaints_colored_bubbles(config),
+        hf_token=config.huggingface_token,
+        inpainting_steps=config.outside_text.inpainting_steps,
+        kontext_residual_diff_threshold=config.outside_text.kontext_residual_diff_threshold,
+        inpainting_seed=config.outside_text.seed,
+        inpaint_method=config.outside_text.inpainting_method,
+        inpainting_backend=config.outside_text.inpainting_backend,
+        sdnq_low_vram=config.outside_text.sdnq_low_vram,
+        sdnq_quant=config.outside_text.sdnq_quant,
+        sdcpp_cache_mode=config.outside_text.sdcpp_cache_mode,
+        sdcpp_diffusion_quant=config.outside_text.sdcpp_diffusion_quant,
+        sdcpp_text_encoder_quant=config.outside_text.sdcpp_text_encoder_quant,
+        luminance_correction=config.outside_text.luminance_correction,
+        upscale_small_crops=config.outside_text.upscale_small_crops,
+        request_coordinator=getattr(config, "request_coordinator", None),
+        preserve_art=config.outside_text.preserve_art,
+        glyph_map=glyph_map,
+    )
 
 
 def _natural_text_sort_key(text: str) -> tuple[tuple[int, int | str, str], ...]:
@@ -798,23 +786,19 @@ def _finish_page(
 def _detect_page_bubbles(
     image_path: Path, image: Image.Image, config: MangaTranslatorConfig
 ) -> tuple[list[dict[str, Any]], list]:
-    """Returns (bubbles, text-free boxes), both empty if detection fails."""
+    """Detect speech bubbles and text-free boxes on the page."""
     log_message("Detecting speech bubbles...", verbose=config.verbose)
-    try:
-        return detect_speech_bubbles(
-            image_path,
-            confidence=config.detection.confidence,
-            verbose=config.verbose,
-            device=config.device,
-            seg_model=config.detection.seg_model,
-            conjoined_detection=config.detection.conjoined_detection,
-            conjoined_confidence=config.detection.conjoined_confidence,
-            image_override=image,
-            hf_token=config.huggingface_token,
-        )
-    except Exception as e:
-        log_message(f"Error during detection: {e}", always_print=True)
-        return [], []
+    return detect_speech_bubbles(
+        image_path,
+        confidence=config.detection.confidence,
+        verbose=config.verbose,
+        device=config.device,
+        seg_model=config.detection.seg_model,
+        conjoined_detection=config.detection.conjoined_detection,
+        conjoined_confidence=config.detection.conjoined_confidence,
+        image_override=image,
+        hf_token=config.huggingface_token,
+    )
 
 
 def _detect_page_panels(
@@ -839,6 +823,8 @@ def _detect_page_panels(
             log_message(f"Detected {len(debug_panels)} panels", always_print=True)
         else:
             log_message("No panels detected", verbose=verbose)
+    except CancellationError:
+        raise
     except Exception as e:
         log_message(
             f"Panel detection failed: {e}. Using global sorting.", always_print=True
@@ -886,7 +872,6 @@ def _clean_page(
         config.device,
         processing_scale,
         config.verbose,
-        pil_to_cv2(image),
         glyph_map,
     )
     return _as_mode(cv2_to_pil(cleaned_cv), target_mode), processed_bubbles_info
@@ -1238,12 +1223,16 @@ def _osb_render_attempts(
         avail_h = max(1.0, (bbox[3] - bbox[1]) - 2 * sizes.osb_padding_pixels)
         tilted_layout_dims = (avail_w * shrink, avail_h * shrink)
 
-    # OSB renders default to horizontal; vertical stacking is fallback-only. Try the
-    # detected tilt first, then vertical, then upright in each orientation.
+    # OSB renders default to horizontal; vertical stacking is fallback-only when enabled.
+    # Try the detected tilt first, then upright in each allowed orientation.
+    allow_vertical = bool(osb.auto_vertical_text)
     attempts = [(rotation_deg, False, tilted_layout_dims)]
     if abs(rotation_deg) > 0.01:
-        attempts += [(rotation_deg, True, tilted_layout_dims), (0.0, False, None)]
-    attempts.append((0.0, True, None))
+        if allow_vertical:
+            attempts.append((rotation_deg, True, tilted_layout_dims))
+        attempts.append((0.0, False, None))
+    if allow_vertical:
+        attempts.append((0.0, True, None))
     return attempts
 
 
@@ -1310,7 +1299,7 @@ def _fitting_osb_attempts(
             _render_osb_attempt(
                 image, bubble, text, bubble_id, config, sizes, attempt, True
             )
-        except Exception as e:
+        except (RenderingError, FontError) as e:
             log_message(
                 f"OSB layout failed at {attempt[0]:.1f} deg "
                 f"(vertical_stack={attempt[1]}): {e}",
@@ -1339,21 +1328,13 @@ def _render_outside_text(
             return _render_osb_attempt(
                 image, bubble, text, bubble_id, config, sizes, attempt
             )
-        except Exception as e:
+        except (RenderingError, FontError) as e:
             log_message(
                 f"OSB render failed at {attempt[0]:.1f} deg "
                 f"(vertical_stack={attempt[1]}): {e}",
                 verbose=verbose,
             )
 
-    # Last resort: restore the original OSB patch if available
-    if "original_crop_pil" in bubble:
-        log_message(
-            f"Restoring original OSB patch for {bbox}",
-            verbose=verbose,
-            always_print=True,
-        )
-        return _paste_original_crop(image, bubble)
     return None
 
 

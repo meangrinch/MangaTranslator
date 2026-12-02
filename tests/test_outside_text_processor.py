@@ -164,3 +164,82 @@ def test_saturated_paper_inside_the_text_map_does_not_tint_black_letters():
     prob = _letter_prob(page, "PUNCH", (60, 110), 70, 0, grow=2)
 
     assert _colored_text_color(page, box, prob) == (0, 0, 0)
+
+
+def test_create_osb_inpainter_propagates_init_failure_and_rejects_unknown_method(
+    monkeypatch,
+):
+    import torch
+
+    import core.outside_text_processor as otp
+    from core.config import MangaTranslatorConfig
+
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
+    config.outside_text.inpainting_method = "lama_manga"
+    monkeypatch.setattr(
+        otp,
+        "make_flux_inpainter",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("weights missing")),
+    )
+    with pytest.raises(RuntimeError, match="weights missing"):
+        otp._create_osb_inpainter(config, verbose=False)
+
+    config.outside_text.inpainting_method = "not_a_method"
+    with pytest.raises(ValueError, match="Unknown OSB inpainting method"):
+        otp._create_osb_inpainter(config, verbose=False)
+
+
+def test_prepare_outside_text_work_propagates_errors_and_cancellation(monkeypatch):
+    import torch
+
+    import core.outside_text_processor as otp
+    from core.config import MangaTranslatorConfig
+    from utils.exceptions import CancellationError
+
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
+    config.outside_text.enabled = True
+    page = Image.new("RGB", (64, 64), "white")
+
+    monkeypatch.setattr(
+        otp,
+        "OutsideTextDetector",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("detector boom")),
+    )
+    with pytest.raises(RuntimeError, match="detector boom"):
+        otp.prepare_outside_text_work(page, config, "page.png", "PNG")
+
+    monkeypatch.setattr(
+        otp,
+        "OutsideTextDetector",
+        lambda *a, **k: (_ for _ in ()).throw(CancellationError("cancelled")),
+    )
+    with pytest.raises(CancellationError):
+        otp.prepare_outside_text_work(page, config, "page.png", "PNG")
+
+
+def test_build_outside_text_data_raises_on_encode_failure(monkeypatch):
+    import torch
+
+    import core.outside_text_processor as otp
+    from core.config import MangaTranslatorConfig
+    from utils.exceptions import ImageProcessingError
+
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
+    config.translation.resize_method = "none"
+    page = Image.new("RGB", (64, 64), "white")
+    monkeypatch.setattr(cv2, "imencode", lambda *a, **k: (False, None))
+
+    with pytest.raises(ImageProcessingError, match="Failed to encode outside text"):
+        otp._build_outside_text_data(
+            pil_image=page,
+            outside_text_results=[([10, 10, 40, 40], 0.9)],
+            raw_outside_text_results=[([10, 10, 40, 40], 0.9)],
+            original_text_colors={},
+            extracted_text_colors={},
+            none_skipped_clip_bboxes=set(),
+            mime_type="image/png",
+            cv2_ext=".png",
+            config=config,
+            verbose=False,
+            glyph_map=None,
+        )

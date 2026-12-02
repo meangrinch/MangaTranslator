@@ -143,19 +143,21 @@ def make_flux_inpainter(
         )
     if method in _EDIT_MODEL_INPAINTERS:
         return _EDIT_MODEL_INPAINTERS[method](**edit_model_kwargs)
-    return FluxKontextInpainter(
-        device=device,
-        huggingface_token=huggingface_token,
-        num_inference_steps=int(num_inference_steps),
-        residual_diff_threshold=float(residual_diff_threshold),
-        backend=backend,
-        # Only SDNQ offloads to the CPU
-        low_vram=low_vram if backend == "sdnq" else False,
-        luminance_correction=luminance_correction,
-        sdcpp_cache_mode=sdcpp_cache_mode,
-        sdcpp_diffusion_quant=sdcpp_diffusion_quant,
-        sdcpp_text_encoder_quant=sdcpp_text_encoder_quant,
-    )
+    if method == "flux_kontext":
+        return FluxKontextInpainter(
+            device=device,
+            huggingface_token=huggingface_token,
+            num_inference_steps=int(num_inference_steps),
+            residual_diff_threshold=float(residual_diff_threshold),
+            backend=backend,
+            # Only SDNQ offloads to the CPU
+            low_vram=low_vram if backend == "sdnq" else False,
+            luminance_correction=luminance_correction,
+            sdcpp_cache_mode=sdcpp_cache_mode,
+            sdcpp_diffusion_quant=sdcpp_diffusion_quant,
+            sdcpp_text_encoder_quant=sdcpp_text_encoder_quant,
+        )
+    raise ValueError(f"Unknown inpainting method: '{method}'")
 
 
 def _inpaint_cache_options(
@@ -1198,11 +1200,9 @@ class FluxKontextInpainter:
                 self.load_models()
 
                 if self.pipeline is None:
-                    log_message(
-                        "Warning: Flux Kontext pipeline not available. Skipping inpainting.",
-                        always_print=True,
+                    raise ModelError(
+                        "Flux Kontext pipeline unavailable after model loading."
                     )
-                    return image_pil
 
                 generated_patch_pil = self._generate_patch(
                     image_scaled_for_inference_pil,
@@ -1624,11 +1624,9 @@ class _CropInpainter:
                 self.load_models()
 
                 if self.pipeline is None:
-                    log_message(
-                        f"Warning: {self.label} pipeline unavailable.",
-                        always_print=True,
+                    raise ModelError(
+                        f"{self.label} pipeline unavailable after model loading."
                     )
-                    return image_pil
 
                 generated_patch_pil = self._generate_patch(
                     inference_image,
