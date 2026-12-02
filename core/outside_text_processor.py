@@ -883,11 +883,18 @@ def prepare_outside_text_work(
             if glyph_prob is not None:
                 try:
                     # Text a raised OSB confidence filtered out stays out
-                    rejected = (
-                        detect(confidence=OSB_RECOVERY_REFERENCE_CONFIDENCE)
-                        if osb_confidence > OSB_RECOVERY_REFERENCE_CONFIDENCE
-                        else []
-                    )
+                    rejected = []
+                    if osb_confidence > OSB_RECOVERY_REFERENCE_CONFIDENCE:
+                        log_message(
+                            f"Checking reference OSB detections at "
+                            f"{OSB_RECOVERY_REFERENCE_CONFIDENCE} confidence to "
+                            f"exclude from missed-text recovery...",
+                            verbose=verbose,
+                        )
+                        rejected = detect(
+                            confidence=OSB_RECOVERY_REFERENCE_CONFIDENCE,
+                            log_info=False,
+                        )
                     outside_text_results = list(
                         outside_text_results
                     ) + _recover_missed_osb_text(

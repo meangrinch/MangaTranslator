@@ -427,6 +427,7 @@ class OutsideTextDetector:
         caption_boxes_only: bool = False,
         panels: list | None = None,
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
+        log_info: bool = True,
     ):
         """Detect non-dialogue text (`narration_block` and `sfx_text`) from RF-DETR layout.
 
@@ -491,13 +492,14 @@ class OutsideTextDetector:
                 provided_bubble_boxes = None
 
         target_classes = CAPTION_ONLY_CLASS_IDS if caption_boxes_only else OSB_CLASS_IDS
-        if caption_boxes_only:
-            log_message(
-                "Using RF-DETR narration_block detections as OSB regions (caption-only mode)",
-                always_print=True,
-            )
-        else:
-            log_message("Running RF-DETR OSB text detection...", always_print=True)
+        if log_info:
+            if caption_boxes_only:
+                log_message(
+                    "Using RF-DETR narration_block detections as OSB regions (caption-only mode)",
+                    always_print=True,
+                )
+            else:
+                log_message("Running RF-DETR OSB text detection...", always_print=True)
 
         floor_confidence = min(float(confidence), DEFAULT_LAYOUT_CACHE_FLOOR)
         try:
@@ -594,19 +596,21 @@ class OutsideTextDetector:
                 verbose=verbose,
             )
 
-        found_count = len(final_results)
-        min_ignore = max(0.0, min(0.05, min_area_ignore_ratio))
-        if min_ignore > 0.0:
-            image_area = float(image_pil.width * image_pil.height)
-            ignored_count = sum(
-                1
-                for bbox, _ in final_results
-                if ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / max(1.0, image_area)
-                < min_ignore
-            )
-            found_count -= ignored_count
+        if log_info:
+            found_count = len(final_results)
+            min_ignore = max(0.0, min(0.05, min_area_ignore_ratio))
+            if min_ignore > 0.0:
+                image_area = float(image_pil.width * image_pil.height)
+                ignored_count = sum(
+                    1
+                    for bbox, _ in final_results
+                    if ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1]))
+                    / max(1.0, image_area)
+                    < min_ignore
+                )
+                found_count -= ignored_count
 
-        log_message(f"Found {found_count} outside text regions", always_print=True)
+            log_message(f"Found {found_count} outside text regions", always_print=True)
 
         return final_results
 

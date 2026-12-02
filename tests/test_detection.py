@@ -693,6 +693,38 @@ def test_detect_outside_text_respects_empty_existing_bubbles(monkeypatch):
     assert [tuple(b.tolist()) for b, _ in results] == [(20.0, 20.0, 100.0, 100.0)]
 
 
+def test_detect_outside_text_log_info_false_suppresses_info_logs(monkeypatch):
+    import core.image.ocr_detection as ocr_mod
+
+    model = _FakeLayoutCropModel([((10, 10, 80, 60), 0.85, CLASS_SFX_TEXT)])
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (200, 200), "white")
+
+    logged = []
+    monkeypatch.setattr(
+        ocr_mod,
+        "log_message",
+        lambda msg, verbose=False, always_print=False: logged.append(
+            (msg, always_print)
+        ),
+    )
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.45,
+        image_override=page,
+        existing_bubbles=[],
+        log_info=False,
+    )
+
+    assert [tuple(b.tolist()) for b, _ in results] == [(10.0, 10.0, 80.0, 60.0)]
+    assert not any(always_print for _, always_print in logged)
+    assert not any(
+        "Running RF-DETR OSB text detection" in msg or "outside text regions" in msg
+        for msg, _ in logged
+    )
+
+
 def test_detect_outside_text_merges_split_sfx_with_spanning_detection(monkeypatch):
     # Mirrors female_knight_raw_2.jpg: RF-DETR splits one SFX into two halves above
     # threshold while also predicting the full SFX at lower confidence (>= 0.25).

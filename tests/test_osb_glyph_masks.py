@@ -687,10 +687,12 @@ class _FakeOsbDetector:
         # A page-level detection scored 0.6, which a higher OSB confidence drops
         self.weak_detection = None
         self.page_confidences = []
+        self.page_log_info = []
         self.near_confidences = []
 
-    def detect_outside_text(self, *args, confidence=0.5, **kwargs):
+    def detect_outside_text(self, *args, confidence=0.5, log_info=True, **kwargs):
         self.page_confidences.append(confidence)
+        self.page_log_info.append(log_info)
         found = [(np.array(YOLO_BOX, np.float32), 0.8)]
         if self.weak_detection is not None and confidence <= 0.6:
             found.append((np.array(self.weak_detection, np.float32), 0.6))
@@ -796,6 +798,7 @@ def test_text_a_raised_osb_confidence_drops_is_not_recovered(recovery):
     boxes, near_calls = recovery(weak=WEAK_TEXT, **{"outside_text.confidence": 0.8})
 
     assert recovery.detector.page_confidences == [0.8, 0.45]
+    assert recovery.detector.page_log_info == [True, False]
     assert near_calls == []
     assert boxes == [YOLO_BOX]
 
