@@ -221,13 +221,39 @@ def test_refresh_models_and_fonts_keeps_empty_osb_font_meaning_main_font(
     (tmp_path / "Alpha" / "a.ttf").write_bytes(b"")
     config_file = tmp_path / "config.json"
     config_file.write_text(
-        '{"font_pack": "Alpha", "batch_font_pack": "Alpha", "outside_text_font_pack": ""}',
+        '{"font_pack": "Alpha", "batch_font_pack": "Alpha", '
+        '"outside_text_sfx_font_pack": "", "outside_text_narration_font_pack": "Alpha"}',
         encoding="utf-8",
     )
     monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
 
-    _, _, osb_update = ui_utils.refresh_models_and_fonts(tmp_path)
-    assert osb_update["value"] == ""
+    _, _, sfx_update, narration_update = ui_utils.refresh_models_and_fonts(tmp_path)
+    assert sfx_update["value"] == ""
+    assert narration_update["value"] == "Alpha"
+
+
+def test_caption_boxes_only_disables_sfx_font_dropdown(app):
+    events = _events_by_name(app)
+    assert len(events["handle_refresh_resources_click"].outputs) == 4
+
+    caption_only_cb = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "Only Target Caption Boxes"
+    )
+    sfx_dropdown = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "SFX Font"
+    )
+    dep = next(
+        dep
+        for dep in app.fns.values()
+        if any(block_id == caption_only_cb._id for block_id, _ in dep.targets)
+        and sfx_dropdown in dep.outputs
+    )
+    assert dep.fn(True)["interactive"] is False
+    assert dep.fn(False)["interactive"] is True
 
 
 def test_save_config_click_allows_roi_shrink_px_up_to_10(app, tmp_path, monkeypatch):

@@ -155,7 +155,8 @@ def test_text_near_boxes_reruns_rfdetr_on_padded_crops(monkeypatch):
     assert sx1 == 1000 and sy1 == 1000
     # Crop detections translate back to page coordinates and ignore speech bubbles
     assert found == [
-        [((390.0, 395.0, 480.0, 450.0), pytest.approx(0.6))] * len(first_crops),
+        [((390.0, 395.0, 480.0, 450.0), pytest.approx(0.6), CLASS_SFX_TEXT)]
+        * len(first_crops),
         [],
     ]
 
@@ -193,12 +194,12 @@ def test_detect_outside_text_routes_narration_and_sfx_and_caption_only_mode(
     )
 
     assert len(model.calls) == 1  # shared layout cache reused between calls
-    assert [tuple(b.tolist()) for b, _ in all_osb] == [
-        (120.0, 10.0, 220.0, 70.0),
-        (10.0, 120.0, 80.0, 170.0),
+    assert [(tuple(b.tolist()), cls) for b, _, cls in all_osb] == [
+        ((120.0, 10.0, 220.0, 70.0), CLASS_NARRATION_BLOCK),
+        ((10.0, 120.0, 80.0, 170.0), CLASS_SFX_TEXT),
     ]
-    assert [tuple(b.tolist()) for b, _ in caption_only] == [
-        (120.0, 10.0, 220.0, 70.0),
+    assert [(tuple(b.tolist()), cls) for b, _, cls in caption_only] == [
+        ((120.0, 10.0, 220.0, 70.0), CLASS_NARRATION_BLOCK),
     ]
 
 
@@ -223,7 +224,7 @@ def test_detect_outside_text_drops_narration_overlapping_existing_bubble(monkeyp
         text_free_boxes=[[12.0, 12.0, 108.0, 108.0], [140.0, 20.0, 220.0, 80.0]],
     )
 
-    assert [tuple(b.tolist()) for b, _ in results] == [(140.0, 20.0, 220.0, 80.0)]
+    assert [tuple(b.tolist()) for b, _, _ in results] == [(140.0, 20.0, 220.0, 80.0)]
 
 
 def test_detect_outside_text_respects_empty_existing_bubbles(monkeypatch):
@@ -245,7 +246,7 @@ def test_detect_outside_text_respects_empty_existing_bubbles(monkeypatch):
         existing_bubbles=[],
     )
 
-    assert [tuple(b.tolist()) for b, _ in results] == [(20.0, 20.0, 100.0, 100.0)]
+    assert [tuple(b.tolist()) for b, _, _ in results] == [(20.0, 20.0, 100.0, 100.0)]
 
 
 def test_detect_outside_text_merges_split_sfx_with_spanning_detection(monkeypatch):
@@ -271,10 +272,10 @@ def test_detect_outside_text_merges_split_sfx_with_spanning_detection(monkeypatc
         panels=[(334, 534, 843, 1198)],
     )
 
-    by_box = {tuple(b.tolist()): conf for b, conf in results}
+    by_box = {tuple(b.tolist()): (conf, cls) for b, conf, cls in results}
     assert len(by_box) == 2
     assert (782.0, 540.0, 826.0, 600.0) in by_box
-    assert by_box[(751.0, 576.0, 812.0, 660.0)] == pytest.approx(0.60)
+    assert by_box[(751.0, 576.0, 812.0, 660.0)] == (pytest.approx(0.60), CLASS_SFX_TEXT)
 
 
 def test_detect_outside_text_merges_three_way_split_sfx_transitively(monkeypatch):
@@ -368,7 +369,7 @@ def test_detect_outside_text_merges_overlapping_sfx_sharing_glyph_group(monkeypa
         get_glyph_prob=lambda: glyph_prob,
     )
 
-    boxes = {tuple(b.tolist()) for b, _ in results}
+    boxes = {tuple(b.tolist()) for b, _, _ in results}
     assert boxes == {
         (100.0, 100.0, 195.0, 180.0),
         (210.0, 130.0, 260.0, 180.0),
@@ -405,12 +406,12 @@ def test_detect_outside_text_does_not_merge_across_panels_or_narration_blocks(
         get_glyph_prob=lambda: glyph_prob,
     )
 
-    boxes = {tuple(b.tolist()) for b, _ in results}
-    assert boxes == {
-        (100.0, 10.0, 180.0, 120.0),
-        (120.0, 100.0, 240.0, 280.0),
-        (310.0, 20.0, 380.0, 80.0),
-        (370.0, 50.0, 430.0, 110.0),
+    by_box = {tuple(b.tolist()): cls for b, _, cls in results}
+    assert by_box == {
+        (100.0, 10.0, 180.0, 120.0): CLASS_SFX_TEXT,
+        (120.0, 100.0, 240.0, 280.0): CLASS_SFX_TEXT,
+        (310.0, 20.0, 380.0, 80.0): CLASS_NARRATION_BLOCK,
+        (370.0, 50.0, 430.0, 110.0): CLASS_SFX_TEXT,
     }
 
 

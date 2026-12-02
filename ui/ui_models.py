@@ -155,7 +155,8 @@ class UIOutsideTextSettings:
     confidence: float = 0.35
     caption_boxes_only: bool = False
     recover_missed_text: bool = True
-    font_dir: str = ""  # Empty = use main font
+    sfx_font_dir: str = ""  # Empty = use main font
+    narration_font_dir: str = ""  # Empty = use main font
     max_font_size: int = 64
     min_font_size: int = 10
     use_ligatures: bool = False
@@ -343,7 +344,8 @@ class UIConfigState:
             "outside_text_page_filter_margin_threshold": self.outside_text.page_filter_margin_threshold,
             "outside_text_page_filter_max_area_ratio": self.outside_text.page_filter_max_area_ratio,
             "outside_text_min_area_ignore_ratio": self.outside_text.min_area_ignore_ratio,
-            "outside_text_font_pack": self.outside_text.font_dir,
+            "outside_text_sfx_font_pack": self.outside_text.sfx_font_dir,
+            "outside_text_narration_font_pack": self.outside_text.narration_font_dir,
             "outside_text_max_font_size": self.outside_text.max_font_size,
             "outside_text_min_font_size": self.outside_text.min_font_size,
             "outside_text_use_ligatures": self.outside_text.use_ligatures,
@@ -528,9 +530,13 @@ class UIConfigState:
                 confidence=data.get("outside_text_confidence", 0.35),
                 caption_boxes_only=data.get("outside_text_caption_boxes_only", False),
                 recover_missed_text=data.get("outside_text_recover_missed_text", True),
-                font_dir=data.get(
-                    "outside_text_font_pack",
-                    defaults.get("outside_text_font_pack", ""),
+                sfx_font_dir=data.get(
+                    "outside_text_sfx_font_pack",
+                    defaults.get("outside_text_sfx_font_pack", ""),
+                ),
+                narration_font_dir=data.get(
+                    "outside_text_narration_font_pack",
+                    defaults.get("outside_text_narration_font_pack", ""),
                 ),
                 max_font_size=data.get("outside_text_max_font_size", 64),
                 min_font_size=data.get("outside_text_min_font_size", 10),
@@ -953,13 +959,13 @@ def map_ui_to_backend_config(
         image_upscale_model=ui_state.output.image_upscale_model,
     )
 
-    # Determine OSB font (use main font if not specified)
-    osb_font_pack = (
-        ui_state.outside_text.font_dir
-        if ui_state.outside_text.font_dir
-        else ui_state.font_pack
+    # Determine OSB SFX and narration fonts (each falls back independently to main font)
+    sfx_font_pack = ui_state.outside_text.sfx_font_dir or font_pack_name
+    narration_font_pack = ui_state.outside_text.narration_font_dir or font_pack_name
+    sfx_font_path = fonts_base_dir / sfx_font_pack if sfx_font_pack else None
+    narration_font_path = (
+        fonts_base_dir / narration_font_pack if narration_font_pack else None
     )
-    osb_font_path = fonts_base_dir / osb_font_pack if osb_font_pack else None
 
     outside_text_cfg = OutsideTextConfig(
         enabled=ui_state.outside_text.enabled,
@@ -984,7 +990,8 @@ def map_ui_to_backend_config(
         confidence=ui_state.outside_text.confidence,
         caption_boxes_only=ui_state.outside_text.caption_boxes_only,
         recover_missed_text=ui_state.outside_text.recover_missed_text,
-        font_dir=str(osb_font_path) if osb_font_path else None,
+        sfx_font_dir=str(sfx_font_path) if sfx_font_path else None,
+        narration_font_dir=str(narration_font_path) if narration_font_path else None,
         max_font_size=ui_state.outside_text.max_font_size,
         min_font_size=ui_state.outside_text.min_font_size,
         use_ligatures=ui_state.outside_text.use_ligatures,

@@ -8,13 +8,13 @@
 # 단일 이미지, 일본어 -> 영어, Google 제공자, 말풍선 외부 텍스트 파이프라인, 커스텀 말풍선 외부 폰트
 python main.py --input <image_path> \
   --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
-  --osb-font-dir "fonts/Comicka" --hf-token <...>
+  --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka" --hf-token <...>
 
 # 폴더 배치 처리, 한국어 -> 중국어(간체), OpenAI 호환 제공자 (llama.cpp), 말풍선 외부 텍스트 파이프라인, 커스텀 말풍선 외부 폰트
 python main.py --input <folder_path> --batch --font-dir "fonts/Noto Sans SC" \
   --input-language "Korean" --output-language "Chinese (Simplified)" \
   --provider OpenAI-Compatible --openai-compatible-url http://localhost:8080/v1 \
-  --output ./output --osb-font-dir "fonts/Noto Sans SC" --hf-token <...>
+  --output ./output --osb-sfx-font-dir "fonts/Noto Sans SC" --osb-narration-font-dir "fonts/Noto Sans SC" --hf-token <...>
 
 # 클리닝 전용 모드 (번역 없음)
 python main.py --input <image_path> --cleaning-only

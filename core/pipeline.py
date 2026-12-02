@@ -22,7 +22,12 @@ from PIL import Image
 
 from core.batch_coordinator import BatchRequestCoordinator
 from core.caching import get_cache
-from core.config import MangaTranslatorConfig, PreprocessingConfig, RenderingConfig
+from core.config import (
+    MangaTranslatorConfig,
+    PreprocessingConfig,
+    RenderingConfig,
+    resolve_osb_font_dir,
+)
 from core.scaling import scale_font_size, scale_length, scale_scalar
 from core.terminology import default_glossary_path, load_terms
 from core.validation import validate_config
@@ -1266,7 +1271,7 @@ def _render_osb_attempt(
         pil_image=image,
         text=text,
         bbox=bubble["bbox"],
-        font_dir=config.outside_text.font_dir or config.rendering.font_dir,
+        font_dir=resolve_osb_font_dir(bubble, config),
         # Outside text was inpainted, no mask needed
         cleaned_mask=None,
         bubble_color_bgr=(50, 50, 50) if is_dark_text else (255, 255, 255),

@@ -185,7 +185,7 @@ class OutsideTextDetector:
         """Keep the OSB detections that don't belong to a speech bubble."""
         kept = []
         for result in results:
-            bbox, _ = result
+            bbox = result[0]
             best_bubble = None
             best_intersection = 0.0
             for bubble_box in bubble_boxes:
@@ -268,7 +268,6 @@ class OutsideTextDetector:
     def merge_split_sfx_detections(
         self,
         results: list,
-        class_by_box_id: dict[int, int],
         spanning_sfx_boxes: np.ndarray,
         panels: list | None = None,
         bubble_boxes: np.ndarray | None = None,
@@ -283,9 +282,7 @@ class OutsideTextDetector:
         2. Their boxes overlap and a single SAM-TS-L glyph group spans both.
         """
         sfx_indices = [
-            i
-            for i, (box, _) in enumerate(results)
-            if class_by_box_id.get(id(box)) == CLASS_SFX_TEXT
+            i for i, (_, _, cls_id) in enumerate(results) if cls_id == CLASS_SFX_TEXT
         ]
         if len(sfx_indices) < 2:
             return results
@@ -405,7 +402,7 @@ class OutsideTextDetector:
                 dtype=np.float32,
             )
             merged_conf = max(float(results[m][1]) for m in members)
-            merged_results.append((union_box, merged_conf))
+            merged_results.append((union_box, merged_conf, CLASS_SFX_TEXT))
 
         merged_results = self.filter_nested_detections(merged_results)
         log_message(
@@ -442,7 +439,7 @@ class OutsideTextDetector:
             caption_boxes_only: When True, only target `narration_block` detections (caption boxes).
 
         Returns:
-            list: Detected regions outside bubbles as (bbox, confidence).
+            list: Detected regions outside bubbles as (bbox, confidence, class_id).
         """
         if image_override is None and not os.path.exists(image_path):
             raise FileNotFoundError(f"Error: The file '{image_path}' was not found.")
@@ -532,14 +529,12 @@ class OutsideTextDetector:
                 exempt_narration_boxes.extend(narration_layout.xyxy)
 
         osb_layout = layout.filter(class_ids=target_classes, min_confidence=confidence)
-        base_results = []
-        class_by_box_id: dict[int, int] = {}
-        for box, conf, cls_id in zip(
-            osb_layout.xyxy, osb_layout.confidence, osb_layout.class_id, strict=True
-        ):
-            box_copy = box.copy()
-            base_results.append((box_copy, float(conf)))
-            class_by_box_id[id(box_copy)] = int(cls_id)
+        base_results = [
+            (box.copy(), float(conf), int(cls_id))
+            for box, conf, cls_id in zip(
+                osb_layout.xyxy, osb_layout.confidence, osb_layout.class_id, strict=True
+            )
+        ]
 
         final_results = list(base_results)
 
@@ -581,7 +576,6 @@ class OutsideTextDetector:
             ).xyxy
             final_results = self.merge_split_sfx_detections(
                 final_results,
-                class_by_box_id,
                 spanning_sfx_boxes,
                 panels=effective_panels,
                 bubble_boxes=bubble_boxes_np,
@@ -596,7 +590,7 @@ class OutsideTextDetector:
                 image_area = float(image_pil.width * image_pil.height)
                 ignored_count = sum(
                     1
-                    for bbox, _ in final_results
+                    for bbox, _, _ in final_results
                     if ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1]))
                     / max(1.0, image_area)
                     < min_ignore
@@ -609,9 +603,9 @@ class OutsideTextDetector:
 
     def detect_text_near(
         self, image_cv: np.ndarray, boxes: list, confidence: float
-    ) -> list[list[tuple[tuple[float, float, float, float], float]]]:
+    ) -> list[list[tuple[tuple[float, float, float, float], float, int]]]:
         """OSB text detections for each region, from padded crops around it using RF-DETR,
-        as (page box, confidence) pairs."""
+        as (page box, confidence, class_id) tuples."""
         detector = self.manager.load_rfdetr_comic_layout(token=self.hf_token)
         img_h, img_w = image_cv.shape[:2]
         regions = [tuple(int(c) for c in box) for box in boxes]
@@ -646,7 +640,9 @@ class OutsideTextDetector:
             return []
         ox, oy = origin
         kept = []
-        for det, conf in zip(result.xyxy, result.confidence, strict=True):
+        for det, conf, cls_id in zip(
+            result.xyxy, result.confidence, result.class_id, strict=True
+        ):
             conf = float(conf)
             det = (
                 float(det[0]) + ox,
@@ -659,7 +655,7 @@ class OutsideTextDetector:
                 or self.box_ioa(det, region) > NEAR_DETECTION_IN_REGION
             ):
                 continue
-            kept.append((det, conf))
+            kept.append((det, conf, int(cls_id)))
         return kept
 
     def get_text_masks(
@@ -798,7 +794,7 @@ class OutsideTextDetector:
                         "height": raw_y1 - raw_y0,
                     }
 
-                    _, conf = result
+                    conf = result[1]
 
                     groups.append(
                         {
@@ -825,8 +821,7 @@ class OutsideTextDetector:
                 individual_masks.append(mask)
                 mask_indices.append(g_idx)
 
-                _, conf = result
-                avg_confidence += conf
+                avg_confidence += result[1]
 
             raw_min_x = min(box[0] for box in raw_boxes)
             raw_min_y = min(box[1] for box in raw_boxes)

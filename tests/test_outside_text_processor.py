@@ -222,6 +222,7 @@ def test_build_outside_text_data_raises_on_encode_failure(monkeypatch):
 
     import core.outside_text_processor as otp
     from core.config import MangaTranslatorConfig
+    from core.ml.rfdetr_layout import CLASS_SFX_TEXT
     from utils.exceptions import ImageProcessingError
 
     config = MangaTranslatorConfig(device=torch.device("cpu"))
@@ -232,8 +233,8 @@ def test_build_outside_text_data_raises_on_encode_failure(monkeypatch):
     with pytest.raises(ImageProcessingError, match="Failed to encode outside text"):
         otp._build_outside_text_data(
             pil_image=page,
-            outside_text_results=[([10, 10, 40, 40], 0.9)],
-            raw_outside_text_results=[([10, 10, 40, 40], 0.9)],
+            outside_text_results=[([10, 10, 40, 40], 0.9, CLASS_SFX_TEXT)],
+            raw_outside_text_results=[([10, 10, 40, 40], 0.9, CLASS_SFX_TEXT)],
             original_text_colors={},
             extracted_text_colors={},
             none_skipped_clip_bboxes=set(),
@@ -243,3 +244,39 @@ def test_build_outside_text_data_raises_on_encode_failure(monkeypatch):
             verbose=False,
             glyph_map=None,
         )
+
+
+def test_outside_text_data_preserves_narration_and_sfx_osb_type():
+    import torch
+
+    import core.outside_text_processor as otp
+    from core.config import MangaTranslatorConfig
+    from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK, CLASS_SFX_TEXT
+
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
+    config.translation.resize_method = "none"
+    config.outside_text.follow_tilt = False
+    config.outside_text.render_expansion_narrow_multiplier = 1.5
+    page = Image.new("RGB", (200, 200), "white")
+
+    raw = [
+        ([10, 10, 50, 90], 0.9, CLASS_NARRATION_BLOCK),
+        ([100, 10, 150, 50], 0.8, CLASS_SFX_TEXT),
+    ]
+    kept = otp._drop_small_osb_regions(raw, 0.01, 200, 200, verbose=False)
+    expanded = otp._expand_osb_bboxes(kept, config, 200, 200, None, None, verbose=False)
+    items = otp._build_outside_text_data(
+        pil_image=page,
+        outside_text_results=expanded,
+        raw_outside_text_results=kept,
+        original_text_colors={},
+        extracted_text_colors={},
+        none_skipped_clip_bboxes=set(),
+        mime_type="image/png",
+        cv2_ext=".png",
+        config=config,
+        verbose=False,
+        glyph_map=None,
+    )
+
+    assert [item["osb_type"] for item in items] == ["narration", "sfx"]

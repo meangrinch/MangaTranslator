@@ -188,7 +188,8 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         outside_text_page_filter_margin_threshold_val,
         outside_text_page_filter_min_area_ratio_val,
         outside_text_huggingface_token_val,
-        outside_text_osb_font_pack_val,
+        outside_text_sfx_font_pack_val,
+        outside_text_narration_font_pack_val,
         outside_text_osb_max_font_size_val,
         outside_text_osb_min_font_size_val,
         outside_text_osb_use_ligatures_val,
@@ -294,7 +295,8 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             page_filter_max_area_ratio=float(
                 outside_text_page_filter_min_area_ratio_val
             ),
-            font_dir=outside_text_osb_font_pack_val,
+            sfx_font_dir=outside_text_sfx_font_pack_val,
+            narration_font_dir=outside_text_narration_font_pack_val,
             max_font_size=int(outside_text_osb_max_font_size_val),
             min_font_size=int(outside_text_osb_min_font_size_val),
             use_ligatures=outside_text_osb_use_ligatures_val,
@@ -585,9 +587,17 @@ def _format_single_success_message(
         msg_parts.append(
             f"• Inpainting Method: {backend_config.outside_text.inpainting_method}\n"
         )
-        if backend_config.outside_text.font_dir:
-            osb_font_pack_name = Path(backend_config.outside_text.font_dir).name
-            msg_parts.append(f"• OSB Font Pack: {osb_font_pack_name}\n")
+        if (
+            not backend_config.outside_text.caption_boxes_only
+            and backend_config.outside_text.sfx_font_dir
+        ):
+            sfx_font_pack_name = Path(backend_config.outside_text.sfx_font_dir).name
+            msg_parts.append(f"• SFX Font Pack: {sfx_font_pack_name}\n")
+        if backend_config.outside_text.narration_font_dir:
+            narration_font_pack_name = Path(
+                backend_config.outside_text.narration_font_dir
+            ).name
+            msg_parts.append(f"• Narration Font Pack: {narration_font_pack_name}\n")
 
     msg_parts.extend(
         [
@@ -759,9 +769,17 @@ def _format_batch_success_message(
         msg_parts.append(
             f"• Inpainting Method: {backend_config.outside_text.inpainting_method}\n"
         )
-        if backend_config.outside_text.font_dir:
-            osb_font_pack_name = Path(backend_config.outside_text.font_dir).name
-            msg_parts.append(f"• OSB Font Pack: {osb_font_pack_name}\n")
+        if (
+            not backend_config.outside_text.caption_boxes_only
+            and backend_config.outside_text.sfx_font_dir
+        ):
+            sfx_font_pack_name = Path(backend_config.outside_text.sfx_font_dir).name
+            msg_parts.append(f"• SFX Font Pack: {sfx_font_pack_name}\n")
+        if backend_config.outside_text.narration_font_dir:
+            narration_font_pack_name = Path(
+                backend_config.outside_text.narration_font_dir
+            ).name
+            msg_parts.append(f"• Narration Font Pack: {narration_font_pack_name}\n")
 
     msg_parts.extend(
         [
@@ -1210,7 +1228,8 @@ def handle_save_config_click(*args: Any) -> str:
         outside_text_page_filter_margin_threshold_val,
         outside_text_page_filter_min_area_ratio_val,
         outside_text_huggingface_token_val,
-        outside_text_osb_font_pack_val,
+        outside_text_sfx_font_pack_val,
+        outside_text_narration_font_pack_val,
         outside_text_osb_max_font_size_val,
         outside_text_osb_min_font_size_val,
         outside_text_osb_use_ligatures_val,
@@ -1293,7 +1312,8 @@ def handle_save_config_click(*args: Any) -> str:
             page_filter_max_area_ratio=float(
                 outside_text_page_filter_min_area_ratio_val
             ),
-            font_dir=outside_text_osb_font_pack_val,
+            sfx_font_dir=outside_text_sfx_font_pack_val,
+            narration_font_dir=outside_text_narration_font_pack_val,
             max_font_size=int(outside_text_osb_max_font_size_val),
             min_font_size=int(outside_text_osb_min_font_size_val),
             use_ligatures=outside_text_osb_use_ligatures_val,
@@ -1823,7 +1843,11 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
             interactive=default_ui_state.outside_text.enable_page_number_filtering,
         ),
         default_ui_state.general.huggingface_token,
-        gr.update(value=default_ui_state.outside_text.font_dir),
+        gr.update(
+            value=default_ui_state.outside_text.sfx_font_dir,
+            interactive=not default_ui_state.outside_text.caption_boxes_only,
+        ),
+        gr.update(value=default_ui_state.outside_text.narration_font_dir),
         default_ui_state.outside_text.max_font_size,
         default_ui_state.outside_text.min_font_size,
         default_ui_state.outside_text.use_ligatures,

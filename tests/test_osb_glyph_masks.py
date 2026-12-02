@@ -347,8 +347,8 @@ def _tilt_data(
         glyph_map = PageGlyphMap.for_page(image, config, verbose=False)
     (item,) = otp._build_outside_text_data(
         pil_image=image,
-        outside_text_results=[(list(TILT_RAW_BOX), 0.9)],
-        raw_outside_text_results=[(list(TILT_RAW_BOX), 0.9)],
+        outside_text_results=[(list(TILT_RAW_BOX), 0.9, 2)],
+        raw_outside_text_results=[(list(TILT_RAW_BOX), 0.9, 2)],
         original_text_colors={},
         extracted_text_colors={},
         none_skipped_clip_bboxes=set(),
@@ -547,10 +547,11 @@ def _missed_text_page(letters=MISSED_LETTERS):
 
 
 class _FakeOsbDetector:
-    def __init__(self, near_detection=None):
+    def __init__(self, near_detection=None, near_class_id=2):
         self.near_calls = []
         # The detection reported for regions left of x=100; the region itself by default
         self.near_detection = near_detection
+        self.near_class_id = near_class_id
         # A page-level detection scored 0.6, which a higher OSB confidence drops
         self.weak_detection = None
         self.page_confidences = []
@@ -558,9 +559,9 @@ class _FakeOsbDetector:
 
     def detect_outside_text(self, *args, confidence=0.5, log_info=True, **kwargs):
         self.page_confidences.append(confidence)
-        found = [(np.array(YOLO_BOX, np.float32), 0.8)]
+        found = [(np.array(YOLO_BOX, np.float32), 0.8, 2)]
         if self.weak_detection is not None and confidence <= 0.6:
-            found.append((np.array(self.weak_detection, np.float32), 0.6))
+            found.append((np.array(self.weak_detection, np.float32), 0.6, 2))
         return found
 
     def get_text_masks(self, *args, **kwargs):
@@ -570,7 +571,13 @@ class _FakeOsbDetector:
         self.near_confidences.append(confidence)
         self.near_calls += [tuple(box) for box in boxes]
         return [
-            [(self.near_detection or tuple(float(c) for c in b), 0.7)]
+            [
+                (
+                    self.near_detection or tuple(float(c) for c in b),
+                    0.7,
+                    self.near_class_id,
+                )
+            ]
             if b[0] < 100
             else []
             for b in boxes
@@ -583,8 +590,9 @@ def recovery(patched, monkeypatch):
     detector = _FakeOsbDetector()
     monkeypatch.setattr(otp, "OutsideTextDetector", lambda **kwargs: detector)
 
-    def run(letters=MISSED_LETTERS, near=None, weak=None, **settings):
+    def run(letters=MISSED_LETTERS, near=None, weak=None, near_class_id=2, **settings):
         detector.near_detection = near
+        detector.near_class_id = near_class_id
         detector.weak_detection = weak
         config = MangaTranslatorConfig()
         config.device = torch.device("cuda")  # never used by the fakes
@@ -602,10 +610,12 @@ def recovery(patched, monkeypatch):
             bubble_data=[{"bbox": list(BUBBLE_BOX)}],
             text_free_boxes=[],
         )
-        boxes = [tuple(int(c) for c in b) for b, _ in work.raw_outside_text_results]
+        run.last_work = work
+        boxes = [tuple(int(c) for c in b) for b, _, _ in work.raw_outside_text_results]
         return boxes, detector.near_calls
 
     run.detector = detector
+    run.last_work = None
     return run
 
 
@@ -672,3 +682,15 @@ def test_text_the_page_model_never_saw_is_still_recovered_at_a_raised_confidence
     assert len(recovery.detector.near_confidences) == 1
     assert recovery.detector.near_confidences[0] > otp.OSB_RECOVERY_CONFIDENCE
     assert boxes == [YOLO_BOX, (50, 200, 94, 220)]
+
+
+def test_recovered_text_carries_confirming_rfdetr_class(recovery):
+    from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK
+
+    boxes, _ = recovery(near_class_id=CLASS_NARRATION_BLOCK)
+
+    assert boxes == [YOLO_BOX, (50, 200, 94, 220)]
+    assert [item["osb_type"] for item in recovery.last_work.outside_text_data] == [
+        "sfx",
+        "narration",
+    ]

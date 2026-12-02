@@ -190,7 +190,8 @@ class OutsideTextConfig:
     # Add text the OSB model missed: letters the text segmentation model finds outside
     # bubbles and OSB boxes, kept where the OSB model confirms them on crops
     recover_missed_text: bool = True
-    font_dir: str | None = None  # None = the main font
+    sfx_font_dir: str | None = None  # None = the main font
+    narration_font_dir: str | None = None  # None = the main font
     max_font_size: int = 64
     min_font_size: int = 10
     use_ligatures: bool = False
@@ -271,6 +272,13 @@ class PreprocessingConfig:
     upscale_factor: float = 2.0
     auto_scale: bool = True
     split_long_strips: bool = True
+
+
+def resolve_osb_font_dir(bubble: dict[str, Any], config: MangaTranslatorConfig) -> str:
+    """Return the font directory for an OSB item, falling back to the main font."""
+    if bubble.get("osb_type") == "narration":
+        return config.outside_text.narration_font_dir or config.rendering.font_dir
+    return config.outside_text.sfx_font_dir or config.rendering.font_dir
 
 
 def calculate_reasoning_budget(total_tokens: int, effort_level: str) -> int:

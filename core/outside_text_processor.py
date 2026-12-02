@@ -41,6 +41,7 @@ from core.image.tilt_detection import (
     detect_crop_tilt_angle,
 )
 from core.ml.model_manager import get_model_manager
+from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK
 from utils.cancellation import raise_if_cancelled
 from utils.exceptions import CancellationError, ImageProcessingError
 from utils.logging import log_message
@@ -125,8 +126,8 @@ def _build_outside_text_data(
     for expanded_res, raw_res in zip(
         outside_text_results, raw_outside_text_results, strict=False
     ):
-        bbox_coords, conf = expanded_res
-        raw_coords, _ = raw_res
+        bbox_coords, conf, cls_id = expanded_res
+        raw_coords, _, _ = raw_res
 
         x1, y1, x2, y2 = [int(c) for c in bbox_coords]
         bbox_tuple = (x1, y1, x2, y2)
@@ -246,6 +247,7 @@ def _build_outside_text_data(
                 "original_bbox": raw_bbox_tuple,
                 "confidence": conf,
                 "is_outside_text": True,
+                "osb_type": ("narration" if cls_id == CLASS_NARRATION_BLOCK else "sfx"),
                 "image_b64": image_b64,
                 "mime_type": mime_type,
                 "is_dark_text": original_text_colors.get(raw_bbox_tuple, True),
@@ -407,7 +409,7 @@ def _drop_small_osb_regions(
     image_area = float(img_w * img_h)
     kept_results = []
     removed_count = 0
-    for bbox, conf in outside_text_results:
+    for bbox, conf, cls_id in outside_text_results:
         x1, y1, x2, y2 = bbox
         area_ratio = ((x2 - x1) * (y2 - y1)) / max(1.0, image_area)
         if area_ratio < min_ignore:
@@ -417,7 +419,7 @@ def _drop_small_osb_regions(
                 verbose=verbose,
             )
             continue
-        kept_results.append((bbox, conf))
+        kept_results.append((bbox, conf, cls_id))
     outside_text_results = kept_results
     if removed_count:
         log_message(
@@ -451,7 +453,7 @@ def _drop_page_numbers(
     )
 
     for i, res in enumerate(outside_text_results):
-        bbox, _ = res
+        bbox = res[0]
         x1, y1, x2, y2 = [int(c) for c in bbox]
         cy = (y1 + y2) / 2
 
@@ -523,7 +525,7 @@ def _expand_osb_bboxes(
     )
     expanded_results = []
     for i, res in enumerate(outside_text_results):
-        bbox, conf = res
+        bbox, conf, cls_id = res
         x1, y1, x2, y2 = bbox
         w = x2 - x1
         h = y2 - y1
@@ -540,7 +542,9 @@ def _expand_osb_bboxes(
             expansion_mult = max(expansion_mult, tiny_expansion_mult)
 
         if expansion_mult <= 1.0:
-            expanded_results.append(([int(x1), int(y1), int(x2), int(y2)], conf))
+            expanded_results.append(
+                ([int(x1), int(y1), int(x2), int(y2)], conf, cls_id)
+            )
             continue
 
         cx = x1 + w / 2
@@ -600,9 +604,9 @@ def _expand_osb_bboxes(
                 continue
 
             if j < i:
-                ob, _ = expanded_results[j]
+                ob = expanded_results[j][0]
             else:
-                ob, _ = other_res
+                ob = other_res[0]
             obx1, oby1, obx2, oby2 = [int(c) for c in ob]
 
             obstacles.append(
@@ -642,7 +646,7 @@ def _expand_osb_bboxes(
         nx2 = max(nx2, int(x2))
         ny2 = max(ny2, int(y2))
 
-        expanded_results.append(([nx1, ny1, nx2, ny2], conf))
+        expanded_results.append(([nx1, ny1, nx2, ny2], conf, cls_id))
 
     outside_text_results = expanded_results
     return outside_text_results
@@ -696,7 +700,7 @@ def _probe_original_text_colors(
     """Map each OSB box to whether its background is dark (via 2-color K-Means)."""
     original_text_colors = {}
     for ocr_result in raw_outside_text_results:
-        bbox_coords, _ = ocr_result
+        bbox_coords = ocr_result[0]
         x1, y1, x2, y2 = [int(c) for c in bbox_coords]
         bbox_tuple = (x1, y1, x2, y2)
 
@@ -801,8 +805,8 @@ def _recover_missed_osb_text(
         covered[max(0, y0) : y1, max(0, x0) : x1] = True
     # Glyphs of found text spill past its box, so pad the box by the glyph dilation
     pad = 2 * radius
-    for bbox, _ in [*outside_text_results, *(rejected_results or [])]:
-        x0, y0, x1, y1 = (int(c) for c in bbox)
+    for res in [*outside_text_results, *(rejected_results or [])]:
+        x0, y0, x1, y1 = (int(c) for c in res[0])
         covered[max(0, y0 - pad) : y1 + pad, max(0, x0 - pad) : x1 + pad] = True
 
     groups = group_glyphs((glyph_prob > GLYPH_THRESHOLD) & ~covered)
@@ -814,17 +818,20 @@ def _recover_missed_osb_text(
         image_cv, [group.box for group in groups], confidence
     )
     for group, detections in zip(groups, near, strict=True):
-        box = verified_glyph_box(group, [d for d, _ in detections])
+        box = verified_glyph_box(group, [d for d, _, _ in detections])
         if box is not None:
-            words.append((box, max(conf for _, conf in detections)))
+            _, best_conf, best_cls = max(detections, key=lambda item: item[1])
+            words.append((box, best_conf, best_cls))
     recovered = []
-    all_detections = [d for detections in near for d, _ in detections]
-    for text in texts_sharing_detections([box for box, _ in words], all_detections):
+    all_detections = [d for detections in near for d, _, _ in detections]
+    for text in texts_sharing_detections([box for box, _, _ in words], all_detections):
         boxes = np.array([words[i][0] for i in text], dtype=np.float32)
+        best_word = max((words[i] for i in text), key=lambda item: item[1])
         recovered.append(
             (
                 np.concatenate([boxes[:, :2].min(axis=0), boxes[:, 2:].max(axis=0)]),
-                max(words[i][1] for i in text),
+                best_word[1],
+                best_word[2],
             )
         )
     log_message(

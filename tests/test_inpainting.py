@@ -54,7 +54,7 @@ def test_klein_inference_keeps_the_crop_shape(upscale_small_crops, size):
 
 
 def test_osb_groups_keep_results_aligned_after_a_degenerate_box():
-    results = [((10, 10, 10, 30), 0.9), ((100, 100, 140, 120), 0.5)]
+    results = [((10, 10, 10, 30), 0.9, 2), ((100, 100, 140, 120), 0.5, 2)]
     groups, _ = OutsideTextDetector(device=torch.device("cpu")).get_text_masks(
         "unused.png",
         image_override=Image.new("RGB", (200, 200), "white"),

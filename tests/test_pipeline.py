@@ -270,3 +270,156 @@ def test_render_outside_text_returns_none_when_all_attempts_fail():
         pipeline._render_outside_text(page, bubble, "HELLO", "1", config, sizes, [])
         is None
     )
+
+
+def test_render_osb_attempt_selects_sfx_or_narration_font_with_main_fallback(
+    monkeypatch,
+):
+    from PIL import Image
+
+    seen_font_dirs = []
+
+    def fake_render(**kwargs):
+        seen_font_dirs.append(kwargs["font_dir"])
+        return kwargs["pil_image"]
+
+    monkeypatch.setattr(pipeline, "render_text_skia", fake_render)
+    page = Image.new("RGB", (80, 80), "white")
+    attempt = (0.0, False, None)
+
+    config = _config()
+    config.rendering.font_dir = "fonts/Main"
+    config.outside_text.sfx_font_dir = "fonts/Sfx"
+    config.outside_text.narration_font_dir = "fonts/Narration"
+    sizes = pipeline._scaled_render_sizes(config, 1.0)
+
+    pipeline._render_osb_attempt(
+        page,
+        {"bbox": (10, 10, 60, 40), "is_outside_text": True, "osb_type": "sfx"},
+        "BAM",
+        "1",
+        config,
+        sizes,
+        attempt,
+    )
+    pipeline._render_osb_attempt(
+        page,
+        {"bbox": (10, 10, 60, 40), "is_outside_text": True, "osb_type": "narration"},
+        "LATER",
+        "2",
+        config,
+        sizes,
+        attempt,
+    )
+
+    # Unset SFX falls back independently to main font (not narration font)
+    config.outside_text.sfx_font_dir = None
+    pipeline._render_osb_attempt(
+        page,
+        {"bbox": (10, 10, 60, 40), "is_outside_text": True, "osb_type": "sfx"},
+        "BAM",
+        "3",
+        config,
+        sizes,
+        attempt,
+    )
+
+    # Unset narration falls back independently to main font (not SFX font)
+    config.outside_text.sfx_font_dir = "fonts/Sfx"
+    config.outside_text.narration_font_dir = None
+    pipeline._render_osb_attempt(
+        page,
+        {"bbox": (10, 10, 60, 40), "is_outside_text": True, "osb_type": "narration"},
+        "LATER",
+        "4",
+        config,
+        sizes,
+        attempt,
+    )
+
+    assert seen_font_dirs == [
+        "fonts/Sfx",
+        "fonts/Narration",
+        "fonts/Main",
+        "fonts/Main",
+    ]
+
+
+def test_generate_test_placeholders_selects_sfx_and_narration_fonts(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.text import placeholders
+
+    seen_font_dirs = []
+
+    def fake_render(**kwargs):
+        seen_font_dirs.append((kwargs["bubble_id"], kwargs["font_dir"]))
+        return SimpleNamespace(info={"font_size": 999})
+
+    monkeypatch.setattr(placeholders, "render_text_skia", fake_render)
+    config = _config()
+    config.rendering.font_dir = "fonts/Main"
+    config.outside_text.sfx_font_dir = "fonts/Sfx"
+    config.outside_text.narration_font_dir = "fonts/Narration"
+
+    bubbles = [
+        {"bbox": (0, 0, 40, 40), "is_outside_text": False},
+        {"bbox": (0, 0, 40, 40), "is_outside_text": True, "osb_type": "sfx"},
+        {"bbox": (0, 0, 40, 40), "is_outside_text": True, "osb_type": "narration"},
+    ]
+    placeholders.generate_test_placeholders(
+        bubbles, [], config, 8, 32, 10, 64, verbose=False
+    )
+
+    assert seen_font_dirs == [
+        ("1", "fonts/Main"),
+        ("2", "fonts/Sfx"),
+        ("3", "fonts/Narration"),
+    ]
+
+
+def test_cli_parses_separate_osb_sfx_and_narration_font_dirs(monkeypatch, tmp_path):
+    import sys
+
+    import main as cli_main
+
+    captured = {}
+    img = tmp_path / "page.png"
+    img.write_bytes(b"")
+    out = tmp_path / "out.png"
+
+    def fake_translate(image_path, config, output_path=None, **kwargs):
+        captured["config"] = config
+
+    monkeypatch.setattr(pipeline, "translate_and_render", fake_translate)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "main.py",
+            "--input",
+            str(img),
+            "--output",
+            str(out),
+            "--test-mode",
+            "--font-dir",
+            "fonts/Main",
+            "--osb-sfx-font-dir",
+            "fonts/Sfx",
+            "--osb-narration-font-dir",
+            "fonts/Narration",
+        ],
+    )
+    cli_main.main()
+
+    assert captured["config"].outside_text.sfx_font_dir == "fonts/Sfx"
+    assert captured["config"].outside_text.narration_font_dir == "fonts/Narration"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["main.py", "--input", str(img), "--osb-font-dir", "fonts/Old"],
+    )
+    with pytest.raises(SystemExit) as exc:
+        cli_main.main()
+    assert exc.value.code == 2

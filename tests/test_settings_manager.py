@@ -72,7 +72,62 @@ def test_reset_to_defaults_preserves_migrated_legacy_keys(tmp_path, monkeypatch)
     reset = settings_manager.reset_to_defaults()
     assert reset["spacexai_api_key"] == "xai-saved"
     assert reset["huggingface_token"] == "hf_saved"
-    assert reset["outside_text_font_pack"] == "Comicka"
+    assert reset["outside_text_sfx_font_pack"] == "Comicka"
+    assert reset["outside_text_narration_font_pack"] == "Comicka"
+
+
+def test_legacy_osb_font_migrates_to_both_sfx_and_narration_with_precedence(
+    tmp_path, monkeypatch
+):
+    config_file = tmp_path / "config.json"
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    config_file.write_text(
+        json.dumps({"outside_text_font_pack": "Comicka"}), encoding="utf-8"
+    )
+    loaded = settings_manager.get_saved_settings()
+    assert loaded["outside_text_sfx_font_pack"] == "Comicka"
+    assert loaded["outside_text_narration_font_pack"] == "Comicka"
+
+    config_file.write_text(
+        json.dumps(
+            {
+                "outside_text_font_pack": "Comicka",
+                "outside_text_sfx_font_pack": "",
+                "outside_text_narration_font_pack": "Clementine",
+            }
+        ),
+        encoding="utf-8",
+    )
+    precedence = settings_manager.get_saved_settings()
+    assert precedence["outside_text_sfx_font_pack"] == ""
+    assert precedence["outside_text_narration_font_pack"] == "Clementine"
+
+    reset = settings_manager.reset_to_defaults()
+    assert reset["outside_text_sfx_font_pack"] == ""
+    assert reset["outside_text_narration_font_pack"] == "Clementine"
+
+
+def test_map_ui_to_backend_config_resolves_sfx_narration_fonts_and_batch_fallback(
+    tmp_path,
+):
+    from ui.ui_models import UIConfigState, map_ui_to_backend_config
+
+    state = UIConfigState.from_dict(
+        {
+            "font_pack": "MainSingle",
+            "batch_font_pack": "MainBatch",
+            "outside_text_sfx_font_pack": "SfxPack",
+            "outside_text_narration_font_pack": "",
+        }
+    )
+    single_cfg = map_ui_to_backend_config(state, tmp_path, None, is_batch=False)
+    batch_cfg = map_ui_to_backend_config(state, tmp_path, None, is_batch=True)
+
+    assert single_cfg.outside_text.sfx_font_dir == str(tmp_path / "SfxPack")
+    assert single_cfg.outside_text.narration_font_dir == str(tmp_path / "MainSingle")
+    assert batch_cfg.outside_text.sfx_font_dir == str(tmp_path / "SfxPack")
+    assert batch_cfg.outside_text.narration_font_dir == str(tmp_path / "MainBatch")
 
 
 def test_canonical_config_key_order_covers_all_default_keys():

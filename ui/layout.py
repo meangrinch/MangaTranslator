@@ -344,9 +344,14 @@ def create_layout(
             else (initial_default_font if initial_default_font else None)
         )
 
-        saved_osb_font_pack = saved_settings.get("outside_text_font_pack", "")
-        if saved_osb_font_pack not in (["", *font_choices]):
-            saved_osb_font_pack = ""
+        saved_sfx_font_pack = saved_settings.get("outside_text_sfx_font_pack", "")
+        if saved_sfx_font_pack not in (["", *font_choices]):
+            saved_sfx_font_pack = ""
+        saved_narration_font_pack = saved_settings.get(
+            "outside_text_narration_font_pack", ""
+        )
+        if saved_narration_font_pack not in (["", *font_choices]):
+            saved_narration_font_pack = ""
 
         initial_provider = saved_settings.get(
             "provider", settings_manager.DEFAULT_SETTINGS["provider"]
@@ -2177,11 +2182,20 @@ def create_layout(
                                 )
 
                                 gr.Markdown("### Font Rendering")
-                                outside_text_osb_font_pack = gr.Dropdown(
-                                    value=saved_osb_font_pack,
+                                outside_text_sfx_font_pack = gr.Dropdown(
+                                    value=saved_sfx_font_pack,
                                     choices=["", *font_choices],
-                                    label="Text Font",
-                                    info="Font for rendering OSB text translations (leave empty to use main font)",
+                                    label="SFX Font",
+                                    info="Font for rendering OSB SFX translations (leave empty to use main font)",
+                                    interactive=not saved_settings.get(
+                                        "outside_text_caption_boxes_only", False
+                                    ),
+                                )
+                                outside_text_narration_font_pack = gr.Dropdown(
+                                    value=saved_narration_font_pack,
+                                    choices=["", *font_choices],
+                                    label="Narration Font",
+                                    info="Font for rendering OSB narration/caption translations (leave empty to use main font)",
                                 )
                                 outside_text_osb_max_font_size = gr.Slider(
                                     5,
@@ -2645,7 +2659,8 @@ def create_layout(
             outside_text_page_filter_margin_threshold,
             outside_text_page_filter_min_area_ratio,
             outside_text_huggingface_token,
-            outside_text_osb_font_pack,
+            outside_text_sfx_font_pack,
+            outside_text_narration_font_pack,
             outside_text_osb_max_font_size,
             outside_text_osb_min_font_size,
             outside_text_osb_use_ligatures,
@@ -2795,7 +2810,8 @@ def create_layout(
             outside_text_page_filter_margin_threshold,
             outside_text_page_filter_min_area_ratio,
             outside_text_huggingface_token,
-            outside_text_osb_font_pack,
+            outside_text_sfx_font_pack,
+            outside_text_narration_font_pack,
             outside_text_osb_max_font_size,
             outside_text_osb_min_font_size,
             outside_text_osb_use_ligatures,
@@ -2935,7 +2951,8 @@ def create_layout(
             outside_text_page_filter_margin_threshold,
             outside_text_page_filter_min_area_ratio,
             outside_text_huggingface_token,
-            outside_text_osb_font_pack,
+            outside_text_sfx_font_pack,
+            outside_text_narration_font_pack,
             outside_text_osb_max_font_size,
             outside_text_osb_min_font_size,
             outside_text_osb_use_ligatures,
@@ -3516,6 +3533,16 @@ def create_layout(
                 queue=False,
             )
 
+        def _update_sfx_font_interactivity(text_free_only: bool):
+            return gr.update(interactive=not text_free_only)
+
+        outside_text_osb_text_free_only.change(
+            fn=_update_sfx_font_interactivity,
+            inputs=[outside_text_osb_text_free_only],
+            outputs=[outside_text_sfx_font_pack],
+            queue=False,
+        )
+
         def _update_preserve_art_interactivity(text_segmentation: bool, method: str):
             return _preserve_art_update(method, text_segmentation)
 
@@ -3760,7 +3787,8 @@ def create_layout(
         refresh_outputs = [
             font_dropdown,
             batch_font_dropdown,
-            outside_text_osb_font_pack,
+            outside_text_sfx_font_pack,
+            outside_text_narration_font_pack,
         ]
         refresh_resources_button.click(
             fn=functools.partial(

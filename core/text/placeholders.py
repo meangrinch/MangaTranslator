@@ -2,7 +2,7 @@ from typing import Any
 
 from PIL import Image
 
-from core.config import MangaTranslatorConfig, RenderingConfig
+from core.config import MangaTranslatorConfig, RenderingConfig, resolve_osb_font_dir
 from core.text.text_renderer import render_text_skia
 from utils.exceptions import FontError, RenderingError
 from utils.logging import log_message
@@ -116,8 +116,8 @@ def generate_test_placeholders(
         ]
 
         font_dir = (
-            config.outside_text.font_dir
-            if is_outside_text and config.outside_text.font_dir
+            resolve_osb_font_dir(bubble, config)
+            if is_outside_text
             else config.rendering.font_dir
         )
 

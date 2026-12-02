@@ -63,7 +63,7 @@ ML 모델을 활용하여 일본 만화, 웹툰(Manhwa), 중국 만화(Manhua), 
 - **Web UI:** 이미지를 Translator/Batch 탭에 업로드하고 Translate를 클릭합니다.
 - **CLI:**
   ```bash
-  python main.py --input "path/to/page.jpg" --input-language "Japanese" --output-language "English" --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> --osb-font-dir "fonts/Comicka" --hf-token <...>
+  python main.py --input "path/to/page.jpg" --input-language "Japanese" --output-language "English" --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka" --hf-token <...>
   ```
 
 *추가 예시는 [CLI](CLI.md)를 참조하세요.*

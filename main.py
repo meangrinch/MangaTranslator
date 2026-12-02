@@ -908,10 +908,16 @@ def main():
         help="Seed for reproducible inpainting (-1 = random)",
     )
     parser.add_argument(
-        "--osb-font-dir",
+        "--osb-sfx-font-dir",
         type=str,
         default=None,
-        help="Font pack directory for OSB text rendering (default: use main font)",
+        help="Font pack directory for OSB SFX text rendering (default: use main font)",
+    )
+    parser.add_argument(
+        "--osb-narration-font-dir",
+        type=str,
+        default=None,
+        help="Font pack directory for OSB narration text rendering (default: use main font)",
     )
     parser.add_argument(
         "--osb-max-font-size",
@@ -1389,7 +1395,8 @@ def main():
             caption_boxes_only=args.osb_caption_boxes_only,
             recover_missed_text=args.osb_recover_missed_text,
             seed=args.osb_seed,
-            font_dir=args.osb_font_dir,
+            sfx_font_dir=args.osb_sfx_font_dir,
+            narration_font_dir=args.osb_narration_font_dir,
             max_font_size=args.osb_max_font_size,
             min_font_size=args.osb_min_font_size,
             use_ligatures=args.osb_use_ligatures,

@@ -320,24 +320,38 @@ def refresh_models_and_fonts(fonts_base_dir: Path):
         )
         batch_font_result = gr.update(choices=font_packs, value=selected_batch_font_val)
 
-        current_osb_font = saved_settings.get("outside_text_font_pack")
         osb_choices = ["", *font_packs]
-        selected_osb_font_val = (
-            current_osb_font if current_osb_font in osb_choices else ""
+        current_sfx_font = saved_settings.get("outside_text_sfx_font_pack")
+        selected_sfx_font_val = (
+            current_sfx_font if current_sfx_font in osb_choices else ""
         )
-        osb_font_result = gr.update(choices=osb_choices, value=selected_osb_font_val)
+        sfx_font_result = gr.update(choices=osb_choices, value=selected_sfx_font_val)
+
+        current_narration_font = saved_settings.get("outside_text_narration_font_pack")
+        selected_narration_font_val = (
+            current_narration_font if current_narration_font in osb_choices else ""
+        )
+        narration_font_result = gr.update(
+            choices=osb_choices, value=selected_narration_font_val
+        )
 
         font_count = len(font_packs)
         font_text = "1 font pack" if font_count == 1 else f"{font_count} font packs"
         gr.Info(f"Found {font_text}")
 
-        return single_font_result, batch_font_result, osb_font_result
+        return (
+            single_font_result,
+            batch_font_result,
+            sfx_font_result,
+            narration_font_result,
+        )
     except Exception as e:
         gr.Warning(f"Error refreshing resources: {e!s}")
         font_packs, _ = get_available_font_packs(fonts_base_dir)
         return (
             gr.update(choices=font_packs),
             gr.update(choices=font_packs),
+            gr.update(choices=["", *font_packs]),
             gr.update(choices=["", *font_packs]),
         )
 

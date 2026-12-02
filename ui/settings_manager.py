@@ -296,7 +296,8 @@ DEFAULT_SETTINGS = {
     "outside_text_render_expansion_tiny_multiplier": 1.0,
     "outside_text_render_expansion_aspect_ratio_threshold": 0.4,
     "outside_text_render_expansion_area_ratio_threshold": 0.005,
-    "outside_text_font_pack": "",
+    "outside_text_sfx_font_pack": "",
+    "outside_text_narration_font_pack": "",
     "outside_text_max_font_size": 64,
     "outside_text_min_font_size": 10,
     "outside_text_use_ligatures": False,
@@ -370,7 +371,6 @@ LEGACY_KEY_MIGRATIONS: dict[str, str] = {
     "outside_text_page_filter_min_area_ratio": (
         "outside_text_page_filter_max_area_ratio"
     ),
-    "outside_text_osb_font_pack": "outside_text_font_pack",
     "outside_text_osb_max_font_size": "outside_text_max_font_size",
     "outside_text_osb_min_font_size": "outside_text_min_font_size",
     "outside_text_osb_use_ligatures": "outside_text_use_ligatures",
@@ -523,7 +523,8 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "outside_text_render_expansion_aspect_ratio_threshold",
     "outside_text_render_expansion_area_ratio_threshold",
     "outside_text_text_box_proximity_ratio",
-    "outside_text_font_pack",
+    "outside_text_sfx_font_pack",
+    "outside_text_narration_font_pack",
     "outside_text_max_font_size",
     "outside_text_min_font_size",
     "outside_text_use_ligatures",
@@ -832,6 +833,26 @@ def get_saved_settings() -> dict[str, Any]:
                     ):
                         settings[new_key] = saved_config[old_key]
 
+                # Fan out legacy single OSB font key to both SFX and Narration keys
+                # whenever the individual key is absent.
+                legacy_osb_font = None
+                has_legacy_osb_font = False
+                for old_font_key in (
+                    "outside_text_font_pack",
+                    "outside_text_osb_font_pack",
+                ):
+                    if old_font_key in saved_config:
+                        legacy_osb_font = saved_config[old_font_key]
+                        has_legacy_osb_font = True
+                        break
+                if has_legacy_osb_font:
+                    for new_font_key in (
+                        "outside_text_sfx_font_pack",
+                        "outside_text_narration_font_pack",
+                    ):
+                        if new_font_key not in saved_config:
+                            settings[new_font_key] = legacy_osb_font
+
                 # 3) provider_models: move key 'Gemini' -> 'Google', 'xAI' -> 'SpaceXAI'
                 pm = settings.get("provider_models") or {}
                 if isinstance(pm, dict) and "Gemini" in pm:
@@ -971,12 +992,24 @@ def reset_to_defaults() -> dict[str, Any]:
             settings["font_pack"] = current_saved["font_pack"]
         if "batch_font_pack" in current_saved:
             settings["batch_font_pack"] = current_saved["batch_font_pack"]
-        if "outside_text_font_pack" in current_saved:
-            settings["outside_text_font_pack"] = current_saved["outside_text_font_pack"]
-        elif "outside_text_osb_font_pack" in current_saved:
-            settings["outside_text_font_pack"] = current_saved[
-                "outside_text_osb_font_pack"
-            ]
+        legacy_osb_font = None
+        has_legacy_osb_font = False
+        for old_font_key in (
+            "outside_text_font_pack",
+            "outside_text_osb_font_pack",
+        ):
+            if old_font_key in current_saved:
+                legacy_osb_font = current_saved[old_font_key]
+                has_legacy_osb_font = True
+                break
+        for new_font_key in (
+            "outside_text_sfx_font_pack",
+            "outside_text_narration_font_pack",
+        ):
+            if new_font_key in current_saved:
+                settings[new_font_key] = current_saved[new_font_key]
+            elif has_legacy_osb_font:
+                settings[new_font_key] = legacy_osb_font
 
         if "provider" in current_saved:
             settings["provider"] = current_saved["provider"]
