@@ -255,19 +255,30 @@ def test_osb_render_attempts_respects_auto_vertical_text_false():
     assert all(not vertical for _, vertical, _ in attempts)
 
 
-def test_render_outside_text_returns_none_when_all_attempts_fail():
+def test_render_outside_text_restores_original_patch_when_all_attempts_fail():
     from PIL import Image
 
-    page = Image.new("RGB", (60, 60), "white")
+    cleaned_page = Image.new("RGB", (60, 60), "white")
+    original_crop = Image.new("RGB", (40, 40), (12, 34, 56))
     bubble = {
         "bbox": (10, 10, 50, 50),
         "is_outside_text": True,
-        "original_crop_pil": page.crop((10, 10, 50, 50)),
+        "original_crop_pil": original_crop,
     }
     config = _config()
     sizes = pipeline._scaled_render_sizes(config, 1.0)
+    restored = pipeline._render_outside_text(
+        cleaned_page, bubble, "HELLO", "1", config, sizes, []
+    )
+    assert restored is not None
+    assert restored.getpixel((25, 25)) == (12, 34, 56)
+    assert restored.getpixel((5, 5)) == (255, 255, 255)
+
+    bubble_without_crop = {"bbox": (10, 10, 50, 50), "is_outside_text": True}
     assert (
-        pipeline._render_outside_text(page, bubble, "HELLO", "1", config, sizes, [])
+        pipeline._render_outside_text(
+            cleaned_page, bubble_without_crop, "HELLO", "1", config, sizes, []
+        )
         is None
     )
 

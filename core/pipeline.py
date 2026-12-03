@@ -1340,6 +1340,13 @@ def _render_outside_text(
                 verbose=verbose,
             )
 
+    if "original_crop_pil" in bubble:
+        log_message(
+            f"Restoring original OSB patch for {bbox}",
+            always_print=True,
+        )
+        return _paste_original_crop(image, bubble)
+
     return None
 
 
