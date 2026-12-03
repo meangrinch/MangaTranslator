@@ -218,7 +218,7 @@ DEFAULT_SETTINGS = {
     "max_font_size": 32,
     "min_font_size": 8,
     "auto_font_size": True,
-    "auto_font_size_scale": 1.0,
+    "auto_font_size_scale": 1.1,
     "line_spacing_mult": 1.0,
     "use_ligatures": False,
     "hyphenate_before_scaling": True,

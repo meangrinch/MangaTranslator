@@ -99,7 +99,7 @@ class UIRenderingSettings:
     max_font_size: int = 32
     min_font_size: int = 8
     auto_font_size: bool = True
-    auto_font_size_scale: float = 1.0
+    auto_font_size_scale: float = 1.1
     line_spacing_mult: float = 1.0
     use_ligatures: bool = False
     hyphenate_before_scaling: bool = True
@@ -663,7 +663,7 @@ class UIConfigState:
                 auto_font_size_scale=float(
                     data.get(
                         "auto_font_size_scale",
-                        defaults.get("auto_font_size_scale", 1.0),
+                        defaults.get("auto_font_size_scale", 1.1),
                     )
                 ),
                 line_spacing_mult=data.get(

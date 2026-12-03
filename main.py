@@ -510,9 +510,9 @@ def main():
     parser.add_argument(
         "--auto-font-size-scale",
         type=float,
-        default=1.0,
+        default=1.1,
         help=(
-            "Multiplier applied to the auto font size (1.0-1.5; default: 1.0). "
+            "Multiplier applied to the auto font size (1.0-1.5; default: 1.1). "
             "Only used when auto font size is enabled."
         ),
     )

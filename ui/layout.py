@@ -1560,7 +1560,7 @@ def create_layout(
                             auto_font_size_scale = gr.Slider(
                                 1.0,
                                 1.5,
-                                value=saved_settings.get("auto_font_size_scale", 1.0),
+                                value=saved_settings.get("auto_font_size_scale", 1.1),
                                 step=0.05,
                                 label="Auto Font Size Scale",
                                 info=(
