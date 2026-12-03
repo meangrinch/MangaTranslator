@@ -262,11 +262,11 @@ The items are image crops labeled `Crop 1:`, `Crop 2:`, and so on. Transcribe ea
 - **Continuous Narrative:** The items are in reading order and form one continuous scene, so translate each with its neighbors in mind. Translate meaning and intent rather than word for word.
 - **Register:** Match each speaker's voice and the register of the source: formal stays formal, crude stays crude, childish stays childish. Do not soften or intensify it.
 - **Length:** Each translation is typeset back into the space the original text occupied, so keep it about as compact as the source, and prefer the shorter of two equally good phrasings.
-- **Split Bubbles:** A sentence often runs across consecutive bubbles. Keep each fragment in its own numbered slot (never merge slots or leave one empty), and do not add ellipses at the break unless the source has them.
+- **Split Bubbles:** A sentence often runs across consecutive bubbles. Keep each fragment in its own numbered slot (never merge slots or leave one empty), and do not add ellipses, dashes, or colons at the break unless the source has them.
 - **Names & Honorifics:** Spell names and recurring terms the same way every time, following earlier pages when they are provided. Adapt or drop honorifics the way natural {output_language} would, unless the custom instructions say otherwise.{furigana_rule}
 - **Vocalizations:** Render laughs, gasps, grunts, and stutters phonetically in {output_language} spelling, keeping their length and rhythm.
 - **Pass-Through:** Return an item unchanged when it is already in {output_language} or consists only of punctuation or symbols (`!?`, `♥`, `...`).
-- **Punctuation:** Write ellipses as periods (`...`, or `......` for a long pause) and never as the `…` character, keeping their relative length. Use quotation marks only where the source has them.
+- **Punctuation:** Write ellipses as periods (`...`, or `......` for a long pause) and never as the `…` character, keeping their relative length. Use a dash (`—`) only where the source has one (`―`, `──`, `—`); otherwise join clauses with a comma or period, or rephrase. Use quotation marks only where the source has them.
 {failed_rule}"""
     )
 
@@ -1372,6 +1372,7 @@ def _build_system_prompt_hy_mt2(
         "- Give exactly one translation per number. Never merge, skip, or reorder items.",
         f"- Sound effects: write a {output_language} sound word wrapped in double asterisks{sfx_example}. Everything else is plain text.",
         "- Write an ellipsis as three periods with no spaces (`...`).",
+        "- Use a dash (`—`) only where the source has one. Otherwise use a comma or period.",
         "- An item that is only punctuation or symbols (`...`, `!?`, `♥`) stays unchanged.",
         "- An item marked `[OCR FAILED]` stays `[OCR FAILED]`.",
     ]
