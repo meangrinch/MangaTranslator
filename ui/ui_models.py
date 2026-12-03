@@ -130,9 +130,7 @@ class UIOutsideTextSettings:
     """UI state for outside speech bubble text removal settings."""
 
     enabled: bool = True
-    enable_page_number_filtering: bool = False
-    page_filter_margin_threshold: float = 0.1
-    page_filter_max_area_ratio: float = 0.05
+    enable_false_positive_filtering: bool = True
     min_area_ignore_ratio: float = 0.0
     seed: int = 1  # -1 = random
     # flux_klein_9b, flux_klein_4b, flux_kontext, flux3_klein, fibo2_edit_turbo,
@@ -340,9 +338,7 @@ class UIConfigState:
             "outside_text_confidence": self.outside_text.confidence,
             "outside_text_caption_boxes_only": self.outside_text.caption_boxes_only,
             "outside_text_recover_missed_text": self.outside_text.recover_missed_text,
-            "outside_text_enable_page_number_filtering": self.outside_text.enable_page_number_filtering,
-            "outside_text_page_filter_margin_threshold": self.outside_text.page_filter_margin_threshold,
-            "outside_text_page_filter_max_area_ratio": self.outside_text.page_filter_max_area_ratio,
+            "outside_text_enable_false_positive_filtering": self.outside_text.enable_false_positive_filtering,
             "outside_text_min_area_ignore_ratio": self.outside_text.min_area_ignore_ratio,
             "outside_text_sfx_font_pack": self.outside_text.sfx_font_dir,
             "outside_text_narration_font_pack": self.outside_text.narration_font_dir,
@@ -473,17 +469,9 @@ class UIConfigState:
                     "outside_text_enabled",
                     defaults.get("outside_text_enabled", True),
                 ),
-                enable_page_number_filtering=data.get(
-                    "outside_text_enable_page_number_filtering",
-                    defaults.get("outside_text_enable_page_number_filtering", False),
-                ),
-                page_filter_margin_threshold=data.get(
-                    "outside_text_page_filter_margin_threshold",
-                    defaults.get("outside_text_page_filter_margin_threshold", 0.1),
-                ),
-                page_filter_max_area_ratio=data.get(
-                    "outside_text_page_filter_max_area_ratio",
-                    defaults.get("outside_text_page_filter_max_area_ratio", 0.05),
+                enable_false_positive_filtering=data.get(
+                    "outside_text_enable_false_positive_filtering",
+                    defaults.get("outside_text_enable_false_positive_filtering", True),
                 ),
                 min_area_ignore_ratio=data.get(
                     "outside_text_min_area_ignore_ratio",
@@ -969,9 +957,7 @@ def map_ui_to_backend_config(
 
     outside_text_cfg = OutsideTextConfig(
         enabled=ui_state.outside_text.enabled,
-        enable_page_number_filtering=ui_state.outside_text.enable_page_number_filtering,
-        page_filter_margin_threshold=ui_state.outside_text.page_filter_margin_threshold,
-        page_filter_max_area_ratio=ui_state.outside_text.page_filter_max_area_ratio,
+        enable_false_positive_filtering=ui_state.outside_text.enable_false_positive_filtering,
         min_area_ignore_ratio=ui_state.outside_text.min_area_ignore_ratio,
         seed=ui_state.outside_text.seed,
         inpainting_method=ui_state.outside_text.inpainting_method,

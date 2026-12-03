@@ -588,6 +588,7 @@ def test_detect_outside_text_propagates_layout_model_errors(monkeypatch):
         ("extract_text_with_manga_ocr", "get_manga_ocr"),
         ("extract_text_with_paddle_ocr_vl", "get_paddle_ocr_vl"),
         ("extract_text_with_hayai_ocr", "get_hayai_ocr"),
+        ("score_crops_with_hayai_ocr", "get_hayai_ocr"),
         ("extract_text_with_baberu_ocr", "get_baberu_ocr"),
     ],
 )
@@ -605,3 +606,68 @@ def test_local_ocr_extractors_propagate_model_load_errors(
     extractor = getattr(ocr, fn_name)
     with pytest.raises(RuntimeError, match="ocr weights missing"):
         extractor([Image.new("RGB", (32, 32), "white")])
+
+
+def test_score_crops_with_hayai_ocr_computes_eos_prob_and_entropy(monkeypatch):
+    import math
+    import torch
+
+    from core.image.ocr_detection import HayaiOcrScore, score_crops_with_hayai_ocr
+
+    class FakeProcessor:
+        def __call__(self, images, max_num_patches, return_tensors):
+            return {
+                "pixel_values": torch.zeros((1, 4, 3)),
+                "pixel_attention_mask": torch.ones((1, 4), dtype=torch.long),
+                "spatial_shapes": torch.tensor([[2, 2]], dtype=torch.long),
+            }
+
+    class FakeTokenizer:
+        bos_token_id = 1
+        eos_token_id = 2
+
+        def encode(self, text, add_special_tokens=False):
+            return [3] if text else []
+
+    class FakeModel:
+        device = torch.device("cpu")
+
+        def __init__(self):
+            self._calls = 0
+
+        def generate(self, **kwargs):
+            self._calls += 1
+            if self._calls == 1:
+                return ["  お は よ う  "]
+            if self._calls == 2:
+                return [""]
+            raise RuntimeError("crop boom")
+
+        def forward(self, text_token_ids, **kwargs):
+            seq_len = text_token_ids.shape[1]
+            # Vocab size 4: uniform logits -> p=0.25 for every token, entropy=ln(4)
+            return torch.zeros((1, seq_len, 4), dtype=torch.float32)
+
+    fake_tuple = (FakeProcessor(), FakeTokenizer(), FakeModel())
+    monkeypatch.setattr(
+        ocr,
+        "get_model_manager",
+        lambda: SimpleNamespace(get_hayai_ocr=lambda verbose=False: fake_tuple),
+    )
+
+    img = Image.new("RGB", (32, 32), "white")
+    scores = score_crops_with_hayai_ocr([img, img, img, None])
+
+    assert len(scores) == 4
+    assert isinstance(scores[0], HayaiOcrScore)
+    assert scores[0].text == "おはよう"
+    assert scores[0].step0_eos_prob == pytest.approx(0.25)
+    assert scores[0].mean_entropy == pytest.approx(math.log(4))
+
+    assert isinstance(scores[1], HayaiOcrScore)
+    assert scores[1].text == ""
+    assert scores[1].step0_eos_prob == pytest.approx(0.25)
+    assert scores[1].mean_entropy == pytest.approx(math.log(4))
+
+    assert scores[2] is None
+    assert scores[3] is None

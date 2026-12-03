@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 import core.image.page_glyph_map as pgm
 import core.outside_text_processor as otp
 from core.config import MangaTranslatorConfig
+from core.image.ocr_detection import HayaiOcrScore
 from core.image.page_glyph_map import PageGlyphMap
 from core.image.tilt_detection import detect_crop_tilt_angle
 
@@ -139,6 +140,11 @@ def patched(monkeypatch):
         monkeypatch.setattr(otp, "get_model_manager", lambda: manager)
         monkeypatch.setattr(pgm, "get_model_manager", lambda: manager)
         monkeypatch.setattr(pgm, "predict_text_probability", predict)
+        monkeypatch.setattr(
+            otp,
+            "score_crops_with_hayai_ocr",
+            lambda crops, verbose=False: [HayaiOcrScore("TEXT", 0.0, 0.1) for _ in crops],
+        )
         return windows
 
     return setup

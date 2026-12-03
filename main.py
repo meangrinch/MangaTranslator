@@ -1041,29 +1041,15 @@ def main():
     )
     parser.set_defaults(osb_recover_missed_text=True)
     parser.add_argument(
-        "--osb-filter-page-numbers",
-        action="store_true",
+        "--osb-no-filter-false-positives",
+        dest="osb_filter_false_positives",
+        action="store_false",
         help=(
-            "Filter probable page numbers near margins using manga-ocr (slightly slower and may detect false positives)"
+            "Don't use Hayai OCR to filter out art false positives, non-text symbols, "
+            "and margin page numbers from OSB detections"
         ),
     )
-    parser.add_argument(
-        "--osb-page-filter-margin",
-        type=float,
-        default=0.1,
-        help=(
-            "Margin ratio (0-0.3) for page-number filtering; only used when page-number filtering is enabled"
-        ),
-    )
-    parser.add_argument(
-        "--osb-page-filter-max-area",
-        type=float,
-        default=0.05,
-        help=(
-            "Maximum area ratio (0-0.2) to treat detection as a potential page number; "
-            "only used when page-number filtering is enabled"
-        ),
-    )
+    parser.set_defaults(osb_filter_false_positives=True)
     parser.add_argument(
         "--osb-min-area-ignore-ratio",
         type=float,
@@ -1374,9 +1360,7 @@ def main():
         ),
         outside_text=OutsideTextConfig(
             enabled=args.osb_enable,
-            enable_page_number_filtering=args.osb_filter_page_numbers,
-            page_filter_margin_threshold=args.osb_page_filter_margin,
-            page_filter_max_area_ratio=args.osb_page_filter_max_area,
+            enable_false_positive_filtering=args.osb_filter_false_positives,
             min_area_ignore_ratio=args.osb_min_area_ignore_ratio,
             inpainting_method=args.osb_inpainting_method,
             inpainting_backend=args.osb_inpainting_backend,

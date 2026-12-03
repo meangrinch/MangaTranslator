@@ -34,7 +34,11 @@ from core.image.image_utils import (
     resize_lanczos_antiring,
 )
 from core.image.inpainting import make_flux_inpainter
-from core.image.ocr_detection import OutsideTextDetector, extract_text_with_manga_ocr
+from core.image.ocr_detection import (
+    HayaiOcrScore,
+    OutsideTextDetector,
+    score_crops_with_hayai_ocr,
+)
 from core.image.page_glyph_map import PageGlyphMap
 from core.image.tilt_detection import (
     compute_effective_tilt_angle,
@@ -72,6 +76,12 @@ OSB_RECOVERY_REFERENCE_CONFIDENCE = 0.35
 # Drop mid/low-confidence OSB detections where SAM-TS-L sees no text at all
 OSB_ZERO_GLYPH_MAX_CONF = 0.60
 OSB_ZERO_GLYPH_MAX_PROB = 0.30
+# Hayai OCR false-positive filtering thresholds, tuned on 289 OSB detections across
+# 100 manga/manhwa/comic pages (10/12 art FPs dropped, 0/277 real texts dropped)
+OSB_FP_SCORE_THRESHOLD = 0.0032
+OSB_FP_MIN_ENTROPY = 3.0
+OSB_PAGE_NUMBER_MARGIN_RATIO = 0.10
+OSB_PAGE_NUMBER_MAX_AREA_RATIO = 0.05
 
 
 def _composites_glyphs(config: MangaTranslatorConfig) -> bool:
@@ -397,7 +407,6 @@ def _outlined_glyph_components(
 
 def _is_page_number(text: str) -> bool:
     """Match digits, "Page 20", "p. 20", "- 20 -", etc."""
-    # manga-ocr returns full-width characters; NFKC folds them to ASCII
     text = unicodedata.normalize("NFKC", text)
     return bool(
         re.match(
@@ -406,6 +415,40 @@ def _is_page_number(text: str) -> bool:
             re.IGNORECASE,
         )
     )
+
+
+def _has_readable_osb_text(text: str) -> bool:
+    """True if OCR text has a letter/number or standalone !/? reaction punctuation."""
+    normalized = unicodedata.normalize("NFKC", text)
+    for ch in normalized:
+        if unicodedata.category(ch)[0] in ("L", "N") or ch in ("!", "?"):
+            return True
+    return False
+
+
+def _is_false_positive_ocr_result(
+    score: HayaiOcrScore | None, bbox, img_w: int, img_h: int
+) -> str | None:
+    """Return a drop reason if Hayai OCR marks a detection as a false positive, else None."""
+    if score is None:
+        return None
+    if not _has_readable_osb_text(score.text):
+        return "no readable text"
+
+    x1, y1, x2, y2 = (int(c) for c in bbox)
+    cy = (y1 + y2) / 2.0
+    is_in_margin = (cy < img_h * OSB_PAGE_NUMBER_MARGIN_RATIO) or (
+        cy > img_h * (1.0 - OSB_PAGE_NUMBER_MARGIN_RATIO)
+    )
+    area = max(0, x2 - x1) * max(0, y2 - y1)
+    is_small = area < (img_w * img_h * OSB_PAGE_NUMBER_MAX_AREA_RATIO)
+    if is_in_margin and is_small and _is_page_number(score.text):
+        return "page number"
+
+    fp_score = score.step0_eos_prob * score.mean_entropy
+    if fp_score >= OSB_FP_SCORE_THRESHOLD and score.mean_entropy >= OSB_FP_MIN_ENTROPY:
+        return f"uncertain OCR (score={fp_score:.4f}, entropy={score.mean_entropy:.2f})"
+    return None
 
 
 def _drop_small_osb_regions(
@@ -436,67 +479,59 @@ def _drop_small_osb_regions(
     return outside_text_results
 
 
-def _drop_page_numbers(
+def _drop_false_positive_osb_regions(
     pil_image: Image.Image,
     outside_text_results: list,
-    config: MangaTranslatorConfig,
     img_w: int,
     img_h: int,
     verbose: bool,
 ) -> list:
-    """Drop OSB detections that OCR as page numbers.
-
-    Only small detections in the top/bottom margin are OCR'd."""
-    suspicious_crops = []
-    suspicious_indices = []
-    safe_results = []
-
-    margin_threshold = max(
-        0.0, min(0.3, config.outside_text.page_filter_margin_threshold)
-    )
-    max_area_threshold = max(
-        0.0, min(0.2, config.outside_text.page_filter_max_area_ratio)
-    )
+    """Drop OSB detections that Hayai OCR scores as art, non-text symbols, or page numbers."""
+    crops = []
+    crop_indices = []
+    kept_results = []
 
     for i, res in enumerate(outside_text_results):
-        bbox = res[0]
-        x1, y1, x2, y2 = [int(c) for c in bbox]
-        cy = (y1 + y2) / 2
+        x1, y1, x2, y2 = (int(c) for c in res[0])
+        x1 = max(0, min(img_w, x1))
+        y1 = max(0, min(img_h, y1))
+        x2 = max(0, min(img_w, x2))
+        y2 = max(0, min(img_h, y2))
+        if x2 <= x1 or y2 <= y1:
+            continue
+        crops.append(pil_image.crop((x1, y1, x2, y2)))
+        crop_indices.append(i)
 
-        is_in_margin = (cy < img_h * margin_threshold) or (
-            cy > img_h * (1 - margin_threshold)
-        )
+    if not crops:
+        return []
 
-        area = (x2 - x1) * (y2 - y1)
-        is_small = area < (img_w * img_h * max_area_threshold)
+    log_message(
+        f"Checking {len(crops)} OSB region(s) for false positives with Hayai OCR...",
+        verbose=verbose,
+    )
+    scores = score_crops_with_hayai_ocr(crops, verbose=verbose)
 
-        if is_in_margin and is_small:
-            suspicious_crops.append(pil_image.crop((x1, y1, x2, y2)))
-            suspicious_indices.append(i)
+    dropped = 0
+    for idx, score in zip(crop_indices, scores, strict=True):
+        res = outside_text_results[idx]
+        reason = _is_false_positive_ocr_result(score, res[0], img_w, img_h)
+        if reason is None:
+            kept_results.append(res)
         else:
-            safe_results.append(res)
+            dropped += 1
+            text_preview = score.text if score is not None else ""
+            log_message(
+                f"Filtered out OSB false positive ({reason}): '{text_preview}'",
+                verbose=verbose,
+            )
 
-    if suspicious_crops:
+    if dropped:
         log_message(
-            f"Verifying {len(suspicious_crops)} suspicious OSB regions with OCR...",
+            f"Filtered out {dropped} OSB false positive(s); "
+            f"{len(kept_results)} remaining",
             verbose=verbose,
         )
-        suspicious_texts = extract_text_with_manga_ocr(
-            suspicious_crops, verbose=verbose
-        )
-
-        for i, text in enumerate(suspicious_texts):
-            if not _is_page_number(text):
-                safe_results.append(outside_text_results[suspicious_indices[i]])
-            else:
-                log_message(f"Filtered out page number: '{text}'", verbose=verbose)
-
-        outside_text_results = safe_results
-        log_message(
-            f"Remaining OSB regions after filtering: {len(outside_text_results)}",
-            verbose=verbose,
-        )
-    return outside_text_results
+    return kept_results
 
 
 def _expand_osb_bboxes(
@@ -721,17 +756,21 @@ def _probe_original_text_colors(
         if len(pixels) >= 8:
             pixels = pixels[::4]
 
-        kmeans = KMeans(n_clusters=2, random_state=42, n_init=1)
-        kmeans.fit(pixels)
+        if (pixels == pixels[0]).all():
+            # A uniform crop has only one color; KMeans can't split it into two
+            bg_color_rgb = pixels[0].astype(np.float64)
+        else:
+            kmeans = KMeans(n_clusters=2, random_state=42, n_init=1)
+            kmeans.fit(pixels)
 
-        labels = kmeans.labels_
-        centers = kmeans.cluster_centers_
+            labels = kmeans.labels_
+            centers = kmeans.cluster_centers_
 
-        unique, counts = np.unique(labels, return_counts=True)
-        dominant_cluster_idx = unique[np.argmax(counts)]
+            unique, counts = np.unique(labels, return_counts=True)
+            dominant_cluster_idx = unique[np.argmax(counts)]
 
-        # Dominant cluster is usually the background (text pixels are sparse)
-        bg_color_rgb = centers[dominant_cluster_idx]
+            # Dominant cluster is usually the background (text pixels are sparse)
+            bg_color_rgb = centers[dominant_cluster_idx]
         # Use proper luminance calculation (ITU-R BT.601)
         bg_brightness = (
             0.299 * bg_color_rgb[0] + 0.587 * bg_color_rgb[1] + 0.114 * bg_color_rgb[2]
@@ -1201,10 +1240,16 @@ def prepare_outside_text_work(
             )
             return None
 
-    if config.outside_text.enable_page_number_filtering and outside_text_results:
-        outside_text_results = _drop_page_numbers(
-            pil_image, outside_text_results, config, img_w, img_h, verbose
+    if config.outside_text.enable_false_positive_filtering and outside_text_results:
+        outside_text_results = _drop_false_positive_osb_regions(
+            pil_image, outside_text_results, img_w, img_h, verbose
         )
+        if not outside_text_results:
+            log_message(
+                "No outside text regions remaining after false-positive filter",
+                verbose=verbose,
+            )
+            return None
 
     raw_outside_text_results = outside_text_results.copy()
 

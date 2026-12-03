@@ -54,7 +54,7 @@ def test_clamp_settings_config_object():
     config.output.image_upscale_factor = 20.0
     config.preprocessing.upscale_factor = 0.1
     config.outside_text.inpainting_steps = 99
-    config.outside_text.page_filter_max_area_ratio = 0.5
+    config.outside_text.min_area_ignore_ratio = 0.5
     config.outside_text.line_spacing_mult = 5.0
 
     assert clamp_settings(config) is config
@@ -65,7 +65,7 @@ def test_clamp_settings_config_object():
     assert config.output.image_upscale_factor == 8.0
     assert config.preprocessing.upscale_factor == 1.0
     assert config.outside_text.inpainting_steps == 30
-    assert config.outside_text.page_filter_max_area_ratio == 0.2
+    assert config.outside_text.min_area_ignore_ratio == 0.05
     assert config.outside_text.line_spacing_mult == 2.0
     assert config.parallel_requests == 20
 

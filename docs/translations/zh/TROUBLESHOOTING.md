@@ -94,8 +94,10 @@
 
 - **未检测到 OSB 文本：**
   - 降低“OSB 文本检测置信度 (OSB Text Detection Confidence)”
+  - 如果有效的艺术字被过滤掉，可禁用“过滤误检 (Filter False Positives)”
 
 - **画面被擦除，或非文本内容被当作 OSB 文本翻译：**
+  - 确保启用了“过滤误检 (Filter False Positives)”
   - 提高“OSB 文本检测置信度 (OSB Text Detection Confidence)”
   - 禁用“找回遗漏文本 (Recover Missed Text)”
 

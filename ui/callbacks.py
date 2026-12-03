@@ -184,9 +184,7 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         text_segmentation_val,
         outside_text_osb_recover_missed_text_val,
         outside_text_min_area_ignore_ratio_percent_val,
-        outside_text_enable_page_number_filtering_val,
-        outside_text_page_filter_margin_threshold_val,
-        outside_text_page_filter_min_area_ratio_val,
+        outside_text_enable_false_positive_filtering_val,
         outside_text_huggingface_token_val,
         outside_text_sfx_font_pack_val,
         outside_text_narration_font_pack_val,
@@ -288,13 +286,7 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             recover_missed_text=bool(outside_text_osb_recover_missed_text_val),
             min_area_ignore_ratio=float(outside_text_min_area_ignore_ratio_percent_val)
             / 100.0,
-            enable_page_number_filtering=outside_text_enable_page_number_filtering_val,
-            page_filter_margin_threshold=float(
-                outside_text_page_filter_margin_threshold_val
-            ),
-            page_filter_max_area_ratio=float(
-                outside_text_page_filter_min_area_ratio_val
-            ),
+            enable_false_positive_filtering=outside_text_enable_false_positive_filtering_val,
             sfx_font_dir=outside_text_sfx_font_pack_val,
             narration_font_dir=outside_text_narration_font_pack_val,
             max_font_size=int(outside_text_osb_max_font_size_val),
@@ -1224,9 +1216,7 @@ def handle_save_config_click(*args: Any) -> str:
         text_segmentation_val,
         outside_text_osb_recover_missed_text_val,
         outside_text_min_area_ignore_ratio_percent_val,
-        outside_text_enable_page_number_filtering_val,
-        outside_text_page_filter_margin_threshold_val,
-        outside_text_page_filter_min_area_ratio_val,
+        outside_text_enable_false_positive_filtering_val,
         outside_text_huggingface_token_val,
         outside_text_sfx_font_pack_val,
         outside_text_narration_font_pack_val,
@@ -1305,13 +1295,7 @@ def handle_save_config_click(*args: Any) -> str:
             recover_missed_text=bool(outside_text_osb_recover_missed_text_val),
             min_area_ignore_ratio=float(outside_text_min_area_ignore_ratio_percent_val)
             / 100.0,
-            enable_page_number_filtering=outside_text_enable_page_number_filtering_val,
-            page_filter_margin_threshold=float(
-                outside_text_page_filter_margin_threshold_val
-            ),
-            page_filter_max_area_ratio=float(
-                outside_text_page_filter_min_area_ratio_val
-            ),
+            enable_false_positive_filtering=outside_text_enable_false_positive_filtering_val,
             sfx_font_dir=outside_text_sfx_font_pack_val,
             narration_font_dir=outside_text_narration_font_pack_val,
             max_font_size=int(outside_text_osb_max_font_size_val),
@@ -1833,15 +1817,7 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
         default_ui_state.cleaning.text_segmentation,
         default_ui_state.outside_text.recover_missed_text,
         default_ui_state.outside_text.min_area_ignore_ratio * 100.0,
-        gr.update(value=default_ui_state.outside_text.enable_page_number_filtering),
-        gr.update(
-            value=default_ui_state.outside_text.page_filter_margin_threshold,
-            interactive=default_ui_state.outside_text.enable_page_number_filtering,
-        ),
-        gr.update(
-            value=default_ui_state.outside_text.page_filter_max_area_ratio,
-            interactive=default_ui_state.outside_text.enable_page_number_filtering,
-        ),
+        gr.update(value=default_ui_state.outside_text.enable_false_positive_filtering),
         default_ui_state.general.huggingface_token,
         gr.update(
             value=default_ui_state.outside_text.sfx_font_dir,

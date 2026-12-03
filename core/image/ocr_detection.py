@@ -2,10 +2,12 @@ import os
 import re
 import unicodedata
 from collections.abc import Callable
+from typing import NamedTuple
 
 import cv2
 import numpy as np
 import torch
+import torch.nn.functional as F
 from PIL import Image
 
 from core.caching import get_cache
@@ -1322,6 +1324,101 @@ def extract_text_with_hayai_ocr(
             extracted_texts.append("[OCR FAILED]")
 
     return extracted_texts
+
+
+class HayaiOcrScore(NamedTuple):
+    """Hayai OCR transcription paired with step-0 EOS probability and token entropy."""
+
+    text: str
+    step0_eos_prob: float
+    mean_entropy: float
+
+
+def score_crops_with_hayai_ocr(
+    images: list[Image.Image], verbose: bool = False
+) -> list[HayaiOcrScore | None]:
+    """Transcribe crops with Hayai OCR v2.5 Nova and score decoder uncertainty.
+
+    Returns one ``HayaiOcrScore`` per image, or ``None`` for any crop that fails
+    so callers can fail open without dropping real detections.
+    """
+    if not images:
+        return []
+
+    model_manager = get_model_manager()
+    image_processor, tokenizer, model = model_manager.get_hayai_ocr(verbose=verbose)
+    bos_id = tokenizer.bos_token_id or 1
+    eos_id = tokenizer.eos_token_id or 2
+
+    scores: list[HayaiOcrScore | None] = []
+    for i, img in enumerate(images):
+        try:
+            if img is None:
+                log_message(
+                    f"Image {i + 1} is None (decode failure), skipping",
+                    always_print=True,
+                )
+                scores.append(None)
+                continue
+
+            rgb_img = img.convert("RGB") if img.mode != "RGB" else img
+            processed = image_processor(
+                images=[rgb_img],
+                max_num_patches=512,
+                return_tensors="pt",
+            )
+            pixel_values = processed["pixel_values"].to(model.device)
+            pixel_attention_mask = processed["pixel_attention_mask"].to(model.device)
+            spatial_shapes = processed["spatial_shapes"].to(model.device)
+
+            with torch.inference_mode():
+                outputs = model.generate(
+                    pixel_values=pixel_values,
+                    pixel_attention_mask=pixel_attention_mask,
+                    spatial_shapes=spatial_shapes,
+                    tokenizer=tokenizer,
+                    max_new_tokens=32,
+                )
+                raw_text = outputs[0] if outputs else ""
+                gen_ids = (
+                    tokenizer.encode(raw_text, add_special_tokens=False)
+                    if raw_text
+                    else []
+                )
+                # Teacher-force BOS + generated tokens to read step-0 EOS prob and per-token entropy
+                text_token_ids = torch.tensor(
+                    [[bos_id] + gen_ids], dtype=torch.long, device=model.device
+                )
+                logits = model.forward(
+                    pixel_values=pixel_values,
+                    pixel_attention_mask=pixel_attention_mask,
+                    spatial_shapes=spatial_shapes,
+                    text_token_ids=text_token_ids,
+                )[0].float()
+
+                probs = F.softmax(logits, dim=-1)
+                log_probs = F.log_softmax(logits, dim=-1)
+                step_entropies = -(probs * log_probs).sum(dim=-1)
+
+                step0_eos_prob = float(probs[0, eos_id].item())
+                if gen_ids:
+                    mean_entropy = float(step_entropies[: len(gen_ids)].mean().item())
+                else:
+                    mean_entropy = float(step_entropies[0].item())
+
+            norm_text = _normalize_hayai_ocr_text(raw_text) if raw_text else ""
+            scores.append(HayaiOcrScore(norm_text, step0_eos_prob, mean_entropy))
+
+        except CancellationError:
+            raise
+        except Exception as e:
+            log_message(
+                f"Hayai OCR v2.5 Nova scoring failed for image {i + 1}: {e}",
+                always_print=True,
+            )
+            scores.append(None)
+
+    return scores
 
 
 def extract_text_with_baberu_ocr(

@@ -93,8 +93,10 @@
 
 - **OSB テキストが検出されない:**
   - 「OSB テキスト検出の信頼度（OSB Text Detection Confidence）」を下げます。
+  - 有効な装飾テキストが除外されている場合は、「誤検出をフィルタリング（Filter False Positives）」を無効にします。
 
 - **作画が消される、またはテキストでないものが OSB テキストとして翻訳される:**
+  - 「誤検出をフィルタリング（Filter False Positives）」が有効になっていることを確認してください。
   - 「OSB テキスト検出の信頼度（OSB Text Detection Confidence）」を上げます。
   - 「見逃したテキストを回収（Recover Missed Text）」を無効にします。
 

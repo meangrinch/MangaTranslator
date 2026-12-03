@@ -1811,49 +1811,15 @@ def create_layout(
                                         "Increase to group more distant boxes together."
                                     ),
                                 )
-                                outside_text_enable_page_number_filtering = gr.Checkbox(
+                                outside_text_enable_false_positive_filtering = gr.Checkbox(
                                     value=saved_settings.get(
-                                        "outside_text_enable_page_number_filtering",
-                                        False,
+                                        "outside_text_enable_false_positive_filtering",
+                                        True,
                                     ),
-                                    label="Filter Page Numbers",
+                                    label="Filter False Positives",
                                     info=(
-                                        "Use manga-ocr on margin detections to drop likely page numbers. "
-                                        "Slightly slower and may detect false positives."
-                                    ),
-                                )
-                                outside_text_page_filter_margin_threshold = gr.Slider(
-                                    0.0,
-                                    0.3,
-                                    value=saved_settings.get(
-                                        "outside_text_page_filter_margin_threshold",
-                                        0.1,
-                                    ),
-                                    step=0.01,
-                                    label="Page Number Margin Ratio",
-                                    info=(
-                                        "Maximum vertical margin (ratio of height) for page-number filtering."
-                                    ),
-                                    interactive=saved_settings.get(
-                                        "outside_text_enable_page_number_filtering",
-                                        False,
-                                    ),
-                                )
-                                outside_text_page_filter_min_area_ratio = gr.Slider(
-                                    0.0,
-                                    0.2,
-                                    value=saved_settings.get(
-                                        "outside_text_page_filter_max_area_ratio",
-                                        0.05,
-                                    ),
-                                    step=0.01,
-                                    label="Page Number Max Area Ratio",
-                                    info=(
-                                        "Maximum area ratio for page-number filtering."
-                                    ),
-                                    interactive=saved_settings.get(
-                                        "outside_text_enable_page_number_filtering",
-                                        False,
+                                        "Use Hayai OCR to drop art false positives, non-text symbols, "
+                                        "and margin page numbers."
                                     ),
                                 )
                                 gr.Markdown("### Inpainting")
@@ -2655,9 +2621,7 @@ def create_layout(
             text_segmentation,
             outside_text_osb_recover_missed_text,
             outside_text_min_area_ignore_ratio_percent,
-            outside_text_enable_page_number_filtering,
-            outside_text_page_filter_margin_threshold,
-            outside_text_page_filter_min_area_ratio,
+            outside_text_enable_false_positive_filtering,
             outside_text_huggingface_token,
             outside_text_sfx_font_pack,
             outside_text_narration_font_pack,
@@ -2806,9 +2770,7 @@ def create_layout(
             text_segmentation,
             outside_text_osb_recover_missed_text,
             outside_text_min_area_ignore_ratio_percent,
-            outside_text_enable_page_number_filtering,
-            outside_text_page_filter_margin_threshold,
-            outside_text_page_filter_min_area_ratio,
+            outside_text_enable_false_positive_filtering,
             outside_text_huggingface_token,
             outside_text_sfx_font_pack,
             outside_text_narration_font_pack,
@@ -2947,9 +2909,7 @@ def create_layout(
             text_segmentation,
             outside_text_osb_recover_missed_text,
             outside_text_min_area_ignore_ratio_percent,
-            outside_text_enable_page_number_filtering,
-            outside_text_page_filter_margin_threshold,
-            outside_text_page_filter_min_area_ratio,
+            outside_text_enable_false_positive_filtering,
             outside_text_huggingface_token,
             outside_text_sfx_font_pack,
             outside_text_narration_font_pack,
@@ -3343,20 +3303,6 @@ def create_layout(
                 outside_text_osb_max_tilt_deg,
                 outside_text_osb_min_tilt_deg,
                 outside_text_osb_tilt_confidence_threshold,
-            ],
-            queue=False,
-        )
-
-        # Page-number filtering toggle -> enable/disable related sliders
-        outside_text_enable_page_number_filtering.change(
-            fn=lambda enabled: (
-                gr.update(interactive=enabled),
-                gr.update(interactive=enabled),
-            ),
-            inputs=outside_text_enable_page_number_filtering,
-            outputs=[
-                outside_text_page_filter_margin_threshold,
-                outside_text_page_filter_min_area_ratio,
             ],
             queue=False,
         )

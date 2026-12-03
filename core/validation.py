@@ -41,8 +41,6 @@ SETTING_CONSTRAINTS: dict[str, tuple[float, float]] = {
     "outside_text_render_expansion_aspect_ratio_threshold": (0.05, 1.0),
     "outside_text_render_expansion_area_ratio_threshold": (0.0, 0.05),
     "outside_text_text_box_proximity_ratio": (0.01, 0.1),
-    "outside_text_page_filter_margin_threshold": (0.0, 0.3),
-    "outside_text_page_filter_max_area_ratio": (0.0, 0.2),
     "outside_text_min_area_ignore_ratio": (0.0, 0.05),
     "outside_text_inpainting_steps": (1, 30),
     "outside_text_kontext_residual_diff_threshold": (0.0, 1.0),
@@ -108,12 +106,6 @@ _CONFIG_ATTR_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "outside_text_text_box_proximity_ratio": (
         ("outside_text", "text_box_proximity_ratio"),
-    ),
-    "outside_text_page_filter_margin_threshold": (
-        ("outside_text", "page_filter_margin_threshold"),
-    ),
-    "outside_text_page_filter_max_area_ratio": (
-        ("outside_text", "page_filter_max_area_ratio"),
     ),
     "outside_text_min_area_ignore_ratio": (("outside_text", "min_area_ignore_ratio"),),
     "outside_text_inpainting_steps": (("outside_text", "inpainting_steps"),),

@@ -94,8 +94,10 @@
 
 - **OSB text not detected:**
   - Lower "OSB Text Detection Confidence"
+  - Disable "Filter False Positives" if valid stylized text is being dropped
 
 - **Art erased or non-text translated as OSB text:**
+  - Ensure "Filter False Positives" is enabled
   - Raise "OSB Text Detection Confidence"
   - Disable "Recover Missed Text"
 

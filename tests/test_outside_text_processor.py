@@ -22,6 +22,49 @@ def test_ordinary_text_is_not_a_page_number(text):
     assert not _is_page_number(text)
 
 
+def test_drop_false_positive_osb_regions_filters_art_symbols_and_margin_page_numbers(
+    monkeypatch,
+):
+    import core.outside_text_processor as otp
+    from core.image.ocr_detection import HayaiOcrScore
+    from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK, CLASS_SFX_TEXT
+
+    page = Image.new("RGB", (1000, 1000), "white")
+    detections = [
+        ([100, 200, 300, 350], 0.85, CLASS_SFX_TEXT),  # real SFX -> keep
+        ([100, 400, 200, 500], 0.75, CLASS_SFX_TEXT),  # art hallucination -> drop
+        ([100, 550, 180, 620], 0.50, CLASS_SFX_TEXT),  # symbol-only ('〜') -> drop
+        ([200, 550, 260, 620], 0.70, CLASS_SFX_TEXT),  # '!?' punctuation SFX -> keep
+        ([880, 940, 930, 980], 0.80, CLASS_SFX_TEXT),  # margin page number -> drop
+        ([450, 450, 520, 510], 0.80, CLASS_NARRATION_BLOCK),  # in-panel '20' -> keep
+        ([50, 50, 400, 150], 0.20, CLASS_NARRATION_BLOCK),  # noisy start, low mean_ent -> keep
+        ([600, 600, 700, 700], 0.60, CLASS_SFX_TEXT),  # OCR error (None) -> fail open
+    ]
+    fake_scores = [
+        HayaiOcrScore("ビクッ", 0.0002, 1.5),
+        HayaiOcrScore("お", 0.0015, 6.4),  # score=0.0096 >= 0.0032, ent >= 3.0
+        HayaiOcrScore("〜", 0.0001, 1.0),  # symbol-only
+        HayaiOcrScore("!?", 0.0001, 0.8),  # standalone !/? preserved
+        HayaiOcrScore("20", 0.0002, 0.5),  # small margin page number
+        HayaiOcrScore("20", 0.0002, 0.5),  # centered in-panel number preserved
+        HayaiOcrScore("xx 新井英樹", 0.0019, 2.85),  # score=0.0054 but mean_ent < 3.0
+        None,
+    ]
+    monkeypatch.setattr(
+        otp, "score_crops_with_hayai_ocr", lambda crops, verbose=False: fake_scores
+    )
+
+    kept = otp._drop_false_positive_osb_regions(page, detections, 1000, 1000, False)
+
+    assert [d[0] for d in kept] == [
+        [100, 200, 300, 350],
+        [200, 550, 260, 620],
+        [450, 450, 520, 510],
+        [50, 50, 400, 150],
+        [600, 600, 700, 700],
+    ]
+
+
 def _draw_text(page, text, xy, size, fill, stroke=0, stroke_fill=None, margin=6):
     """Draw `text` on `page` and return a detector-like box around it."""
     font = ImageFont.load_default(size=size)

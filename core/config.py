@@ -162,9 +162,7 @@ class OutsideTextConfig:
     """Configuration for outside speech bubble text detection and removal."""
 
     enabled: bool = True
-    enable_page_number_filtering: bool = False
-    page_filter_margin_threshold: float = 0.1
-    page_filter_max_area_ratio: float = 0.05
+    enable_false_positive_filtering: bool = True
     min_area_ignore_ratio: float = 0.0
     seed: int = 1  # -1 = random
     # flux_klein_9b, flux_klein_4b, flux_kontext, flux3_klein, fibo2_edit_turbo,
