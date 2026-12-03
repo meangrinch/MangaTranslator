@@ -69,6 +69,9 @@ OSB_GLYPH_HUE_MIN_BG_LAB_DIST = 55.0
 OSB_RECOVERY_CONFIDENCE = 0.35
 # The page-level OSB confidence (the default) that OSB_RECOVERY_CONFIDENCE was tuned at
 OSB_RECOVERY_REFERENCE_CONFIDENCE = 0.35
+# Drop mid/low-confidence OSB detections where SAM-TS-L sees no text at all
+OSB_ZERO_GLYPH_MAX_CONF = 0.60
+OSB_ZERO_GLYPH_MAX_PROB = 0.30
 
 
 def _composites_glyphs(config: MangaTranslatorConfig) -> bool:
@@ -846,6 +849,210 @@ def _recover_missed_osb_text(
     return recovered
 
 
+def detect_censor_bar_mask(image_rgb: np.ndarray) -> np.ndarray:
+    """Return a boolean mask covering groups of >=3 parallel solid-black censor bars.
+
+    Morphological opening removes thin crossing pen lines before rotated-rectangle
+    fitting, so censor bars drawn over line art stay isolated without catching panel
+    borders or regular manga shading.
+    """
+    h, w = image_rgb.shape[:2]
+    short_side = min(h, w)
+    gray = (
+        cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
+        if image_rgb.ndim == 3
+        else image_rgb
+    )
+    dark = (gray < 40).astype(np.uint8)
+    k_open = max(5, round(short_side * 0.006) | 1)
+    opened = cv2.morphologyEx(
+        dark,
+        cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_open, k_open)),
+    )
+    n_cc, labels, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
+
+    min_len = max(25.0, short_side * 0.03)
+    min_thick = max(7.0, short_side * 0.008)
+    max_thick = short_side * 0.08
+
+    candidates = []
+    for k in range(1, n_cc):
+        area = int(stats[k, cv2.CC_STAT_AREA])
+        if area < min_len * min_thick * 0.7:
+            continue
+        x = int(stats[k, cv2.CC_STAT_LEFT])
+        y = int(stats[k, cv2.CC_STAT_TOP])
+        bw = int(stats[k, cv2.CC_STAT_WIDTH])
+        bh = int(stats[k, cv2.CC_STAT_HEIGHT])
+        if bw > w * 0.55 or bh > h * 0.55:
+            continue
+        sub = (labels[y : y + bh, x : x + bw] == k).astype(np.uint8)
+        contours, _ = cv2.findContours(sub, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            continue
+        cnt = max(contours, key=cv2.contourArea)
+        (rcx, rcy), (rw, rh), angle = cv2.minAreaRect(cnt)
+        long_s, short_s = (rw, rh) if rw >= rh else (rh, rw)
+        if short_s < min_thick or short_s > max_thick or long_s < min_len:
+            continue
+        aspect = long_s / max(1.0, short_s)
+        if aspect < 2.2 or aspect > 18.0:
+            continue
+        if area / max(1.0, rw * rh) < 0.78:
+            continue
+        orient = (angle if rw >= rh else angle + 90.0) % 180.0
+        candidates.append(
+            {
+                "label": k,
+                "cx": x + rcx,
+                "cy": y + rcy,
+                "long": long_s,
+                "short": short_s,
+                "orient": orient,
+            }
+        )
+
+    n = len(candidates)
+    if n < 3:
+        return np.zeros((h, w), dtype=bool)
+
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(n):
+        ci = candidates[i]
+        rad = math.radians(ci["orient"])
+        cos_a, sin_a = math.cos(rad), math.sin(rad)
+        for j in range(i + 1, n):
+            cj = candidates[j]
+            da = abs(ci["orient"] - cj["orient"])
+            if min(da, 180.0 - da) > 8.0:
+                continue
+            if (
+                max(ci["short"], cj["short"]) / max(1.0, min(ci["short"], cj["short"]))
+                > 1.8
+            ):
+                continue
+            if (
+                max(ci["long"], cj["long"]) / max(1.0, min(ci["long"], cj["long"]))
+                > 3.5
+            ):
+                continue
+            dx, dy = cj["cx"] - ci["cx"], cj["cy"] - ci["cy"]
+            along = abs(dx * cos_a + dy * sin_a)
+            perp = abs(-dx * sin_a + dy * cos_a)
+            if (
+                perp <= 0.5 * (ci["short"] + cj["short"]) * 5.0
+                and along <= max(ci["long"], cj["long"]) * 0.70
+            ):
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[rj] = ri
+
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for i, cand in enumerate(candidates):
+        groups.setdefault(find(i), []).append(cand)
+
+    mask = np.zeros((h, w), dtype=bool)
+    for members in groups.values():
+        if len(members) >= 3:
+            for m in members:
+                mask |= labels == m["label"]
+    if mask.any():
+        d_k = max(5, k_open + 6)
+        mask = cv2.dilate(
+            mask.astype(np.uint8),
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (d_k, d_k)),
+        ).astype(bool)
+    return mask
+
+
+def _drop_zero_glyph_osb_results(
+    results: list, glyph_prob: np.ndarray, verbose: bool
+) -> list:
+    """Drop mid/low-confidence OSB boxes where SAM-TS-L sees no text at all."""
+    img_h, img_w = glyph_prob.shape[:2]
+    kept = []
+    for res in results:
+        x0 = max(0, int(res[0][0]))
+        y0 = max(0, int(res[0][1]))
+        x1 = min(img_w, int(res[0][2]))
+        y1 = min(img_h, int(res[0][3]))
+        if (
+            x1 > x0
+            and y1 > y0
+            and float(res[1]) < OSB_ZERO_GLYPH_MAX_CONF
+            and float(glyph_prob[y0:y1, x0:x1].max()) < OSB_ZERO_GLYPH_MAX_PROB
+        ):
+            continue
+        kept.append(res)
+    dropped = len(results) - len(kept)
+    if dropped:
+        log_message(
+            f"Filtered out {dropped} low-confidence OSB detection(s) with no text glyphs",
+            verbose=verbose,
+        )
+    return kept
+
+
+def _filter_censor_bar_osb_results(
+    results: list,
+    censor_mask: np.ndarray,
+    glyph_prob: np.ndarray | None,
+    verbose: bool,
+) -> list:
+    """Drop censor-bar-only OSB detections, or trim bars off boxes with adjacent text."""
+    img_h, img_w = censor_mask.shape
+    cleaned = []
+    dropped = 0
+    trimmed = 0
+    for res in results:
+        x0 = max(0, int(res[0][0]))
+        y0 = max(0, int(res[0][1]))
+        x1 = min(img_w, int(res[0][2]))
+        y1 = min(img_h, int(res[0][3]))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        cm_crop = censor_mask[y0:y1, x0:x1]
+        if not cm_crop.any():
+            cleaned.append(res)
+            continue
+        if glyph_prob is None:
+            if float(cm_crop.mean()) >= 0.35:
+                dropped += 1
+                continue
+            cleaned.append(res)
+            continue
+        real_glyphs = (glyph_prob[y0:y1, x0:x1] > GLYPH_THRESHOLD) & ~cm_crop
+        if not real_glyphs.any():
+            dropped += 1
+            continue
+        ys, xs = np.where(real_glyphs)
+        pad = 8
+        nx0 = max(x0, x0 + int(xs.min()) - pad)
+        ny0 = max(y0, y0 + int(ys.min()) - pad)
+        nx1 = min(x1, x0 + int(xs.max()) + 1 + pad)
+        ny1 = min(y1, y0 + int(ys.max()) + 1 + pad)
+        trimmed_box = np.array([nx0, ny0, nx1, ny1], dtype=np.float32)
+        if len(res) >= 3:
+            cleaned.append((trimmed_box, res[1], res[2]))
+        else:
+            cleaned.append((trimmed_box, res[1]))
+        trimmed += 1
+    if dropped or trimmed:
+        log_message(
+            f"Censor-bar guard: dropped {dropped}, trimmed {trimmed} OSB detection(s)",
+            verbose=verbose,
+        )
+    return cleaned
+
+
 def prepare_outside_text_work(
     pil_image: Image.Image,
     config: MangaTranslatorConfig,
@@ -870,6 +1077,10 @@ def prepare_outside_text_work(
     if glyph_map is None:
         glyph_map = PageGlyphMap.for_page(pil_image, config, verbose)
 
+    censor_mask = detect_censor_bar_mask(np.asarray(pil_image.convert("RGB")))
+    if censor_mask.any():
+        glyph_map.exclude_mask = censor_mask
+
     outside_detector = OutsideTextDetector(
         device=config.device, hf_token=config.huggingface_token
     )
@@ -886,10 +1097,21 @@ def prepare_outside_text_work(
         get_glyph_prob=glyph_map.get,
     )
     osb_confidence = config.outside_text.confidence
-    outside_text_results = detect(confidence=osb_confidence)
+    outside_text_results = list(detect(confidence=osb_confidence))
+
+    glyph_prob = glyph_map.get() if config.cleaning.text_segmentation else None
+    if glyph_prob is not None and outside_text_results:
+        outside_text_results = _drop_zero_glyph_osb_results(
+            outside_text_results, glyph_prob, verbose
+        )
+    if censor_mask.any() and outside_text_results:
+        outside_text_results = _filter_censor_bar_osb_results(
+            outside_text_results, censor_mask, glyph_prob, verbose
+        )
 
     if _recovers_missed_text(config):
-        glyph_prob = glyph_map.get()
+        if glyph_prob is None:
+            glyph_prob = glyph_map.get()
         if glyph_prob is not None:
             try:
                 # Text a raised OSB confidence filtered out stays out
@@ -905,9 +1127,7 @@ def prepare_outside_text_work(
                         confidence=OSB_RECOVERY_REFERENCE_CONFIDENCE,
                         log_info=False,
                     )
-                outside_text_results = list(
-                    outside_text_results
-                ) + _recover_missed_osb_text(
+                recovered = _recover_missed_osb_text(
                     pil_image,
                     outside_text_results,
                     bubble_data,
@@ -917,11 +1137,51 @@ def prepare_outside_text_work(
                     confidence=_recovery_confidence(osb_confidence),
                     rejected_results=rejected,
                 )
+                outside_text_results = list(outside_text_results) + list(recovered)
+                if (
+                    recovered
+                    and not config.outside_text.caption_boxes_only
+                    and len(outside_text_results) >= 2
+                    and hasattr(outside_detector, "merge_post_recovery_sfx")
+                ):
+                    bubble_boxes_np = np.asarray(
+                        [
+                            b["bbox"]
+                            for b in (bubble_data or [])
+                            if isinstance(b, dict) and b.get("bbox") is not None
+                        ],
+                        dtype=np.float32,
+                    ).reshape(-1, 4)
+                    outside_text_results = outside_detector.merge_post_recovery_sfx(
+                        outside_text_results,
+                        pil_image,
+                        panels=panels,
+                        bubble_boxes=bubble_boxes_np,
+                        get_glyph_prob=glyph_map.get,
+                        verbose=verbose,
+                    )
             except CancellationError:
                 raise
             except Exception as e:
                 # The OSB model's own results are still usable
                 log_message(f"Missed OSB text recovery failed: {e}", always_print=True)
+
+    if (
+        not outside_text_results
+        and not bubble_data
+        and (panels is None or len(panels) <= 1)
+        and not config.outside_text.caption_boxes_only
+        and glyph_prob is not None
+        and hasattr(outside_detector, "detect_cover_fallback_text")
+    ):
+        try:
+            outside_text_results = outside_detector.detect_cover_fallback_text(
+                pil_image, glyph_prob, verbose=verbose
+            )
+        except CancellationError:
+            raise
+        except Exception as e:
+            log_message(f"Cover fallback OSB detection failed: {e}", verbose=verbose)
 
     if not outside_text_results:
         log_message("No outside text regions found", verbose=verbose)
@@ -1062,6 +1322,7 @@ class _PendingOsbFill:
     box: tuple[int, int, int, int]
     tilt_deg: float  # the detected tilt, for text that is never rendered
     bubble_mask: np.ndarray | None
+    glyph_mask: np.ndarray | None = None
 
 
 def paint_pending_osb_fill(
@@ -1072,8 +1333,11 @@ def paint_pending_osb_fill(
     fill = item.pop("pending_fill", None)
     if fill is None:
         return image
-    rot = fill.tilt_deg if rotation_deg is None else rotation_deg
-    mask = _osb_fill_box_mask(image.width, image.height, fill.box, rot)
+    if fill.glyph_mask is not None:
+        mask = fill.glyph_mask.copy()
+    else:
+        rot = fill.tilt_deg if rotation_deg is None else rotation_deg
+        mask = _osb_fill_box_mask(image.width, image.height, fill.box, rot)
     if fill.bubble_mask is not None:
         mask &= ~fill.bubble_mask
     return _fill_mask(image, mask, fill.color)
@@ -2206,11 +2470,22 @@ def finish_outside_text_work(
         request_coordinator = getattr(config, "request_coordinator", None)
         pending_flux_candidates = []
 
-        def simple_fill(image, color, group, combined_mask, original_bbox_dict, bounds):
+        def simple_fill(
+            image,
+            color,
+            group,
+            combined_mask,
+            original_bbox_dict,
+            bounds,
+            *,
+            clamp_to_glyphs: bool = False,
+        ):
             """Fill the group's (tilt-aware) text boxes, else its whole mask.
 
             Boxes whose text gets rendered are left to the renderer, which paints
-            them at the angle the translation is drawn at.
+            them at the angle the translation is drawn at. On solid-background fast
+            paths with text segmentation enabled, fills clamp to SAM-TS-L glyph masks
+            so rectangular narration borders inside the box stay intact.
             """
             mask_indices = group.get("mask_indices", [])
             rect_mask = _build_osb_simple_fill_mask(
@@ -2224,6 +2499,11 @@ def finish_outside_text_work(
                 total_bubble_mask=total_bubble_mask,
             )
             boxes = _osb_fill_boxes(mask_indices, outside_text_results, img_w, img_h)
+            glyph_prob = (
+                work.glyph_map.get()
+                if clamp_to_glyphs and work.glyph_map is not None
+                else None
+            )
             if (
                 rect_mask is not None
                 and boxes
@@ -2231,16 +2511,34 @@ def finish_outside_text_work(
             ):
                 for idx, box in boxes:
                     item = outside_text_data[idx]
+                    gmask = None
+                    if glyph_prob is not None:
+                        bx0, by0, bx1, by1 = box
+                        if (glyph_prob[by0:by1, bx0:bx1] > GLYPH_THRESHOLD).any():
+                            box_mask = np.zeros((img_h, img_w), dtype=bool)
+                            box_mask[by0:by1, bx0:bx1] = True
+                            if total_bubble_mask is not None:
+                                box_mask &= ~total_bubble_mask
+                            candidate_mask, _ = _glyph_inpaint_mask(work, box_mask, box)
+                            if candidate_mask.any():
+                                gmask = candidate_mask
                     item["pending_fill"] = _PendingOsbFill(
                         color,
                         box,
                         _effective_osb_tilt(item, config),
                         total_bubble_mask,
+                        glyph_mask=gmask,
                     )
                 return image
-            return _fill_mask(
-                image, combined_mask if rect_mask is None else rect_mask, color
-            )
+            fill_target = combined_mask if rect_mask is None else rect_mask
+            if (
+                glyph_prob is not None
+                and (glyph_prob[fill_target] > GLYPH_THRESHOLD).any()
+            ):
+                candidate_mask, _ = _glyph_inpaint_mask(work, fill_target, bounds)
+                if candidate_mask.any():
+                    fill_target = candidate_mask
+            return _fill_mask(image, fill_target, color)
 
         def flush_pending_flux_candidates():
             nonlocal current_image, flux_inpaints
@@ -2316,7 +2614,13 @@ def finish_outside_text_work(
             if fill_color is not None:
                 flush_pending_flux_candidates()
                 current_image = simple_fill(
-                    current_image, fill_color, *region_fill_args
+                    current_image,
+                    fill_color,
+                    *region_fill_args,
+                    clamp_to_glyphs=(
+                        inpainting_method != "opencv"
+                        and bool(config.cleaning.text_segmentation)
+                    ),
                 )
                 cv2_inpaints += 1
                 continue

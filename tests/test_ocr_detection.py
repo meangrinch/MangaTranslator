@@ -376,6 +376,85 @@ def test_detect_outside_text_merges_overlapping_sfx_sharing_glyph_group(monkeypa
     }
 
 
+def test_detect_outside_text_merges_vertical_sfx_chain_to_fixed_point(monkeypatch):
+    # Mirrors female_knight_raw_8.jpg: 5 staggered vertical boxes where char 3 and char 4
+    # are > 0.65 * char_size apart, but fall within 0.65 * merged_cluster_size once chars 1-2
+    # merge, with a low-conf (0.12) spanning detection covering the full chain.
+    model = _FakeLayoutCropModel(
+        [
+            ((69, 0, 305, 846), 0.98, CLASS_FRAME),
+            ((78, 32, 187, 169), 0.59, CLASS_SFX_TEXT),
+            ((187, 222, 226, 276), 0.47, CLASS_SFX_TEXT),
+            ((135, 314, 174, 364), 0.51, CLASS_SFX_TEXT),
+            ((218, 382, 258, 431), 0.47, CLASS_SFX_TEXT),
+            ((187, 478, 225, 526), 0.56, CLASS_SFX_TEXT),
+            ((77, 29, 229, 282), 0.32, CLASS_SFX_TEXT),
+            ((78, 26, 264, 431), 0.18, CLASS_SFX_TEXT),
+            ((79, 26, 260, 531), 0.12, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (844, 1200), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.35,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(69, 0, 305, 846)],
+    )
+
+    assert len(results) == 1
+    assert tuple(results[0][0].tolist()) == (78.0, 32.0, 258.0, 526.0)
+    assert results[0][1] == pytest.approx(0.59)
+
+
+def test_detect_outside_text_uses_narration_spanning_box_for_split_sfx(monkeypatch):
+    # Mirrors female_knight_raw_2_colorized_nanobanana-pro_3.png: RF-DETR emits a
+    # low-conf narration_block spanning multiple high-conf sfx_text pieces.
+    model = _FakeLayoutCropModel(
+        [
+            ((0, 0, 1000, 500), 0.99, CLASS_FRAME),
+            ((100, 20, 180, 110), 0.40, CLASS_SFX_TEXT),
+            ((195, 30, 275, 120), 0.38, CLASS_SFX_TEXT),
+            ((95, 15, 280, 125), 0.25, CLASS_NARRATION_BLOCK),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (1000, 500), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.35,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 1000, 500)],
+    )
+
+    assert len(results) == 1
+    assert tuple(results[0][0].tolist()) == (100.0, 20.0, 275.0, 120.0)
+
+
+def test_detect_cover_fallback_text_rescues_glyph_confirmed_titles(monkeypatch):
+    model = _FakeLayoutCropModel(
+        [
+            ((10, 10, 210, 70), 0.20, CLASS_NARRATION_BLOCK),
+            ((10, 200, 310, 260), 0.14, CLASS_NARRATION_BLOCK),
+            ((10, 320, 210, 380), 0.18, CLASS_SFX_TEXT),  # no glyphs -> ignored
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (400, 450), "white")
+    glyph_prob = np.zeros((450, 400), dtype=np.float32)
+    glyph_prob[20:60, 20:180] = 1.0  # covers > 15% of box 1
+    glyph_prob[210:250, 20:260] = 1.0  # covers > 15% of box 2
+
+    rescued = detector.detect_cover_fallback_text(page, glyph_prob)
+
+    boxes = {tuple(b.tolist()) for b, _, _ in rescued}
+    assert boxes == {(10.0, 10.0, 210.0, 70.0), (10.0, 200.0, 310.0, 260.0)}
+
+
 def test_detect_outside_text_does_not_merge_across_panels_or_narration_blocks(
     monkeypatch,
 ):

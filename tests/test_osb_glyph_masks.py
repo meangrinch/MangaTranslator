@@ -844,3 +844,166 @@ def test_recovered_text_carries_confirming_rfdetr_class(recovery):
         "sfx",
         "narration",
     ]
+
+
+def test_censor_bar_guard_masks_tilted_parallel_bars_and_preserves_adjacent_sfx():
+    # Synthetic white manga page with 4 parallel tilted solid-black censor bars
+    # crossed by a thin 2 px pen line, plus an adjacent SFX stroke on the left.
+    img = np.full((600, 600, 3), 255, dtype=np.uint8)
+    angle_deg = -22.0
+    rad = np.deg2rad(angle_deg)
+    cos_a, sin_a = np.cos(rad), np.sin(rad)
+    # Draw 4 parallel bars (160x22 px) spaced 44 px apart perpendicular to the bar axis
+    for k in range(4):
+        cx = 320 + k * (-sin_a * 44.0)
+        cy = 180 + k * (cos_a * 44.0)
+        hw, hh = 80.0, 11.0
+        pts = np.array(
+            [
+                [cx - hw * cos_a + hh * sin_a, cy - hw * sin_a - hh * cos_a],
+                [cx + hw * cos_a + hh * sin_a, cy + hw * sin_a - hh * cos_a],
+                [cx + hw * cos_a - hh * sin_a, cy + hw * sin_a + hh * cos_a],
+                [cx - hw * cos_a - hh * sin_a, cy - hw * sin_a + hh * cos_a],
+            ],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(img, [pts], (0, 0, 0))
+    # Thin pen line crossing the bars
+    cv2.line(img, (200, 100), (420, 420), (0, 0, 0), 2)
+    # Adjacent SFX stroke well to the left of the bars
+    cv2.putText(img, "SFX", (60, 260), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 0), 4)
+
+    mask = otp.detect_censor_bar_mask(img)
+    assert mask[180, 320]  # center of bar 0 is masked
+    assert mask[180 + int(3 * cos_a * 44), 320 - int(3 * sin_a * 44)]  # bar 3 masked
+    assert not mask[250, 90]  # adjacent SFX is NOT masked
+    assert not mask[110, 207]  # thin pen line away from bars is NOT masked
+
+    # PageGlyphMap with exclude_mask zeroes out censor bars in get() and lama_mask()
+    glyph_prob = np.zeros((600, 600), dtype=np.float32)
+    glyph_prob[mask] = 1.0
+    glyph_prob[230:270, 60:150] = 1.0
+    gmap = PageGlyphMap(
+        Image.fromarray(img),
+        upscale_boxes=False,
+        enabled=True,
+        prob=glyph_prob,
+        exclude_mask=mask,
+    )
+    assert not (gmap.get()[mask] > 0.0).any()
+    assert gmap.get()[250, 90] == pytest.approx(1.0)
+    box_mask = np.zeros((600, 600), dtype=bool)
+    box_mask[150:380, 50:420] = True
+    lama = gmap.lama_mask(box_mask)
+    assert not (lama & mask).any()
+    assert lama[250, 90]
+
+
+def test_zero_glyph_filter_drops_mid_conf_box_without_text_support(
+    patched, monkeypatch
+):
+    # One real OSB box with glyphs, one mid-conf (0.40) false positive with zero glyphs,
+    # and one high-conf (0.80) box with zero glyphs (preserved to stay conservative).
+    class _StubDetector:
+        def detect_outside_text(self, *args, **kwargs):
+            return [
+                (np.array([100.0, 100.0, 180.0, 140.0], dtype=np.float32), 0.45, 2),
+                (np.array([220.0, 100.0, 270.0, 150.0], dtype=np.float32), 0.40, 2),
+                (np.array([300.0, 100.0, 350.0, 150.0], dtype=np.float32), 0.80, 2),
+            ]
+
+        def detect_text_near(self, image_cv, boxes, confidence):
+            return [[] for _ in boxes]
+
+        def get_text_masks(self, *args, existing_results=None, **kwargs):
+            return [], None
+
+    patched(_FakeInpainter(), _FakeManager())
+    monkeypatch.setattr(otp, "OutsideTextDetector", lambda **kwargs: _StubDetector())
+    arr = np.full((300, 400, 3), 255, dtype=np.uint8)
+    arr[115:125, 115:165] = 0  # dark stroke only in box 1
+    page = Image.fromarray(arr)
+    config = MangaTranslatorConfig()
+    config.device = torch.device("cuda")
+    config.outside_text.enabled = True
+    config.outside_text.inpainting_method = "lama_manga"
+    config.translation.resize_method = "none"
+
+    work = otp.prepare_outside_text_work(page, config, "page.png", "PNG")
+    boxes = [tuple(int(c) for c in b) for b, _, _ in work.raw_outside_text_results]
+    assert boxes == [(100, 100, 180, 140), (300, 100, 350, 150)]
+
+
+def test_prepare_outside_text_work_runs_post_recovery_sfx_merge_and_cover_fallback(
+    patched, monkeypatch
+):
+    merged_calls = []
+
+    class _StubDetector:
+        def __init__(self, primary, cover):
+            self._primary = primary
+            self._cover = cover
+
+        def detect_outside_text(self, *args, **kwargs):
+            return list(self._primary)
+
+        def detect_text_near(self, image_cv, boxes, confidence):
+            return [
+                [((float(b[0]), float(b[1]), float(b[2]), float(b[3])), 0.85, 2)]
+                for b in boxes
+            ]
+
+        def merge_post_recovery_sfx(self, results, *args, **kwargs):
+            merged_calls.append(len(results))
+            if len(results) >= 2:
+                xs0 = min(float(r[0][0]) for r in results)
+                ys0 = min(float(r[0][1]) for r in results)
+                xs1 = max(float(r[0][2]) for r in results)
+                ys1 = max(float(r[0][3]) for r in results)
+                return [(np.array([xs0, ys0, xs1, ys1], dtype=np.float32), 0.85, 2)]
+            return results
+
+        def detect_cover_fallback_text(self, *args, **kwargs):
+            return list(self._cover)
+
+        def get_text_masks(self, *args, existing_results=None, **kwargs):
+            return [], None
+
+    patched(_FakeInpainter(), _FakeManager())
+    arr = np.full((300, 400, 3), 255, dtype=np.uint8)
+    arr[40:60, 40:100] = 0  # primary SFX
+    arr[40:60, 120:180] = 0  # recovered SFX
+    page = Image.fromarray(arr)
+    config = MangaTranslatorConfig()
+    config.device = torch.device("cuda")
+    config.outside_text.enabled = True
+    config.outside_text.inpainting_method = "lama_manga"
+    config.translation.resize_method = "none"
+
+    # Case 1: primary + recovered SFX get merged post-recovery
+    primary = [(np.array([35.0, 35.0, 105.0, 65.0], dtype=np.float32), 0.60, 2)]
+    monkeypatch.setattr(
+        otp, "OutsideTextDetector", lambda **kwargs: _StubDetector(primary, [])
+    )
+    work = otp.prepare_outside_text_work(page, config, "page.png", "PNG")
+    assert merged_calls == [2]
+    assert len(work.raw_outside_text_results) == 1
+
+    # Case 2: zero-OSB single-panel cover triggers fallback when recovery finds nothing
+    cover_box = [(np.array([35.0, 35.0, 185.0, 65.0], dtype=np.float32), 0.18, 1)]
+    stub_cover = _StubDetector([], cover_box)
+    stub_cover.detect_text_near = lambda image_cv, boxes, confidence: [
+        [] for _ in boxes
+    ]
+    monkeypatch.setattr(otp, "OutsideTextDetector", lambda **kwargs: stub_cover)
+    work2 = otp.prepare_outside_text_work(
+        page, config, "page.png", "PNG", bubble_data=[], panels=[(0, 0, 400, 300)]
+    )
+    assert work2 is not None
+    assert len(work2.raw_outside_text_results) == 1
+    assert tuple(int(c) for c in work2.raw_outside_text_results[0][0]) == (
+        35,
+        35,
+        185,
+        65,
+    )

@@ -37,12 +37,17 @@ TEXT_FREE_BUBBLE_IOA_THRESHOLD = (
 )
 OSB_CLASS_IDS = (CLASS_NARRATION_BLOCK, CLASS_SFX_TEXT)
 CAPTION_ONLY_CLASS_IDS = (CLASS_NARRATION_BLOCK,)
-# Split-SFX merging: RF-DETR sometimes splits one SFX across two high-scoring queries
-# while also emitting a lower-confidence spanning sfx_text query in the same pass
+# Split-SFX merging: RF-DETR sometimes splits one SFX across multiple queries while
+# also emitting a lower-confidence spanning OSB detection in the same pass
 SPLIT_SFX_SPAN_IOA_THRESHOLD = 0.7
 # Max gap between two split pieces relative to the larger box's long side; keeps noisy
 # wide spanning detections from fusing unrelated SFX across art
 SPLIT_SFX_MAX_SPAN_GAP_RATIO = 0.65
+SPLIT_SFX_SPAN_FLOOR = 0.10
+SPLIT_SFX_MAX_ROUNDS = 6
+# Single-panel full-bleed cover fallback when page-level OSB + recovery find nothing
+COVER_FALLBACK_MIN_CONFIDENCE = 0.12
+COVER_FALLBACK_MIN_GLYPH_COVERAGE = 0.15
 # Rechecking a region on crops: the page-level pass misses text the model finds once
 # the crop changes the scale it sees. Pads are shares of the region's long side
 NEAR_CROP_PADS = (0.25, 0.5, 1.5)
@@ -265,22 +270,14 @@ class OutsideTextDetector:
                 return idx
         return None
 
-    def merge_split_sfx_detections(
+    def _merge_split_sfx_once(
         self,
         results: list,
         spanning_sfx_boxes: np.ndarray,
         panels: list | None = None,
         bubble_boxes: np.ndarray | None = None,
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
-        verbose: bool = False,
     ) -> list:
-        """Merge `sfx_text` detections that split a single SFX across multiple queries.
-
-        Joins same-panel `sfx_text` pairs when either:
-        1. A cached RF-DETR `sfx_text` detection spans both boxes and they are close
-           enough not to be separate SFX across art, or
-        2. Their boxes overlap and a single SAM-TS-L glyph group spans both.
-        """
         sfx_indices = [
             i for i, (_, _, cls_id) in enumerate(results) if cls_id == CLASS_SFX_TEXT
         ]
@@ -306,7 +303,7 @@ class OutsideTextDetector:
             if rx != ry:
                 parent[ry] = rx
 
-        # Pass 1: cached RF-DETR spanning sfx_text detections
+        # Pass 1: cached RF-DETR spanning OSB detections
         if len(spanning_sfx_boxes) > 0:
             for a_pos, i in enumerate(sfx_indices):
                 box_i = results[i][0]
@@ -404,13 +401,43 @@ class OutsideTextDetector:
             merged_conf = max(float(results[m][1]) for m in members)
             merged_results.append((union_box, merged_conf, CLASS_SFX_TEXT))
 
-        merged_results = self.filter_nested_detections(merged_results)
-        log_message(
-            f"Merged {len(results) - len(merged_results)} split SFX detection(s); "
-            f"{len(merged_results)} remaining",
-            verbose=verbose,
-        )
-        return merged_results
+        return self.filter_nested_detections(merged_results)
+
+    def merge_split_sfx_detections(
+        self,
+        results: list,
+        spanning_sfx_boxes: np.ndarray,
+        panels: list | None = None,
+        bubble_boxes: np.ndarray | None = None,
+        get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
+        verbose: bool = False,
+    ) -> list:
+        """Merge `sfx_text` detections that split a single SFX across multiple queries.
+
+        Iterates to a fixed point so newly merged multi-character clusters can absorb
+        adjacent spaced characters under the same spanning detection without relaxing
+        the pairwise gap ratio.
+        """
+        current = results
+        for _ in range(SPLIT_SFX_MAX_ROUNDS):
+            merged = self._merge_split_sfx_once(
+                current,
+                spanning_sfx_boxes,
+                panels=panels,
+                bubble_boxes=bubble_boxes,
+                get_glyph_prob=get_glyph_prob,
+            )
+            if len(merged) == len(current):
+                break
+            current = merged
+
+        if len(current) < len(results):
+            log_message(
+                f"Merged {len(results) - len(current)} split SFX detection(s); "
+                f"{len(current)} remaining",
+                verbose=verbose,
+            )
+        return current
 
     def detect_outside_text(
         self,
@@ -563,7 +590,9 @@ class OutsideTextDetector:
             )
             final_results = filtered_results
 
-        if not caption_boxes_only and len(final_results) >= 2:
+        if not caption_boxes_only and (
+            sum(1 for _, _, cls_id in final_results if cls_id == CLASS_SFX_TEXT) >= 2
+        ):
             effective_panels = (
                 panels
                 if panels is not None
@@ -571,8 +600,21 @@ class OutsideTextDetector:
                     class_ids=(CLASS_FRAME,), min_confidence=confidence
                 ).xyxy.tolist()
             )
-            spanning_sfx_boxes = layout_floor.filter(
-                class_ids=(CLASS_SFX_TEXT,), min_confidence=floor_confidence
+            span_floor = min(floor_confidence, SPLIT_SFX_SPAN_FLOOR)
+            span_layout = (
+                layout_floor
+                if span_floor >= floor_confidence
+                else detect_comic_layout(
+                    image_pil,
+                    self.manager,
+                    self.cache,
+                    span_floor,
+                    token=self.hf_token,
+                    verbose=verbose,
+                )
+            )
+            spanning_sfx_boxes = span_layout.filter(
+                class_ids=OSB_CLASS_IDS, min_confidence=span_floor
             ).xyxy
             final_results = self.merge_split_sfx_detections(
                 final_results,
@@ -600,6 +642,95 @@ class OutsideTextDetector:
             log_message(f"Found {found_count} outside text regions", always_print=True)
 
         return final_results
+
+    def merge_post_recovery_sfx(
+        self,
+        results: list,
+        image_pil: Image.Image,
+        *,
+        panels: list | None = None,
+        bubble_boxes: np.ndarray | None = None,
+        get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
+        verbose: bool = False,
+    ) -> list:
+        """Re-run split-SFX merging after missed-text recovery appends new SFX boxes."""
+        if sum(1 for _, _, cls_id in results if cls_id == CLASS_SFX_TEXT) < 2:
+            return results
+        image_rgb = image_pil if image_pil.mode == "RGB" else image_pil.convert("RGB")
+        span_floor = min(DEFAULT_LAYOUT_CACHE_FLOOR, SPLIT_SFX_SPAN_FLOOR)
+        span_layout = detect_comic_layout(
+            image_rgb,
+            self.manager,
+            self.cache,
+            span_floor,
+            token=self.hf_token,
+            verbose=verbose,
+        )
+        effective_panels = (
+            panels
+            if panels is not None
+            else span_layout.filter(
+                class_ids=(CLASS_FRAME,), min_confidence=0.45
+            ).xyxy.tolist()
+        )
+        spanning_boxes = span_layout.filter(
+            class_ids=OSB_CLASS_IDS, min_confidence=span_floor
+        ).xyxy
+        return self.merge_split_sfx_detections(
+            results,
+            spanning_boxes,
+            panels=effective_panels,
+            bubble_boxes=bubble_boxes,
+            get_glyph_prob=get_glyph_prob,
+            verbose=verbose,
+        )
+
+    def detect_cover_fallback_text(
+        self,
+        image_pil: Image.Image,
+        glyph_prob: np.ndarray,
+        *,
+        verbose: bool = False,
+    ) -> list:
+        """Rescue low-confidence cover/title OSB detections confirmed by SAM-TS-L glyphs."""
+        image_rgb = image_pil if image_pil.mode == "RGB" else image_pil.convert("RGB")
+        floor = min(DEFAULT_LAYOUT_CACHE_FLOOR, SPLIT_SFX_SPAN_FLOOR)
+        layout = detect_comic_layout(
+            image_rgb,
+            self.manager,
+            self.cache,
+            floor,
+            token=self.hf_token,
+            verbose=verbose,
+        )
+        osb_low = layout.filter(
+            class_ids=OSB_CLASS_IDS, min_confidence=COVER_FALLBACK_MIN_CONFIDENCE
+        )
+        if len(osb_low) == 0:
+            return []
+        img_h, img_w = glyph_prob.shape[:2]
+        rescued = []
+        for box, conf, cls_id in zip(
+            osb_low.xyxy, osb_low.confidence, osb_low.class_id, strict=True
+        ):
+            x0 = max(0, int(box[0]))
+            y0 = max(0, int(box[1]))
+            x1 = min(img_w, int(box[2]))
+            y1 = min(img_h, int(box[3]))
+            if x1 <= x0 or y1 <= y0:
+                continue
+            coverage = float((glyph_prob[y0:y1, x0:x1] > GLYPH_THRESHOLD).mean())
+            if coverage >= COVER_FALLBACK_MIN_GLYPH_COVERAGE:
+                rescued.append((box.copy(), float(conf), int(cls_id)))
+        if not rescued:
+            return []
+        rescued = self.filter_nested_detections(rescued)
+        log_message(
+            f"Cover fallback rescued {len(rescued)} low-confidence OSB text region(s)",
+            always_print=True,
+            verbose=verbose,
+        )
+        return rescued
 
     def detect_text_near(
         self, image_cv: np.ndarray, boxes: list, confidence: float

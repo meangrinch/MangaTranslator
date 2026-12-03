@@ -40,6 +40,9 @@ class PageGlyphMap:
     enabled: bool = True
     prob: np.ndarray | None = None
     failed: bool = False
+    # Page-resolution boolean mask of non-text regions (e.g. parallel censor bars)
+    # excluded from glyph probabilities, LaMa masks, and edit-model composites
+    exclude_mask: np.ndarray | None = None
     _upscaled: UpscaledGlyphMap | None = field(default=None, init=False, repr=False)
     _upscaled_lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False
@@ -68,6 +71,10 @@ class PageGlyphMap:
                 # Another caller may have built it while this one waited
                 if self.prob is None and not self.failed:
                     self._compute(manager)
+        if self.prob is not None and self.exclude_mask is not None:
+            return np.where(self.exclude_mask, 0.0, self.prob).astype(
+                self.prob.dtype, copy=False
+            )
         return self.prob
 
     def _compute(self, manager) -> None:
@@ -89,20 +96,29 @@ class PageGlyphMap:
         # composites never reload a parked text model
         with self._upscaled_lock:
             if self._upscaled is not None and self._upscaled.covers(box):
-                return self._upscaled.box_probability(box)
+                prob = self._upscaled.box_probability(box)
+                if self.exclude_mask is not None:
+                    x0, y0, x1, y1 = box
+                    prob = np.where(self.exclude_mask[y0:y1, x0:x1], 0.0, prob)
+                return prob
         manager = get_model_manager()
         with manager.flux_inference_lock, self._upscaled_lock:
             try:
                 if self._upscaled is None:
                     self._upscaled = UpscaledGlyphMap(self.image)
                 if self._upscaled.covers(box):
-                    return self._upscaled.box_probability(box)
-                return self._upscaled.box_probability(
-                    box,
-                    lambda window: predict_text_probability(
-                        manager.load_text_sam(verbose=self.verbose), window
-                    ),
-                )
+                    prob = self._upscaled.box_probability(box)
+                else:
+                    prob = self._upscaled.box_probability(
+                        box,
+                        lambda window: predict_text_probability(
+                            manager.load_text_sam(verbose=self.verbose), window
+                        ),
+                    )
+                if self.exclude_mask is not None:
+                    x0, y0, x1, y1 = box
+                    prob = np.where(self.exclude_mask[y0:y1, x0:x1], 0.0, prob)
+                return prob
             except CancellationError:
                 raise
             except Exception as e:
@@ -135,7 +151,15 @@ class PageGlyphMap:
         bounds at twice the text scale; `box_mask` itself without a map."""
         glyph_prob = self.get()
         if glyph_prob is None:
-            return box_mask
+            return (
+                box_mask
+                if self.exclude_mask is None
+                else (np.asarray(box_mask, bool) & ~self.exclude_mask)
+            )
+        if self.exclude_mask is not None:
+            box_mask = np.asarray(box_mask, bool) & ~self.exclude_mask
+            if spill_mask is not None:
+                spill_mask = np.asarray(spill_mask, bool) & ~self.exclude_mask
         radius = glyph_dilation_radius(self.image.size)
         bounds_mask = (
             box_mask
@@ -146,21 +170,25 @@ class PageGlyphMap:
         box = (x, y, x + w, y + h)
         box_prob = self.box_probability(box) if w and h else None
         if box_prob is None:
-            return refine_mask_to_glyphs(
+            refined = refine_mask_to_glyphs(
                 box_mask,
                 glyph_prob,
                 radius,
                 low_threshold=LAMA_LOW_THRESHOLD,
                 spill_mask=spill_mask,
             )
-        return refine_box_mask_to_glyphs(
-            box_mask,
-            glyph_prob,
-            box,
-            box_prob,
-            radius,
-            low_threshold=LAMA_LOW_THRESHOLD,
-            spill_mask=spill_mask,
+        else:
+            refined = refine_box_mask_to_glyphs(
+                box_mask,
+                glyph_prob,
+                box,
+                box_prob,
+                radius,
+                low_threshold=LAMA_LOW_THRESHOLD,
+                spill_mask=spill_mask,
+            )
+        return (
+            refined & ~self.exclude_mask if self.exclude_mask is not None else refined
         )
 
     def composite(
@@ -171,10 +199,15 @@ class PageGlyphMap:
         glyph_prob = self.get()
         if glyph_prob is None:
             return after
+        effective_mask = (
+            box_mask
+            if self.exclude_mask is None
+            else (np.asarray(box_mask, bool) & ~self.exclude_mask)
+        )
         out = composite_glyphs(
             np.asarray(before),
             np.asarray(after),
-            box_mask,
+            effective_mask,
             glyph_prob,
             glyph_dilation_radius(self.image.size),
             box_probability=self.box_probability if self.upscale_boxes else None,

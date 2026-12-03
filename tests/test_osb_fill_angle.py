@@ -152,3 +152,42 @@ def test_restored_original_patch_gets_no_fill(run_page):
 
     assert angles == []
     np.testing.assert_array_equal(out, page)
+
+
+def test_solid_osb_fill_clamps_to_glyphs_and_preserves_narration_border(monkeypatch):
+    from core.image.page_glyph_map import PageGlyphMap
+
+    # White page with a dark double-line narration border inside BOX and dark text inside it
+    arr = np.full((300, 400, 3), WHITE, dtype=np.uint8)
+    x0, y0, x1, y1 = BOX
+    # Outer border along the inner edge of BOX (3 px thick)
+    arr[y0 + 2 : y0 + 5, x0 + 2 : x1 - 2] = 0
+    arr[y1 - 5 : y1 - 2, x0 + 2 : x1 - 2] = 0
+    arr[y0 + 2 : y1 - 2, x0 + 2 : x0 + 5] = 0
+    arr[y0 + 2 : y1 - 2, x1 - 5 : x1 - 2] = 0
+    # Interior text stroke well inside the border
+    arr[135:145, 130:190] = 0
+    page = Image.fromarray(arr)
+
+    glyph_prob = np.zeros((300, 400), dtype=np.float32)
+    glyph_prob[135:145, 130:190] = 1.0  # SAM-TS-L marks only the text, not the border
+
+    work = _work(page)
+    work.config.outside_text.inpainting_method = "lama_manga"
+    work.config.cleaning.text_segmentation = True
+    work.glyph_map = PageGlyphMap(
+        page, upscale_boxes=False, enabled=True, prob=glyph_prob
+    )
+    monkeypatch.setattr(otp, "_detect_osb_text_color", lambda *a, **k: (0, 0, 0))
+
+    cleaned, data = otp.finish_outside_text_work(work)
+    painted = otp.paint_pending_osb_fills(cleaned, data)
+    out = np.asarray(painted.convert("RGB"))
+
+    # Interior text is erased to white
+    assert (out[135:145, 130:190] == WHITE).all()
+    # All four sides of the narration box border stay black
+    assert (out[y0 + 3, 160] == 0).all()
+    assert (out[y1 - 4, 160] == 0).all()
+    assert (out[140, x0 + 3] == 0).all()
+    assert (out[140, x1 - 4] == 0).all()
