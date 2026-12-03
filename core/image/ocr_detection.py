@@ -736,11 +736,17 @@ class OutsideTextDetector:
         self, image_cv: np.ndarray, boxes: list, confidence: float
     ) -> list[list[tuple[tuple[float, float, float, float], float, int]]]:
         """OSB text detections for each region, from padded crops around it using RF-DETR,
-        as (page box, confidence, class_id) tuples."""
+        as (page box, confidence, class_id) tuples.
+
+        When a region yields multiple distinct crop scales, it must be confirmed on at
+        least two scales including the widest context crop so tight-crop art/clothing
+        hallucinations are filtered out.
+        """
         detector = self.manager.load_rfdetr_comic_layout(token=self.hf_token)
         img_h, img_w = image_cv.shape[:2]
         regions = [tuple(int(c) for c in box) for box in boxes]
-        crops = []  # (region index, crop origin, crop)
+        crops = []  # (region index, crop ordinal, crop origin, crop)
+        crop_counts = [0] * len(regions)
         for index, (x0, y0, x1, y1) in enumerate(regions):
             if x1 <= x0 or y1 <= y0 or x1 <= 0 or y1 <= 0 or x0 >= img_w or y0 >= img_h:
                 continue
@@ -754,16 +760,29 @@ class OutsideTextDetector:
                 if cx1 <= cx0 or cy1 <= cy0 or rect in seen_rects:
                     continue
                 seen_rects.add(rect)
-                crops.append((index, (cx0, cy0), image_cv[cy0:cy1, cx0:cx1]))
+                ordinal = crop_counts[index]
+                crop_counts[index] += 1
+                crops.append((index, ordinal, (cx0, cy0), image_cv[cy0:cy1, cx0:cx1]))
 
         found = [[] for _ in regions]
-        for index, origin, crop in crops:
+        hit_ordinals: list[set[int]] = [set() for _ in regions]
+        for index, ordinal, origin, crop in crops:
             result = detector.predict(crop, threshold=confidence).filter(
                 class_ids=OSB_CLASS_IDS, min_confidence=confidence
             )
-            found[index] += self._near_detections(
-                result, origin, regions[index], confidence
-            )
+            dets = self._near_detections(result, origin, regions[index], confidence)
+            if dets:
+                hit_ordinals[index].add(ordinal)
+                found[index] += dets
+
+        for index, count in enumerate(crop_counts):
+            if count >= 2:
+                widest_ordinal = count - 1
+                if (
+                    len(hit_ordinals[index]) < 2
+                    or widest_ordinal not in hit_ordinals[index]
+                ):
+                    found[index] = []
         return found
 
     def _near_detections(self, result, origin, region, confidence):

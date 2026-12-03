@@ -172,6 +172,70 @@ def test_text_near_boxes_skips_degenerate_empty_regions(monkeypatch):
     assert model.calls == []
 
 
+def test_text_near_boxes_requires_multi_scale_and_wide_context_confirmation(
+    monkeypatch,
+):
+    from core.ml.rfdetr_layout import LayoutDetections
+
+    # Mirrors clothing/art FPs: tight crops hallucinate text, or only a single wide crop
+    # barely crosses threshold; genuine text confirms on >= 2 scales including the widest.
+    image = np.zeros((1000, 1000, 3), np.uint8).view(_Page)
+    tight_only_region = (200, 200, 280, 280)
+    wide_only_region = (500, 200, 580, 280)
+    confirmed_region = (200, 600, 280, 680)
+
+    class _ScaleAwareModel:
+        def predict(self, crop, threshold=0.25):
+            h, w = crop.shape[:2]
+            ox, oy = crop.origin
+            dets = []
+            # Tight-only FP: fires only on smaller crops (width < 260)
+            if ox <= 200 <= ox + w and oy <= 200 <= oy + h and w < 260:
+                dets.append(
+                    ((200 - ox, 200 - oy, 280 - ox, 280 - oy), 0.76, CLASS_SFX_TEXT)
+                )
+            # Single wide-only FP: fires only on widest crop (width >= 260)
+            if ox <= 500 <= ox + w and oy <= 200 <= oy + h and w >= 260:
+                dets.append(
+                    (
+                        (500 - ox, 200 - oy, 580 - ox, 280 - oy),
+                        0.39,
+                        CLASS_NARRATION_BLOCK,
+                    )
+                )
+            # Genuine text: fires on tight and wide crops
+            if ox <= 200 <= ox + w and oy <= 600 <= oy + h and (w < 190 or w >= 260):
+                dets.append(
+                    ((200 - ox, 600 - oy, 280 - ox, 680 - oy), 0.41, CLASS_SFX_TEXT)
+                )
+            if not dets:
+                return LayoutDetections(
+                    xyxy=np.empty((0, 4), dtype=np.float32),
+                    confidence=np.empty((0,), dtype=np.float32),
+                    class_id=np.empty((0,), dtype=np.int64),
+                    masks=None,
+                    orig_shape=(h, w),
+                )
+            return LayoutDetections(
+                xyxy=np.asarray([b for b, _, _ in dets], dtype=np.float32),
+                confidence=np.asarray([c for _, c, _ in dets], dtype=np.float32),
+                class_id=np.asarray([k for _, _, k in dets], dtype=np.int64),
+                masks=None,
+                orig_shape=(h, w),
+            ).filter(min_confidence=threshold)
+
+    detector = _detector_with(_ScaleAwareModel(), monkeypatch)
+    found = detector.detect_text_near(
+        image,
+        [tight_only_region, wide_only_region, confirmed_region],
+        confidence=0.35,
+    )
+
+    assert found[0] == []
+    assert found[1] == []
+    assert len(found[2]) == 2
+
+
 def test_detect_outside_text_routes_narration_and_sfx_and_caption_only_mode(
     monkeypatch,
 ):
