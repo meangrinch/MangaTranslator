@@ -102,7 +102,7 @@ class TranslationConfig:
     reasoning_effort: str | None = (
         None  # None = per-provider fallback in translation._build_generation_config
     )
-    # Claude Opus 4.5+, Sonnet 4.6+, Haiku 5.5+, Fable 5+: how eagerly it spends tokens
+    # Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+: how eagerly it spends tokens
     effort: str | None = "medium"
     verbosity: str | None = None  # GPT-5 and GPT-6 series (high/medium/low)
     send_full_page_context: bool = True

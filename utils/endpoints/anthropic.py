@@ -31,27 +31,6 @@ def _thinking_payload(generation_config: dict[str, Any]) -> dict[str, Any] | Non
     if thinking_type == "disabled":
         # Sonnet 5: Explicitly turn off adaptive thinking (on by default)
         return {"type": "disabled"}
-    if thinking_type != "enabled":
-        return None
-
-    # Older models: Budget-based thinking
-    reasoning_effort = generation_config.get("reasoning_effort")
-    if reasoning_effort == "none":
-        return {"type": "enabled", "budget_tokens": 0}
-    if not reasoning_effort:
-        return None
-    from core.config import calculate_reasoning_budget
-
-    max_tokens = generation_config.get("max_tokens", 4096)
-    # The API rejects budgets under 1024, or not below max_tokens
-    budget_tokens = max(1024, calculate_reasoning_budget(max_tokens, reasoning_effort))
-    if budget_tokens < max_tokens:
-        return {"type": "enabled", "budget_tokens": budget_tokens}
-    log_message(
-        f"max_tokens {max_tokens} leaves no room for a "
-        "thinking budget; sending without thinking",
-        always_print=True,
-    )
     return None
 
 
@@ -143,7 +122,6 @@ def call_anthropic_endpoint(
 
     messages.append({"role": "user", "content": user_content})
 
-    effort_max = _claude_capability_flag(generation_config, "is_claude_effort_max")
     effort_xhigh = _claude_capability_flag(generation_config, "is_claude_effort_xhigh")
     thinking = _thinking_payload(generation_config)
     thinking_type = thinking["type"] if thinking else None
@@ -163,17 +141,16 @@ def call_anthropic_endpoint(
     if (
         effort_xhigh
         or _claude_capability_flag(generation_config, "is_claude_no_sampling")
-        or thinking_type in ("adaptive", "enabled")
+        or thinking_type == "adaptive"
     ):
         del payload["temperature"], payload["top_k"]
 
     effort = generation_config.get("effort")
-    if effort_xhigh:
-        valid_efforts = ("max", "xhigh", "high", "medium", "low")
-    elif effort_max:
-        valid_efforts = ("max", "high", "medium", "low")
-    else:
-        valid_efforts = ("high", "medium", "low")
+    valid_efforts = (
+        ("max", "xhigh", "high", "medium", "low")
+        if effort_xhigh
+        else ("max", "high", "medium", "low")
+    )
     if effort and effort in valid_efforts:
         thinking_off = thinking_type in ("disabled", "between_tools")
         if thinking_off and effort in ("xhigh", "max"):
@@ -181,9 +158,7 @@ def call_anthropic_endpoint(
         payload["output_config"] = {"effort": effort}
 
     if enable_web_search:
-        # 4.6+ models (the max-effort tier) filter results in code execution first
-        web_search_type = "web_search_20260209" if effort_max else "web_search_20250305"
-        payload["tools"] = [{"type": web_search_type, "name": "web_search"}]
+        payload["tools"] = [{"type": "web_search_20260209", "name": "web_search"}]
     payload = {k: v for k, v in payload.items() if v is not None}
 
     content_blocks: list[dict[str, Any]] = []

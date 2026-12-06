@@ -47,9 +47,9 @@ def test_reasoning_effort_becomes_one_the_model_accepts(
 @pytest.mark.parametrize(
     ("provider", "model", "effort", "expected"),
     [
-        ("Anthropic", "claude-opus-4-5", "max", "high"),
+        ("Anthropic", "claude-opus-4-6", "xhigh", "max"),
         # OpenRouter maps efforts itself, so they go out as given
-        ("OpenRouter", "anthropic/claude-opus-4-5", "max", "max"),
+        ("OpenRouter", "anthropic/claude-opus-4-6", "xhigh", "xhigh"),
     ],
 )
 def test_claude_effort_becomes_one_the_model_accepts(provider, model, effort, expected):

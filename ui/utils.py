@@ -497,9 +497,9 @@ def get_reasoning_effort_info_text(
             return "Controls model's internal reasoning effort."
         base_text = "Controls reasoning token allocation relative to 'max_tokens'"
     elif provider == "Anthropic":
-        if anthropic_uses_adaptive_thinking_info(model_name):
-            return "Enables or disables adaptive thinking (auto=model decides, none=disabled)."
-        base_text = "Controls reasoning token allocation relative to 'max_tokens'"
+        return (
+            "Enables or disables adaptive thinking (auto=model decides, none=disabled)."
+        )
     elif provider == "OpenAI":
         return "Controls model's internal reasoning effort."
     elif provider == "SpaceXAI":
@@ -532,12 +532,6 @@ def get_reasoning_effort_info_text(
             model_name
         ) and anthropic_uses_adaptive_thinking_info(model_name):
             return "Enables or disables adaptive thinking (auto=model decides, none=disabled)."
-        elif (
-            is_anthropic_model_family(model_name)
-            and is_anthropic_reasoning_model(model_name)
-            and not anthropic_omits_thinking_config(model_name)
-        ):
-            base_text = "Controls reasoning token allocation relative to 'max_tokens'"
         elif (
             (
                 is_openai_model_family(model_name)
@@ -785,7 +779,7 @@ def get_effort_config(
     provider: str, model_name: str | None
 ) -> tuple[bool, list[str], str | None]:
     """
-    Get effort configuration for Claude Opus 4.5+, Sonnet 4.6+, Haiku 5.5+, and Fable 5+ models (Anthropic/OpenRouter/OpenAI-Compatible).
+    Get effort configuration for Claude Opus/Sonnet 4.6+, Haiku 5.5+, and Fable 5+ models (Anthropic/OpenRouter/OpenAI-Compatible).
 
     Returns:
         Tuple of (visible, choices, default_value)
@@ -1192,7 +1186,7 @@ def update_translation_ui(
         info=reasoning_info_text,
     )
 
-    # Effort dropdown (Claude Opus 4.5+, Sonnet 4.6+, Haiku 5.5+, Fable 5+)
+    # Effort dropdown (Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+)
     effort_visible, effort_choices, effort_default_value = get_effort_config(
         provider, remembered_model
     )
@@ -1404,7 +1398,7 @@ def update_params_for_model(
     max_tokens_value = min(max_tokens_value, max_tokens_maximum)
     max_tokens_update = gr.update(value=max_tokens_value, maximum=max_tokens_maximum)
 
-    # Effort dropdown (Claude Opus 4.5+, Sonnet 4.6+, Haiku 5.5+, Fable 5+)
+    # Effort dropdown (Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+)
     effort_visible, effort_choices, effort_default_value = get_effort_config(
         provider, model_name
     )

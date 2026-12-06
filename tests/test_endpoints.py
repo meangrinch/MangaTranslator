@@ -252,29 +252,18 @@ def test_anthropic_keeps_answer_text_after_tool_blocks(post):
     assert text == "I'll look that up.\n\n1: Hello"
 
 
-@pytest.mark.parametrize("thinking_type", ["adaptive", "enabled"])
-def test_anthropic_drops_sampling_params_while_thinking(post, thinking_type):
+def test_anthropic_drops_sampling_params_while_thinking(post):
     post.body = {"content": [{"type": "text", "text": "ok"}]}
     config = {
         "max_tokens": 4096,
         "temperature": 0.1,
         "top_k": 0,
-        "thinking_type": thinking_type,
-        "reasoning_effort": "low",
+        "thinking_type": "adaptive",
+        "reasoning_effort": "auto",
     }
     call_anthropic_endpoint("key", "claude-sonnet-4-6", [{"text": "go"}], config)
-    assert post.sent["thinking"]["type"] == thinking_type
+    assert post.sent["thinking"] == {"type": "adaptive"}
     assert not {"temperature", "top_k"} & post.sent.keys()
-    if thinking_type == "enabled":
-        # 20% of 4096 is below the API minimum
-        assert post.sent["thinking"]["budget_tokens"] == 1024
-
-
-def test_anthropic_skips_thinking_when_no_budget_fits_under_max_tokens(post):
-    post.body = {"content": [{"type": "text", "text": "ok"}]}
-    config = {"max_tokens": 1024, "thinking_type": "enabled", "reasoning_effort": "low"}
-    call_anthropic_endpoint("key", "claude-opus-4-5-20251101", [{"text": "go"}], config)
-    assert "thinking" not in post.sent
 
 
 def test_anthropic_resumes_paused_turn(post):
@@ -369,8 +358,6 @@ def test_gemini_resumes_response_capped_per_request(post):
 @pytest.mark.parametrize(
     ("model", "effort", "sends_temperature"),
     [
-        ("anthropic/claude-opus-4.5", "low", False),
-        ("anthropic/claude-opus-4.5", "none", True),
         ("anthropic/claude-sonnet-4.6", "auto", False),
         ("anthropic/claude-sonnet-4.6", "high", False),
         ("anthropic/claude-sonnet-4.6", "none", True),

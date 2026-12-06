@@ -453,7 +453,7 @@ def main():
         default="medium",
         choices=["max", "xhigh", "high", "medium", "low"],
         help=(
-            "Claude Opus 4.5+, Sonnet 4.6+, Haiku 5.5+, Fable 5+ only: Controls token spending eagerness when responding. "
+            "Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+ only: Controls token spending eagerness when responding. "
             "'max' and 'xhigh' apply only to models that support them. "
             "Separate from 'max_tokens' and 'reasoning_effort'."
         ),

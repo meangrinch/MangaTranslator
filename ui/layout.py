@@ -1186,7 +1186,7 @@ def create_layout(
                                 elem_id="reasoning_effort_dropdown",
                             )
 
-                            # Effort dropdown (Claude Opus 4.5+, Sonnet 4.6+, Haiku 5.5+, Fable 5+)
+                            # Effort dropdown (Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+)
                             (
                                 _initial_effort_visible,
                                 _initial_effort_choices,
@@ -1207,7 +1207,7 @@ def create_layout(
                                 choices=_initial_effort_choices,
                                 label="Effort",
                                 value=_initial_effort_value,
-                                info="Controls token spending eagerness. Opus 4.5+, Sonnet 4.6+, Haiku 5.5+, Fable 5+ only.",
+                                info="Controls token spending eagerness. Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+ only.",
                                 visible=_initial_effort_visible,
                                 elem_id="effort_dropdown",
                             )

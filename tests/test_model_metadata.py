@@ -3,6 +3,7 @@ import pytest
 from utils.model_metadata import (
     FLUX_SDCPP_INT8_CONVROT,
     _nearest_effort,
+    anthropic_model_flags,
     clamp_openai_reasoning_effort,
     clamp_zai_reasoning_effort,
     flux_sdcpp_valid_diffusion_quant,
@@ -10,6 +11,7 @@ from utils.model_metadata import (
     flux_sdnq_valid_quant,
     flux_valid_backend,
     get_max_tokens_cap,
+    is_anthropic_reasoning_model,
     is_opencode_multimodal_model,
     is_rosetta_model,
     is_sonnet_5_model,
@@ -106,6 +108,12 @@ def test_sonnet_5_and_55_are_distinct():
     assert is_sonnet_5_model("claude-sonnet-5")
 
 
+def test_claude_opus_45_is_not_supported():
+    assert not is_anthropic_reasoning_model("claude-opus-4-5-20251101")
+    assert anthropic_model_flags("claude-opus-4-5-20251101") == {}
+    assert is_anthropic_reasoning_model("claude-opus-4-6")
+
+
 @pytest.mark.parametrize(
     ("model", "expected"),
     [
@@ -148,7 +156,7 @@ def test_is_opencode_multimodal_model(model, expected):
         ("glm-5.2", True, True, False, False),
         ("glm-5.1", True, False, False, False),
         ("glm-5", True, False, False, False),
-        ("glm-4.7", True, False, False, False),
+        ("glm-4.7", False, False, False, False),
         (None, False, False, False, False),
     ],
 )

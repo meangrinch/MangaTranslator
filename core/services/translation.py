@@ -434,10 +434,7 @@ def _claude_thinking_type(flags: dict[str, bool], reasoning_effort: str) -> str 
         if reasoning_effort != "none":
             return "adaptive"
         return "between_tools" if flags.get("is_claude_between_tools") else "disabled"
-    if flags.get("is_claude_effort_max"):
-        return "adaptive" if reasoning_effort != "none" else None
-    # Older models think on a token budget
-    return "enabled" if reasoning_effort != "none" else None
+    return "adaptive" if reasoning_effort != "none" else None
 
 
 def _openrouter_reasoning_effort(

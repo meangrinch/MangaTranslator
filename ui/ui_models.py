@@ -208,7 +208,7 @@ class UIGeneralSettings:
     media_resolution_bubbles: str = "auto"  # Gemini 3+ and SpaceXAI
     media_resolution_context: str = "auto"  # Gemini 3+ and SpaceXAI
     reasoning_effort: str | None = None
-    # Claude Opus 4.5+, Sonnet 4.6+, Haiku 5.5+, Fable 5+: how eagerly it spends tokens
+    # Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+: how eagerly it spends tokens
     effort: str | None = None
     verbosity: str | None = None  # GPT-5 and GPT-6 series (high/medium/low)
     auto_scale: bool = True

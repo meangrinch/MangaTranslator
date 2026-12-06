@@ -701,7 +701,7 @@ def _zai_base_name(model_name: str | None) -> str:
 def is_zai_reasoning_model(model_name: str | None) -> bool:
     """Check if a Z.ai model is reasoning-capable."""
     base = _zai_base_name(model_name)
-    return base.startswith(("glm-4.", "glm-5"))
+    return base.startswith("glm-5")
 
 
 def is_zai_forced_thinking_model(model_name: str | None) -> bool:
@@ -813,10 +813,10 @@ def is_anthropic_reasoning_model(model_name: str | None) -> bool:
     """
     if not model_name:
         return False
-    lm = model_name.lower()
     return (
-        "claude-opus-4" in lm
-        or is_sonnet_46_model(model_name)
+        is_46_model(model_name)
+        or is_opus_47_model(model_name)
+        or is_opus_48_model(model_name)
         or is_sonnet_5_model(model_name)
         or is_sonnet_55_model(model_name)
         or is_opus_5_model(model_name)
@@ -1043,16 +1043,6 @@ def supports_meta_max_effort(model_name: str | None) -> bool:
     )
 
 
-def is_opus_45_model(model_name: str | None) -> bool:
-    """Check if a model is Claude Opus 4.5 (supports effort parameter)."""
-    if not model_name:
-        return False
-    lm = model_name.lower()
-    if "claude" not in lm or "opus" not in lm:
-        return False
-    return ("4.5" in lm) or ("4-5" in lm)
-
-
 def is_opus_46_model(model_name: str | None) -> bool:
     """Check if a model is Claude Opus 4.6 (adaptive thinking, max effort)."""
     if not model_name:
@@ -1145,8 +1135,7 @@ def anthropic_model_flags(model_name: str | None) -> dict[str, bool]:
     """Cumulative Claude API capability flags for generation_config / OpenRouter metadata.
 
     Tiers (each includes the capabilities of tiers below):
-    - Opus 4.5: is_claude_effort
-    - Sonnet/Opus 4.6: + is_claude_effort_max
+    - Sonnet/Opus 4.6: is_claude_effort, is_claude_effort_max
     - Sonnet/Opus 4.7/4.8/5: + is_claude_effort_xhigh (also strips sampling params)
     - Sonnet/Opus 5, Haiku 5.5: + is_claude_adaptive_default
     - Fable 5+, Opus 5.5: same as 4.7+ plus is_claude_omit_thinking
@@ -1190,8 +1179,6 @@ def anthropic_model_flags(model_name: str | None) -> dict[str, bool]:
             "is_claude_effort": True,
             "is_claude_effort_max": True,
         }
-    if is_opus_45_model(model_name):
-        return {"is_claude_effort": True}
     return {}
 
 
@@ -1220,14 +1207,11 @@ def anthropic_reasoning_effort_config(
     model_name: str | None,
 ) -> tuple[bool, list[str], str | None]:
     """Reasoning-effort dropdown config for Anthropic and OpenRouter Claude models."""
-    if anthropic_omits_thinking_config(model_name):
+    if anthropic_omits_thinking_config(model_name) or not is_anthropic_reasoning_model(
+        model_name
+    ):
         return False, [], None
-    if not is_anthropic_reasoning_model(model_name):
-        return False, [], None
-    flags = anthropic_model_flags(model_name)
-    if flags.get("is_claude_effort_max"):
-        return True, ["auto", "none"], "auto"
-    return True, ["high", "medium", "low", "none"], "low"
+    return True, ["auto", "none"], "auto"
 
 
 def anthropic_effort_config(
@@ -1237,13 +1221,9 @@ def anthropic_effort_config(
     flags = anthropic_model_flags(model_name)
     if not flags.get("is_claude_effort"):
         return False, [], None
-    if is_opus_55_model(model_name):
-        return True, ["max", "xhigh", "high", "medium", "low"], "medium"
     if flags.get("is_claude_effort_xhigh"):
         return True, ["max", "xhigh", "high", "medium", "low"], "medium"
-    if flags.get("is_claude_effort_max"):
-        return True, ["max", "high", "medium", "low"], "medium"
-    return True, ["high", "medium", "low"], "medium"
+    return True, ["max", "high", "medium", "low"], "medium"
 
 
 def clamp_claude_effort(model_name: str | None, effort: str) -> str:

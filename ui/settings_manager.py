@@ -81,7 +81,6 @@ PROVIDER_MODELS: dict[str, list[str]] = {
         "claude-opus-4-7",
         "claude-opus-4-6",
         "claude-sonnet-4-6",
-        "claude-opus-4-5-20251101",
     ],
     "SpaceXAI": [
         "grok-4.7",
@@ -112,7 +111,6 @@ PROVIDER_MODELS: dict[str, list[str]] = {
         "glm-5.2",
         "glm-5.1",
         "glm-5",
-        "glm-4.7",
     ],
     "Moonshot AI": [
         "kimi-k3.1-pro",
@@ -243,7 +241,7 @@ DEFAULT_SETTINGS = {
     "upscaling_only": False,
     "test_mode": False,
     "reasoning_effort": None,  # None = the model's default from get_reasoning_effort_config
-    # Claude Opus 4.5+, Sonnet 4.6+, Haiku 5.5+, Fable 5+: how eagerly it spends tokens
+    # Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+: how eagerly it spends tokens
     "effort": "medium",
     "verbosity": "low",  # GPT-5 and GPT-6 series (high/medium/low)
     "enable_web_search": False,
