@@ -42,9 +42,9 @@ CAPTION_ONLY_CLASS_IDS = (CLASS_NARRATION_BLOCK,)
 # Split-SFX merging: RF-DETR sometimes splits one SFX across multiple queries while
 # also emitting a lower-confidence spanning OSB detection in the same pass
 SPLIT_SFX_SPAN_IOA_THRESHOLD = 0.7
-# Max gap between two split pieces relative to the larger box's long side; keeps noisy
-# wide spanning detections from fusing unrelated SFX across art
-SPLIT_SFX_MAX_SPAN_GAP_RATIO = 0.65
+# Max axis-normalized gap between two split pieces (dx / max_w, dy / max_h); keeps
+# noisy wide spanning detections from fusing unrelated SFX or columns across art
+SPLIT_SFX_MAX_SPAN_GAP_RATIO = 0.42
 SPLIT_SFX_SPAN_FLOOR = 0.10
 SPLIT_SFX_MAX_ROUNDS = 6
 # Single-panel full-bleed cover fallback when page-level OSB + recovery find nothing
@@ -210,11 +210,55 @@ class OutsideTextDetector:
                 kept.append(result)
         return kept
 
+    @staticmethod
+    def _result_confidence(result) -> float | None:
+        if len(result) >= 2 and isinstance(result[1], (int, float)):
+            return float(result[1])
+        return None
+
+    def _spans_separated_higher_conf_children(
+        self, candidate, smaller_results: list
+    ) -> bool:
+        """True if `candidate` encloses >=2 higher-conf detections with a wide empty gap."""
+        cand_conf = self._result_confidence(candidate)
+        if cand_conf is None or len(smaller_results) < 2:
+            return False
+        cand_box = candidate[0]
+        children = [
+            res[0]
+            for res in smaller_results
+            if (conf := self._result_confidence(res)) is not None
+            and conf > cand_conf
+            and self.box_is_inside(res[0], cand_box)
+        ]
+        if len(children) < 2:
+            return False
+
+        # Connected components under the same axis-gap limit used for split-SFX merging
+        visited = [False] * len(children)
+        stack = [0]
+        visited[0] = True
+        while stack:
+            cur = stack.pop()
+            for nxt in range(len(children)):
+                if (
+                    not visited[nxt]
+                    and self._axis_gap_ratio(children[cur], children[nxt])
+                    <= SPLIT_SFX_MAX_SPAN_GAP_RATIO
+                ):
+                    visited[nxt] = True
+                    stack.append(nxt)
+        return not all(visited)
+
     def filter_nested_detections(self, results):
         """Remove detections fully contained in larger ones to avoid duplicates.
 
+        Drops a larger lower-confidence box instead when it spans multiple
+        well-separated higher-confidence detections (e.g. text columns or SFX
+        framing artwork).
+
         Args:
-            results: List of detection results (bbox, text, confidence).
+            results: List of detection results (bbox, confidence, ...).
 
         Returns:
             list: Filtered results with nested detections removed.
@@ -231,18 +275,17 @@ class OutsideTextDetector:
         sorted_results = sorted(results, key=get_area, reverse=True)
         filtered_results = []
 
-        for _i, current_result in enumerate(sorted_results):
-            is_nested = False
+        for idx, current_result in enumerate(sorted_results):
             current_bbox = current_result[0]
-
-            for kept_result in filtered_results:
-                kept_bbox = kept_result[0]
-                if self.box_is_inside(current_bbox, kept_bbox):
-                    is_nested = True
-                    break
-
-            if not is_nested:
-                filtered_results.append(current_result)
+            if any(
+                self.box_is_inside(current_bbox, kept[0]) for kept in filtered_results
+            ):
+                continue
+            if self._spans_separated_higher_conf_children(
+                current_result, sorted_results[idx + 1 :]
+            ):
+                continue
+            filtered_results.append(current_result)
 
         return filtered_results
 
@@ -251,14 +294,13 @@ class OutsideTextDetector:
         self.manager.unload_ocr_models()
 
     @staticmethod
-    def _box_gap(box1, box2) -> float:
-        """Chebyshev edge gap between two xyxy boxes (<= 0 when overlapping/touching)."""
-        return float(
-            max(
-                max(box1[0], box2[0]) - min(box1[2], box2[2]),
-                max(box1[1], box2[1]) - min(box1[3], box2[3]),
-            )
-        )
+    def _axis_gap_ratio(box1, box2) -> float:
+        """Axis-normalized edge gap between two xyxy boxes (<= 0 when overlapping)."""
+        dx = float(max(box1[0], box2[0]) - min(box1[2], box2[2]))
+        dy = float(max(box1[1], box2[1]) - min(box1[3], box2[3]))
+        max_w = max(1.0, float(box1[2] - box1[0]), float(box2[2] - box2[0]))
+        max_h = max(1.0, float(box1[3] - box1[1]), float(box2[3] - box2[1]))
+        return max(dx / max_w, dy / max_h)
 
     @staticmethod
     def _panel_index(box, panels) -> int | None:
@@ -309,14 +351,13 @@ class OutsideTextDetector:
         if len(spanning_sfx_boxes) > 0:
             for a_pos, i in enumerate(sfx_indices):
                 box_i = results[i][0]
-                long_i = max(float(box_i[2] - box_i[0]), float(box_i[3] - box_i[1]))
                 for j in sfx_indices[a_pos + 1 :]:
                     if find(i) == find(j) or not same_panel(i, j):
                         continue
                     box_j = results[j][0]
-                    long_j = max(float(box_j[2] - box_j[0]), float(box_j[3] - box_j[1]))
-                    if self._box_gap(box_i, box_j) > SPLIT_SFX_MAX_SPAN_GAP_RATIO * max(
-                        long_i, long_j
+                    if (
+                        self._axis_gap_ratio(box_i, box_j)
+                        > SPLIT_SFX_MAX_SPAN_GAP_RATIO
                     ):
                         continue
                     for span in spanning_sfx_boxes:
@@ -358,14 +399,21 @@ class OutsideTextDetector:
                         continue
                     box_i, box_j = results[i][0], results[j][0]
                     for group in glyph_groups:
-                        if any(
-                            self.box_ioa(comp, box_i) > VERIFIED_LETTER_OVERLAP
-                            for comp in group.components
-                        ) and any(
-                            self.box_ioa(comp, box_j) > VERIFIED_LETTER_OVERLAP
-                            for comp in group.components
-                        ):
-                            union(i, j)
+                        # Require exclusive letters in both boxes so an unrelated box's
+                        # corner overlap or containment does not absorb another SFX
+                        has_i_only = False
+                        has_j_only = False
+                        for comp in group.components:
+                            in_i = self.box_ioa(comp, box_i) > VERIFIED_LETTER_OVERLAP
+                            in_j = self.box_ioa(comp, box_j) > VERIFIED_LETTER_OVERLAP
+                            if in_i and not in_j:
+                                has_i_only = True
+                            elif in_j and not in_i:
+                                has_j_only = True
+                            if has_i_only and has_j_only:
+                                union(i, j)
+                                break
+                        if find(i) == find(j):
                             break
 
         grouped: dict[int, list[int]] = {}

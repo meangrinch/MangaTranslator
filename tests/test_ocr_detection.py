@@ -499,6 +499,154 @@ def test_detect_outside_text_uses_narration_spanning_box_for_split_sfx(monkeypat
     assert tuple(results[0][0].tolist()) == (100.0, 20.0, 275.0, 120.0)
 
 
+def test_detect_outside_text_keeps_separated_higher_conf_columns_over_spanning_box(
+    monkeypatch,
+):
+    # Mirrors one_punch_man_6.jpg: two tall vertical columns framing a face with a
+    # wide horizontal gap under a lower-confidence spanning box above threshold.
+    model = _FakeLayoutCropModel(
+        [
+            ((50, 350, 420, 1125), 0.99, CLASS_FRAME),
+            ((56, 356, 157, 1119), 0.62, CLASS_NARRATION_BLOCK),
+            ((306, 360, 412, 1106), 0.45, CLASS_NARRATION_BLOCK),
+            ((54, 359, 416, 1112), 0.43, CLASS_NARRATION_BLOCK),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (800, 1150), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.35,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(50, 350, 420, 1125)],
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in results}
+    assert boxes == {
+        (56.0, 356.0, 157.0, 1119.0),
+        (306.0, 360.0, 412.0, 1106.0),
+    }
+
+
+def test_detect_outside_text_keeps_distant_higher_conf_sfx_over_spanning_box(
+    monkeypatch,
+):
+    # Mirrors imgi_31_29.jpg at default confidence=0.35: two separated footsteps under a
+    # lower-conf spanning box that is itself above 0.35, plus a tight legitimate parent
+    # whose overlapping children should still collapse into the parent.
+    model = _FakeLayoutCropModel(
+        [
+            ((0, 0, 900, 1280), 0.99, CLASS_FRAME),
+            ((308, 28, 416, 165), 0.63, CLASS_SFX_TEXT),
+            ((182, 350, 315, 501), 0.67, CLASS_SFX_TEXT),
+            ((180, 29, 418, 498), 0.41, CLASS_SFX_TEXT),
+            # Tight overlapping sub-detections inside a valid parent
+            ((600, 600, 720, 740), 0.36, CLASS_SFX_TEXT),
+            ((602, 602, 665, 680), 0.42, CLASS_SFX_TEXT),
+            ((655, 660, 718, 738), 0.44, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (900, 1280), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.35,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 900, 1280)],
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in results}
+    assert boxes == {
+        (308.0, 28.0, 416.0, 165.0),
+        (182.0, 350.0, 315.0, 501.0),
+        (600.0, 600.0, 720.0, 740.0),
+    }
+
+
+def test_detect_outside_text_does_not_chain_split_sfx_across_wide_gap(monkeypatch):
+    # Mirrors female_knight_raw_1.jpg: arching wind SFX framing a knight's helmet.
+    # Tight pairs (left and right) should merge, but the 125 px gap across the helmet
+    # and 68 px gap across the hood must not chain into one full-width box.
+    model = _FakeLayoutCropModel(
+        [
+            ((0, 0, 844, 860), 0.99, CLASS_FRAME),
+            ((23, 120, 116, 223), 0.63, CLASS_SFX_TEXT),
+            ((90, 46, 156, 121), 0.59, CLASS_SFX_TEXT),
+            ((224, 0, 359, 89), 0.48, CLASS_SFX_TEXT),
+            ((484, 23, 569, 79), 0.351, CLASS_SFX_TEXT),
+            ((576, 55, 752, 210), 0.40, CLASS_SFX_TEXT),
+            # Low-conf spanning detections emitted by RF-DETR
+            ((21, 43, 158, 225), 0.21, CLASS_SFX_TEXT),
+            ((480, 18, 755, 211), 0.347, CLASS_SFX_TEXT),
+            ((222, 2, 756, 206), 0.21, CLASS_SFX_TEXT),
+            ((24, 32, 754, 227), 0.25, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (844, 1200), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.35,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 844, 860)],
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in results}
+    assert boxes == {
+        (23.0, 46.0, 156.0, 223.0),
+        (224.0, 0.0, 359.0, 89.0),
+        (484.0, 23.0, 752.0, 210.0),
+    }
+
+
+def test_merge_split_sfx_pass2_requires_exclusive_glyphs_in_both_boxes():
+    # Mirrors manhwa/605316266 post-recovery: a large diagonal box clips the corner of
+    # an unrelated SFX and encloses another. Pass 2 must not merge them when the glyph
+    # group does not have exclusive letters in both boxes.
+    detector = _detector()
+    big_diag = (np.array([100, 200, 600, 800], dtype=np.float32), 0.92, CLASS_SFX_TEXT)
+    corner_thud = (
+        np.array([450, 140, 620, 230], dtype=np.float32),
+        0.68,
+        CLASS_SFX_TEXT,
+    )
+    nested_bang = (
+        np.array([120, 620, 280, 780], dtype=np.float32),
+        0.54,
+        CLASS_SFX_TEXT,
+    )
+
+    glyph_prob = np.zeros((900, 700), dtype=np.float32)
+    # Letters of corner_thud: both inside corner_thud, one happens to fall inside big_diag's empty corner
+    glyph_prob[155:195, 470:510] = 1.0
+    glyph_prob[202:225, 520:560] = 1.0
+    # Letters of nested_bang: inside both nested_bang and big_diag
+    glyph_prob[650:700, 150:200] = 1.0
+    # Separate diagonal letters of big_diag away from corner_thud and nested_bang
+    glyph_prob[300:360, 160:220] = 1.0
+    glyph_prob[450:510, 350:410] = 1.0
+
+    merged = detector.merge_split_sfx_detections(
+        [big_diag, corner_thud, nested_bang],
+        np.empty((0, 4), dtype=np.float32),
+        panels=[(0, 0, 700, 900)],
+        get_glyph_prob=lambda: glyph_prob,
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in merged}
+    assert boxes == {
+        (100.0, 200.0, 600.0, 800.0),
+        (450.0, 140.0, 620.0, 230.0),
+        (120.0, 620.0, 280.0, 780.0),
+    }
+
+
 def test_detect_cover_fallback_text_rescues_glyph_confirmed_titles(monkeypatch):
     model = _FakeLayoutCropModel(
         [
@@ -610,6 +758,7 @@ def test_local_ocr_extractors_propagate_model_load_errors(
 
 def test_score_crops_with_hayai_ocr_computes_eos_prob_and_entropy(monkeypatch):
     import math
+
     import torch
 
     from core.image.ocr_detection import HayaiOcrScore, score_crops_with_hayai_ocr
