@@ -306,3 +306,136 @@ def test_save_config_click_allows_roi_shrink_px_up_to_10(app, tmp_path, monkeypa
     callbacks.handle_save_config_click(*args)
     saved = settings_manager.get_saved_settings()
     assert saved["roi_shrink_px"] == 10
+
+
+def _enclosing_group(block):
+    cur = block.parent
+    while cur is not None and not isinstance(cur, gr.Group):
+        cur = cur.parent
+    return cur
+
+
+def test_split_long_strips_checkbox_is_in_output_group(app):
+    split_cb = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "Split Long Strips"
+    )
+    output_format_radio = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "Image Output Format"
+    )
+    seg_model_radio = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "Segmentation Model"
+    )
+
+    assert split_cb.value is True
+    assert _enclosing_group(split_cb) is _enclosing_group(output_format_radio)
+    assert _enclosing_group(split_cb) is not _enclosing_group(seg_model_radio)
+
+
+def test_single_translate_toggles_between_image_and_gallery_for_split_sections(
+    app, tmp_path, monkeypatch
+):
+    from PIL import Image
+
+    from ui import logic, utils
+
+    events = _events_by_name(app)
+    translate_event = events["handle_translate_click"]
+    output_ids = [getattr(c, "elem_id", None) for c in translate_event.outputs]
+    assert output_ids == [
+        "translator_output_image",
+        "translator_output_gallery",
+        "translator_status_message",
+    ]
+
+    clear_event = next(
+        dep
+        for dep in app.fns.values()
+        if [getattr(c, "elem_id", None) for c in dep.outputs]
+        == [
+            "translator_input_image",
+            "translator_output_image",
+            "translator_output_gallery",
+            "translator_status_message",
+        ]
+    )
+    _, clear_img, clear_gal, clear_status = clear_event.fn()
+    assert clear_img["visible"] is True and clear_img["value"] is None
+    assert clear_gal["visible"] is False and clear_gal["value"] is None
+    assert clear_status["value"] == ""
+
+    sample_img = Image.new("RGB", (100, 1400))
+    input_path = tmp_path / "strip.png"
+    sample_img.save(input_path)
+    single_out = tmp_path / "strip_translated.png"
+    section_outs = [
+        tmp_path / "strip_translated_01.png",
+        tmp_path / "strip_translated_02.png",
+    ]
+
+    shared_args = tuple(getattr(c, "value", None) for c in translate_event.inputs[1:])
+    monkeypatch.setattr(utils, "validate_image", lambda _p: (True, ""))
+    monkeypatch.setattr(callbacks, "_validate_ui_state", lambda _s: None)
+
+    # Single file output -> image visible, gallery hidden
+    monkeypatch.setattr(
+        logic,
+        "translate_manga_logic",
+        lambda **_: (sample_img, [single_out]),
+    )
+    img_upd, gal_upd, status_upd = callbacks.handle_translate_click(
+        str(input_path),
+        *shared_args,
+        models_dir=tmp_path,
+        fonts_base_dir=tmp_path,
+        target_device=torch.device("cpu"),
+    )
+    assert img_upd["visible"] is True
+    assert img_upd["value"] is not None
+    assert gal_upd["visible"] is False
+    assert gal_upd["value"] is None
+    assert str(single_out) in status_upd["value"]
+
+    # Multiple section files -> gallery visible, image hidden
+    monkeypatch.setattr(
+        logic,
+        "translate_manga_logic",
+        lambda **_: (sample_img, section_outs),
+    )
+    img_upd, gal_upd, status_upd = callbacks.handle_translate_click(
+        str(input_path),
+        *shared_args,
+        models_dir=tmp_path,
+        fonts_base_dir=tmp_path,
+        target_device=torch.device("cpu"),
+    )
+    assert img_upd["visible"] is False
+    assert img_upd["value"] is None
+    assert gal_upd["visible"] is True
+    assert gal_upd["value"] == [str(p) for p in section_outs]
+    assert "2 sections" in status_upd["value"]
+    assert str(section_outs[0]) in status_upd["value"]
+    assert str(section_outs[-1]) in status_upd["value"]
+
+    # Failure resets to empty visible image and hidden gallery
+    def _boom(**_):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(logic, "translate_manga_logic", _boom)
+    img_upd, gal_upd, status_upd = callbacks.handle_translate_click(
+        str(input_path),
+        *shared_args,
+        models_dir=tmp_path,
+        fonts_base_dir=tmp_path,
+        target_device=torch.device("cpu"),
+    )
+    assert img_upd["visible"] is True
+    assert img_upd["value"] is None
+    assert gal_upd["visible"] is False
+    assert gal_upd["value"] is None
+    assert "boom" in status_upd["value"]

@@ -541,6 +541,15 @@ def _detect_strip_text_rows(
     return [(int(box[1]), int(box[3])) for box in boxes]
 
 
+def _section_output_paths(output_path: Path, count: int) -> list[Path]:
+    """Zero-padded numbered output paths for split strip sections."""
+    pad = max(2, len(str(count)))
+    return [
+        output_path.with_name(f"{output_path.stem}_{i:0{pad}d}{output_path.suffix}")
+        for i in range(1, count + 1)
+    ]
+
+
 def _translate_strip(
     image_path: Path,
     strip: Image.Image,
@@ -554,8 +563,9 @@ def _translate_strip(
     previous_context_texts_provider: Callable[[], list[list[str]]] | None,
     ocr_texts_out: list[str] | None,
     empty_bubbles_out: list | None = None,
+    saved_paths_out: list[Path] | None = None,
 ) -> Image.Image:
-    """Translate a long strip section by section and stitch the results back together."""
+    """Translate a long strip section by section, saving sections or stitching them back."""
     start_time = time.time()
     width, height = strip.size
     bounds = [0, *cut_rows, height]
@@ -565,10 +575,7 @@ def _translate_strip(
         always_print=True,
     )
 
-    section_config = replace(
-        config,
-        preprocessing=replace(config.preprocessing, split_long_strips=False),
-    )
+    section_config = config
     if config.preprocessing.auto_scale:
         # Section heights vary, so scaling each by its own area would change font sizes
         # and kernels from one section to the next. All share a nominal section's scale.
@@ -613,6 +620,7 @@ def _translate_strip(
                 ocr_texts_out=texts,
                 strip_glyph_size=strip_glyph_size,
                 empty_bubbles_out=empty_bubbles_out,
+                _allow_strip_split=False,
             )
             sections.append(_as_mode(section, target_mode))
             if texts:
@@ -629,13 +637,29 @@ def _translate_strip(
         offset += section.height
 
     if output_path:
-        save_image_with_compression(
-            stitched,
-            output_path,
-            jpeg_quality=config.output.jpeg_quality,
-            png_compression=config.output.png_compression,
-            verbose=config.verbose,
-        )
+        output_path = Path(output_path)
+        if config.output.split_long_strips:
+            section_paths = _section_output_paths(output_path, len(sections))
+            for section, section_out_path in zip(sections, section_paths, strict=True):
+                save_image_with_compression(
+                    section,
+                    section_out_path,
+                    jpeg_quality=config.output.jpeg_quality,
+                    png_compression=config.output.png_compression,
+                    verbose=config.verbose,
+                )
+            if saved_paths_out is not None:
+                saved_paths_out.extend(section_paths)
+        else:
+            save_image_with_compression(
+                stitched,
+                output_path,
+                jpeg_quality=config.output.jpeg_quality,
+                png_compression=config.output.png_compression,
+                verbose=config.verbose,
+            )
+            if saved_paths_out is not None:
+                saved_paths_out.append(output_path)
 
     log_message(
         f"Strip processing completed in {time.time() - start_time:.2f}s",
@@ -754,6 +778,7 @@ def _finish_page(
     output_path: str | Path | None,
     target_mode: str,
     start_time: float,
+    saved_paths_out: list[Path] | None = None,
 ) -> Image.Image:
     """Apply the optional final upscale and save the page if an output path is given."""
     verbose = config.verbose
@@ -781,6 +806,8 @@ def _finish_page(
         except ImageProcessingError as e:
             log_message(f"Failed to save image: {e}", always_print=True)
             raise
+        if saved_paths_out is not None:
+            saved_paths_out.append(Path(output_path))
 
     log_message(
         f"Processing completed in {time.time() - start_time:.2f}s", always_print=True
@@ -1680,6 +1707,8 @@ def translate_and_render(
     ocr_texts_out: list[str] | None = None,
     strip_glyph_size: list[float] | None = None,
     empty_bubbles_out: list | None = None,
+    saved_paths_out: list[Path] | None = None,
+    _allow_strip_split: bool = True,
 ):
     """
     Main function to translate manga speech bubbles and render translations using a config object.
@@ -1733,7 +1762,7 @@ def translate_and_render(
     log_message(f"Target mode: {target_mode}", verbose=verbose)
     page = convert_image_to_target_mode(pil_original, target_mode, verbose)
 
-    if config.preprocessing.split_long_strips and not config.upscaling_only:
+    if _allow_strip_split and not config.upscaling_only:
         cut_rows = find_cut_rows(
             page, lambda crop: _detect_strip_text_rows(crop, image_path, config)
         )
@@ -1751,6 +1780,7 @@ def translate_and_render(
                 previous_context_texts_provider,
                 ocr_texts_out,
                 empty_bubbles_out,
+                saved_paths_out=saved_paths_out,
             )
 
     page, _ = _apply_pre_upscale_if_needed(page, config, verbose)
@@ -1760,7 +1790,14 @@ def translate_and_render(
             "Upscaling only mode - skipping detection and translation",
             always_print=True,
         )
-        return _finish_page(page, config, output_path, target_mode, start_time)
+        return _finish_page(
+            page,
+            config,
+            output_path,
+            target_mode,
+            start_time,
+            saved_paths_out=saved_paths_out,
+        )
 
     processing_scale = _resolve_processing_scale(page, config)
     get_cache().set_current_image(page, verbose)
@@ -1817,7 +1854,14 @@ def translate_and_render(
 
     if not bubble_data and not outside_text_data:
         log_message("No speech bubbles or outside text detected", always_print=True)
-        return _finish_page(page, config, output_path, target_mode, start_time)
+        return _finish_page(
+            page,
+            config,
+            output_path,
+            target_mode,
+            start_time,
+            saved_paths_out=saved_paths_out,
+        )
     if bubble_data:
         log_message(f"Detected {len(bubble_data)} bubbles", verbose=verbose)
     if outside_text_data:
@@ -1835,7 +1879,14 @@ def translate_and_render(
     if config.cleaning_only:
         log_message("Cleaning only mode - skipping translation", always_print=True)
         cleaned = paint_pending_osb_fills(cleaned, outside_text_data)
-        return _finish_page(cleaned, config, output_path, target_mode, start_time)
+        return _finish_page(
+            cleaned,
+            config,
+            output_path,
+            target_mode,
+            start_time,
+            saved_paths_out=saved_paths_out,
+        )
 
     sizes = _scaled_render_sizes(config, processing_scale)
     bubble_data = _prepare_bubble_crops(
@@ -1858,7 +1909,14 @@ def translate_and_render(
         )
         if overlap:
             cleaned, _ = finish_deferred_cleaning()
-        return _finish_page(cleaned, config, output_path, target_mode, start_time)
+        return _finish_page(
+            cleaned,
+            config,
+            output_path,
+            target_mode,
+            start_time,
+            saved_paths_out=saved_paths_out,
+        )
     _raise_if_cancelled(cancellation_manager)
 
     sorted_bubble_data = _sort_text_elements(
@@ -1978,7 +2036,14 @@ def translate_and_render(
         cancellation_manager,
     )
     cleaned = paint_pending_osb_fills(cleaned, outside_text_data)
-    return _finish_page(cleaned, config, output_path, target_mode, start_time)
+    return _finish_page(
+        cleaned,
+        config,
+        output_path,
+        target_mode,
+        start_time,
+        saved_paths_out=saved_paths_out,
+    )
 
 
 def _resolve_output_path(

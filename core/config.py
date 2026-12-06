@@ -221,6 +221,7 @@ class OutputConfig:
     upscale_final_image: bool = False
     image_upscale_factor: float = 2.0
     image_upscale_model: str = "model_lite"  # "model" or "model_lite"
+    split_long_strips: bool = True
 
 
 @dataclass
@@ -268,7 +269,6 @@ class PreprocessingConfig:
     upscale_initial_image: bool = False
     upscale_factor: float = 2.0
     auto_scale: bool = True
-    split_long_strips: bool = True
 
 
 def resolve_osb_font_dir(bubble: dict[str, Any], config: MangaTranslatorConfig) -> str:

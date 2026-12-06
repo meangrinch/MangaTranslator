@@ -471,7 +471,6 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "conjoined_detection",
     "panel_confidence",
     "use_panel_sorting",
-    "split_long_strips",
     # Cleaning
     "thresholding_value",
     "use_otsu_threshold",
@@ -523,6 +522,7 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "output_format",
     "jpeg_quality",
     "png_compression",
+    "split_long_strips",
     "image_upscale_mode",
     "image_upscale_factor",
     "image_upscale_model",

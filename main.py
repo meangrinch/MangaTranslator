@@ -323,15 +323,6 @@ def main():
         help="Reading direction for sorting bubbles (rtl or ltr)",
     )
     parser.add_argument(
-        "--no-split-long-strips",
-        action="store_false",
-        dest="split_long_strips",
-        help=(
-            "Disable splitting of long manhwa/manhua strips (taller than 8x their width) "
-            "into sections that are translated separately and stitched back together."
-        ),
-    )
-    parser.add_argument(
         "--use-otsu-threshold",
         action="store_true",
         help="Force Otsu's method for thresholding instead of the fixed value (on all bubbles)",
@@ -609,6 +600,15 @@ def main():
         choices=["auto", "png", "jpeg"],
         default="png",
         help="Output image format (auto uses input format)",
+    )
+    parser.add_argument(
+        "--no-split-long-strips",
+        action="store_false",
+        dest="split_long_strips",
+        help=(
+            "Stitch translated sections of long manhwa/manhua strips (taller than 8x "
+            "their width) back into one long image instead of saving separate section files."
+        ),
     )
     parser.add_argument(
         "--image-upscale-mode",
@@ -1339,6 +1339,7 @@ def main():
             upscale_final_image=args.image_upscale_mode == "final",
             image_upscale_factor=args.image_upscale_factor,
             image_upscale_model=args.image_upscale_model,
+            split_long_strips=args.split_long_strips,
         ),
         outside_text=OutsideTextConfig(
             enabled=args.osb_enable,
@@ -1389,7 +1390,6 @@ def main():
             upscale_initial_image=args.image_upscale_mode == "initial",
             upscale_factor=args.image_upscale_factor,
             auto_scale=args.auto_scale,
-            split_long_strips=args.split_long_strips,
         ),
         test_mode=args.test_mode,
     )
@@ -1574,11 +1574,22 @@ def main():
 
         try:
             log_message(f"Processing {input_path}...", always_print=True)
-            translate_and_render(input_path, config, output_path)
-            log_message(
-                f"Translation complete. Result saved to {output_path}",
-                always_print=True,
+            saved_paths: list[Path] = []
+            translate_and_render(
+                input_path, config, output_path, saved_paths_out=saved_paths
             )
+            if len(saved_paths) > 1:
+                log_message(
+                    f"Translation complete. Saved {len(saved_paths)} sections: "
+                    f"{saved_paths[0]} ... {saved_paths[-1]}",
+                    always_print=True,
+                )
+            else:
+                final_path = saved_paths[0] if saved_paths else output_path
+                log_message(
+                    f"Translation complete. Result saved to {final_path}",
+                    always_print=True,
+                )
         except Exception as e:
             log_message(f"Error processing {input_path}: {e}", always_print=True)
             raise SystemExit(1) from e

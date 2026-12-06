@@ -360,3 +360,19 @@ def test_to_save_dict_preserves_batch_previous_context_image_count():
         }
     )
     assert state.to_save_dict()["batch_previous_context_image_count"] == 3
+
+
+def test_split_long_strips_lives_in_output_settings_and_maps_to_backend(tmp_path):
+    from ui.ui_models import UIConfigState, map_ui_to_backend_config
+
+    default_state = UIConfigState.from_dict({})
+    assert default_state.output.split_long_strips is True
+    assert not hasattr(default_state.general, "split_long_strips")
+    assert default_state.to_save_dict()["split_long_strips"] is True
+
+    stitched_state = UIConfigState.from_dict({"split_long_strips": False})
+    assert stitched_state.output.split_long_strips is False
+    assert stitched_state.to_save_dict()["split_long_strips"] is False
+
+    backend = map_ui_to_backend_config(stitched_state, tmp_path, None, is_batch=False)
+    assert backend.output.split_long_strips is False

@@ -170,7 +170,8 @@
 }
 
 /* Gradio hardcodes overflow-y: scroll, which shows an empty scrollbar track */
-#batch_output_gallery .grid-wrap {
+#batch_output_gallery .grid-wrap,
+#translator_output_gallery .grid-wrap {
     overflow-y: auto !important;
 }
 

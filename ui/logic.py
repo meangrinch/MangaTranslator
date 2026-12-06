@@ -133,7 +133,7 @@ def translate_manga_logic(
     fonts_base_dir: Path,
     output_base_dir: Path = Path("./output"),
     cancellation_manager: Optional["CancellationManager"] = None,
-) -> tuple[Image.Image, Path]:
+) -> tuple[Image.Image, list[Path]]:
     """
     Processes a single manga image. Handles core validation, calls the core pipeline,
     and returns the processed image or raises standard exceptions.
@@ -150,7 +150,7 @@ def translate_manga_logic(
     Returns:
         A tuple containing:
             - The translated PIL Image object.
-            - The Path object where the image was saved.
+            - List of Path objects where the output image (or split sections) were saved.
 
     Raises:
         FileNotFoundError: If required models or fonts are not found.
@@ -216,17 +216,19 @@ def translate_manga_logic(
             output_base_dir / f"{original_name}_translated_{timestamp}{output_ext}"
         )
 
+        saved_paths: list[Path] = []
         translated_image = translate_and_render(
             image_path=image_path_for_processing,
             config=config,
             output_path=save_path,
             cancellation_manager=cancellation_manager,
+            saved_paths_out=saved_paths,
         )
 
         if not translated_image:
             raise LogicError("Translation process failed to return an image.")
 
-        return translated_image, save_path
+        return translated_image, saved_paths or [save_path]
 
     except (FontError, RenderingError) as e:
         raise LogicError(f"Text rendering failed: {e!s}") from e

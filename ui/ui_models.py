@@ -123,6 +123,7 @@ class UIOutputSettings:
     image_upscale_mode: str = "off"  # "off", "initial", "final"
     image_upscale_factor: float = 2.0
     image_upscale_model: str = "model_lite"  # "model" or "model_lite"
+    split_long_strips: bool = True
 
 
 @dataclass
@@ -209,7 +210,6 @@ class UIGeneralSettings:
     effort: str | None = None
     verbosity: str | None = None  # GPT-5 and GPT-6 series (high/medium/low)
     auto_scale: bool = True
-    split_long_strips: bool = True
     overlap_llm_with_inpaint: bool = True
 
 
@@ -370,6 +370,7 @@ class UIConfigState:
             "image_upscale_mode": self.output.image_upscale_mode,
             "image_upscale_factor": self.output.image_upscale_factor,
             "image_upscale_model": self.output.image_upscale_model,
+            "split_long_strips": self.output.split_long_strips,
             "verbose": self.general.verbose,
             "cleaning_only": self.general.cleaning_only,
             "upscaling_only": self.general.upscaling_only,
@@ -385,7 +386,6 @@ class UIConfigState:
             "effort": self.general.effort,
             "verbosity": self.general.verbosity,
             "auto_scale": self.general.auto_scale,
-            "split_long_strips": self.general.split_long_strips,
             "input_language": self.input_language,
             "output_language": self.output_language,
             "batch_input_language": self.batch_input_language,
@@ -702,6 +702,9 @@ class UIConfigState:
                     "image_upscale_model",
                     defaults.get("image_upscale_model", "model_lite"),
                 ),
+                split_long_strips=data.get(
+                    "split_long_strips", defaults.get("split_long_strips", True)
+                ),
             ),
             general=UIGeneralSettings(
                 huggingface_token=data.get(
@@ -746,9 +749,6 @@ class UIConfigState:
                 effort=data.get("effort", defaults.get("effort", "medium")),
                 verbosity=data.get("verbosity", defaults.get("verbosity", "low")),
                 auto_scale=data.get("auto_scale", defaults.get("auto_scale", True)),
-                split_long_strips=data.get(
-                    "split_long_strips", defaults.get("split_long_strips", True)
-                ),
                 overlap_llm_with_inpaint=bool(
                     data.get(
                         "overlap_llm_with_inpaint",
@@ -932,6 +932,7 @@ def map_ui_to_backend_config(
         upscale_final_image=upscale_mode == "final",
         image_upscale_factor=upscale_factor,
         image_upscale_model=ui_state.output.image_upscale_model,
+        split_long_strips=ui_state.output.split_long_strips,
     )
 
     # Determine OSB SFX and narration fonts (each falls back independently to main font)
@@ -988,7 +989,6 @@ def map_ui_to_backend_config(
         upscale_initial_image=upscale_mode == "initial",
         upscale_factor=upscale_factor,
         auto_scale=ui_state.general.auto_scale,
-        split_long_strips=ui_state.general.split_long_strips,
     )
 
     backend_config = MangaTranslatorConfig(

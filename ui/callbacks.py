@@ -381,6 +381,7 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             image_upscale_mode=image_upscale_mode_val,
             image_upscale_factor=image_upscale_factor_val,
             image_upscale_model=image_upscale_model_val,
+            split_long_strips=split_long_strips_val,
         ),
         general=UIGeneralSettings(
             huggingface_token=outside_text_huggingface_token_val,
@@ -399,7 +400,6 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             effort=effort_val,
             verbosity=verbosity_val,
             auto_scale=auto_scale_val,
-            split_long_strips=split_long_strips_val,
             overlap_llm_with_inpaint=bool(final_overlap_llm_with_inpaint),
         ),
         input_language=final_input_language,
@@ -500,7 +500,7 @@ def _format_single_success_message(
     result_image: Image.Image,
     backend_config: MangaTranslatorConfig,
     font_dir_path: Path,
-    save_path: Path,
+    saved_paths: list[Path],
     processing_time: float,
 ) -> str:
     """Formats the success message for single image translation."""
@@ -638,7 +638,7 @@ def _format_single_success_message(
         msg_parts.append(f"• JPEG Quality: {backend_config.output.jpeg_quality}\n")
     else:
         try:
-            ext = save_path.suffix.lower()
+            ext = saved_paths[0].suffix.lower() if saved_paths else ""
         except Exception:
             ext = ""
         if ext in {".jpg", ".jpeg"}:
@@ -654,10 +654,17 @@ def _format_single_success_message(
         else:
             msg_parts.append("• Output Format: auto\n")
 
+    if len(saved_paths) > 1:
+        saved_summary = (
+            f"{saved_paths[0]} ... {saved_paths[-1]} ({len(saved_paths)} sections)"
+        )
+    else:
+        saved_summary = str(saved_paths[0]) if saved_paths else ""
+
     msg_parts.extend(
         [
             f"\n• Processing Time: {processing_time:.2f} seconds\n",
-            f"• Saved to: {save_path}",
+            f"• Saved to: {saved_summary}",
         ]
     )
     return "".join(msg_parts)
@@ -872,12 +879,16 @@ def handle_translate_click(
     models_dir: Path,
     fonts_base_dir: Path,
     target_device: torch.device | None,
-) -> tuple[Image.Image | None, str]:
+) -> tuple[Any, Any, Any]:
     """Callback for the 'Translate' button click. Uses dataclasses for config."""
     input_image_path = args[0]
     start_time = time.time()
     cancellation_manager = cancellation.CancellationManager()
     cancellation.activate(cancellation_manager)
+    empty_output = (
+        gr.update(value=None, visible=True),
+        gr.update(value=None, visible=False),
+    )
     try:
         img_valid, img_msg = utils.validate_image(input_image_path)
         if not img_valid:
@@ -895,7 +906,7 @@ def handle_translate_click(
         )
         selected_font_pack_name = ui_state.font_pack
 
-        result_image, save_path = logic.translate_manga_logic(
+        result_image, saved_paths = logic.translate_manga_logic(
             image=input_image_path,
             config=backend_config,
             selected_font_pack_name=selected_font_pack_name,
@@ -916,29 +927,39 @@ def handle_translate_click(
             result_image,
             backend_config,
             font_dir_path,
-            save_path,
+            saved_paths,
             processing_time,
         )
 
-        return result_image.copy(), _status_update(status_msg)
+        if len(saved_paths) > 1:
+            return (
+                gr.update(value=None, visible=False),
+                gr.update(value=[str(p) for p in saved_paths], visible=True),
+                _status_update(status_msg),
+            )
+        return (
+            gr.update(value=result_image.copy(), visible=True),
+            gr.update(value=None, visible=False),
+            _status_update(status_msg),
+        )
 
     except gr.Error as e:
         cleaned = _clean_error_message(e)
         gr.Warning(cleaned)
-        return None, _status_update(cleaned)
+        return (*empty_output, _status_update(cleaned))
     except CancellationError:
-        return None, _status_update("Translation cancelled by user.")
+        return (*empty_output, _status_update("Translation cancelled by user."))
     except (ValidationError, FileNotFoundError, ValueError, logic.LogicError) as e:
         cleaned = _clean_error_message(e)
         gr.Warning(cleaned)
-        return None, _status_update(cleaned)
+        return (*empty_output, _status_update(cleaned))
     except Exception as e:
         import traceback
 
         traceback.print_exc()
         cleaned = _clean_error_message(f"An unexpected error occurred: {e!s}")
         gr.Warning(cleaned)
-        return None, _status_update(cleaned)
+        return (*empty_output, _status_update(cleaned))
 
 
 def handle_zip_or_failed_paths_upload(
@@ -1382,6 +1403,7 @@ def handle_save_config_click(*args: Any) -> str:
             image_upscale_mode=image_upscale_mode_val,
             image_upscale_factor=image_upscale_factor_val,
             image_upscale_model=image_upscale_model_val,
+            split_long_strips=split_long_strips_val,
         ),
         general=UIGeneralSettings(
             huggingface_token=outside_text_huggingface_token_val,
@@ -1400,7 +1422,6 @@ def handle_save_config_click(*args: Any) -> str:
             effort=effort_val,
             verbosity=verbosity_val,
             auto_scale=auto_scale_val,
-            split_long_strips=split_long_strips_val,
             overlap_llm_with_inpaint=bool(overlap_llm_with_inpaint_val),
         ),
         input_language=s_in_lang,
@@ -1835,7 +1856,7 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
             interactive=default_ui_state.output.image_upscale_mode != "off",
         ),
         default_ui_state.general.auto_scale,
-        default_ui_state.general.split_long_strips,
+        default_ui_state.output.split_long_strips,
         default_ui_state.batch_parallel_requests,
         default_ui_state.batch_parallel_within_pages,
         default_ui_state.general.overlap_llm_with_inpaint,

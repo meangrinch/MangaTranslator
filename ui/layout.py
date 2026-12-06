@@ -473,6 +473,17 @@ def create_layout(
                             buttons=["download", "fullscreen"],
                             elem_id="translator_output_image",
                         )
+                        output_gallery = gr.Gallery(
+                            label="Translated Strip Sections",
+                            show_label=True,
+                            visible=False,
+                            columns=4,
+                            fit_columns=False,
+                            height="auto",
+                            object_fit="contain",
+                            buttons=["download", "download_all", "fullscreen"],
+                            elem_id="translator_output_gallery",
+                        )
                         status_message = gr.Textbox(
                             label="Status",
                             interactive=False,
@@ -794,15 +805,6 @@ def create_layout(
                                 info=(
                                     "Model to use to segment speech bubbles. "
                                     "SAM 3 requires a HF token (shared with 'OSB Text' section)."
-                                ),
-                            )
-                            split_long_strips = gr.Checkbox(
-                                value=saved_settings.get("split_long_strips", True),
-                                label="Split Long Strips",
-                                info=(
-                                    "Translate manhwa/manhua strips taller than 8x their width "
-                                    "in sections and stitch them back together. Improves bubble "
-                                    "detection on very long images."
                                 ),
                             )
                         setting_groups.append(group_detection)
@@ -2369,6 +2371,15 @@ def create_layout(
                                 interactive=saved_settings.get("output_format", "png")
                                 != "jpeg",
                             )
+                            split_long_strips = gr.Checkbox(
+                                value=saved_settings.get("split_long_strips", True),
+                                label="Split Long Strips",
+                                info=(
+                                    "Save long manhwa/manhua strips (taller than 8x their width) "
+                                    "as separate numbered section images. Uncheck to stitch "
+                                    "translated sections back into one long image."
+                                ),
+                            )
                             gr.Markdown("### Upscaling")
                             image_upscale_mode = gr.Radio(
                                 choices=["off", "initial", "final"],
@@ -3674,8 +3685,13 @@ def create_layout(
         )
 
         clear_button.click(
-            fn=lambda: (None, None, gr.update(value="", lines=1)),
-            outputs=[input_image, output_image, status_message],
+            fn=lambda: (
+                None,
+                gr.update(value=None, visible=True),
+                gr.update(value=None, visible=False),
+                gr.update(value="", lines=1),
+            ),
+            outputs=[input_image, output_image, output_gallery, status_message],
             queue=False,
         ).then(fn=None, js=js_reset_status_height, queue=False)
         batch_clear_button.click(
@@ -3719,7 +3735,7 @@ def create_layout(
                 target_device=target_device,
             ),
             inputs=translate_inputs,
-            outputs=[output_image, status_message],
+            outputs=[output_image, output_gallery, status_message],
         )
         translate_event.then(
             fn=functools.partial(
