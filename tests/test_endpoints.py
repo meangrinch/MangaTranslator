@@ -596,6 +596,25 @@ def test_mimo_and_zai_reject_images_for_non_vision_models(post):
         call_zai_endpoint("key", "glm-5.3", parts, {})
 
 
+def test_zai_glm54_accepts_images_and_forwards_thinking_effort(post):
+    from utils.endpoints import call_zai_endpoint
+
+    post.body = {"choices": [{"message": {"content": "translated"}}]}
+    result = call_zai_endpoint(
+        "key",
+        "glm-5.4",
+        [IMAGE, {"text": "translate"}],
+        {"thinking": {"type": "enabled"}, "reasoning_effort": "high"},
+    )
+    assert result == "translated"
+    assert post.sent["model"] == "glm-5.4"
+    assert post.sent["thinking"] == {"type": "enabled"}
+    assert post.sent["reasoning_effort"] == "high"
+    content = post.sent["messages"][0]["content"]
+    assert content[0]["type"] == "image_url"
+    assert content[0]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
 def test_opencode_and_openai_compatible_send_reasoning_effort_none(post):
     from utils.endpoints import call_opencode_endpoint
 

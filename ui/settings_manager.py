@@ -106,6 +106,7 @@ PROVIDER_MODELS: dict[str, list[str]] = {
         "deepseek-v4-pro",
     ],
     "Z.ai": [
+        "glm-5.4",
         "glm-5.3-flash",
         "glm-5.3",
         "glm-5.2",

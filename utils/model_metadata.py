@@ -692,20 +692,30 @@ def is_deepseek_reasoning_model(model_name: str | None) -> bool:
     return "deepseek-v4" in lm or "deepseek-flash" in lm
 
 
+def _zai_base_name(model_name: str | None) -> str:
+    if not model_name:
+        return ""
+    return model_name.strip().lower().split("/")[-1]
+
+
 def is_zai_reasoning_model(model_name: str | None) -> bool:
     """Check if a Z.ai model is reasoning-capable."""
-    if not model_name:
-        return False
-    lm = model_name.lower()
-    return lm.startswith(("glm-4.", "glm-5"))
+    base = _zai_base_name(model_name)
+    return base.startswith(("glm-4.", "glm-5"))
+
+
+def is_zai_forced_thinking_model(model_name: str | None) -> bool:
+    """Check if a Z.ai model keeps thinking enabled and accepts only low/high/max effort."""
+    base = _zai_base_name(model_name)
+    return base in ("glm-5.3", "glm-5.4") or base.startswith(("glm-5.3-", "glm-5.4-"))
 
 
 def supports_zai_reasoning_effort(model_name: str | None) -> bool:
     """Check if a Z.ai model supports the reasoning_effort API parameter."""
-    if not model_name:
-        return False
-    lm = model_name.lower()
-    return lm == "glm-5.2" or lm.startswith(("glm-5.2-", "glm-5.3-")) or lm == "glm-5.3"
+    base = _zai_base_name(model_name)
+    return base in ("glm-5.2", "glm-5.3", "glm-5.4") or base.startswith(
+        ("glm-5.2-", "glm-5.3-", "glm-5.4-")
+    )
 
 
 _EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -727,18 +737,24 @@ def _nearest_effort(effort: str, accepted: tuple[str, ...]) -> str:
 
 
 def clamp_zai_reasoning_effort(model_name: str | None, effort: str) -> str:
-    """Replace a reasoning effort GLM-5.3 lacks with the nearest one it accepts."""
-    if "glm-5.3" in (model_name or "").lower():
+    """Replace a reasoning effort a Z.ai forced-thinking model lacks with the nearest one it accepts."""
+    if is_zai_forced_thinking_model(model_name):
         return _nearest_effort(effort, ("low", "high", "max"))
     return effort
 
 
 def is_zai_vision_model(model_name: str | None) -> bool:
     """Check if a Z.ai model supports vision/multimodal input."""
-    if not model_name:
+    base = _zai_base_name(model_name)
+    if not base:
         return False
-    lm = model_name.lower()
-    return "glm-5.3-flash" in lm or lm.endswith("v") or "v-" in lm
+    return (
+        base == "glm-5.4"
+        or base.startswith("glm-5.4-")
+        or "glm-5.3-flash" in base
+        or base.endswith("v")
+        or "v-" in base
+    )
 
 
 def is_deepseek_vision_model(model_name: str | None) -> bool:
@@ -909,7 +925,7 @@ def is_opencode_multimodal_model(model_name: str | None) -> bool:
         or is_meta_reasoning_model(model_name)
         or is_deepseek_vision_model(model_name)
         or ("deepseek-v4" in lm and "flash" in lm)
-        or (lm.startswith("glm-") and is_zai_vision_model(model_name))
+        or (base_name.startswith("glm-") and is_zai_vision_model(model_name))
     ):
         return True
 

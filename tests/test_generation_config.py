@@ -25,6 +25,11 @@ from core.services.translation import _build_generation_config
         ("QwenCloud", "qwen4-max", "none", "reasoning_effort", None),
         ("SpaceXAI", "grok-4.7", "none", "reasoning_effort", "low"),
         ("Z.ai", "glm-5.3", "auto", "reasoning_effort", "high"),
+        ("Z.ai", "glm-5.4", "none", "reasoning_effort", "low"),
+        ("Z.ai", "glm-5.4", "medium", "reasoning_effort", "high"),
+        ("Z.ai", "glm-5.4", "auto", "reasoning_effort", "high"),
+        ("Z.ai", "glm-5.4", "xhigh", "reasoning_effort", "max"),
+        ("Z.ai", "glm-5.4", "max", "reasoning_effort", "max"),
         ("Moonshot AI", "kimi-k3", "none", "reasoning_effort", "low"),
         ("Meta Model", "muse-spark-1.3", "none", "reasoning_effort", None),
     ],
@@ -62,6 +67,7 @@ def test_claude_effort_becomes_one_the_model_accepts(provider, model, effort, ex
         ("SpaceXAI", "grok-4.7", "reasoning_effort", "medium"),
         ("OpenRouter", "openai/gpt-6.2-sol", "reasoning_effort", "medium"),
         ("QwenCloud", "qwen4-max", "reasoning_effort", "high"),
+        ("Z.ai", "glm-5.4", "reasoning_effort", "high"),
     ],
 )
 def test_default_effort_where_supported(provider, model, key, expected):
@@ -91,3 +97,10 @@ def test_opencode_keeps_explicit_reasoning_effort_none():
     config = TranslationConfig(reasoning_effort="none", max_tokens=4096)
     generation_config = _build_generation_config("OpenCode", "deepseek-v4", config)
     assert generation_config["reasoning_effort"] == "none"
+
+
+def test_glm54_keeps_thinking_enabled_even_when_effort_is_none():
+    config = TranslationConfig(reasoning_effort="none", max_tokens=4096)
+    generation_config = _build_generation_config("Z.ai", "glm-5.4", config)
+    assert generation_config["thinking"] == {"type": "enabled"}
+    assert generation_config["reasoning_effort"] == "low"

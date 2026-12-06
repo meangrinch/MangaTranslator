@@ -88,6 +88,7 @@ from utils.model_metadata import (
     is_opencode_reasoning_model,
     is_qwencloud_reasoning_model,
     is_rosetta_model,
+    is_zai_forced_thinking_model,
     is_zai_reasoning_model,
     supports_gemini_code_execution,
     supports_meta_reasoning_effort,
@@ -661,8 +662,8 @@ def _zai_generation_config(
 ) -> dict[str, Any]:
     generation_config = _sampling_config(config, max_tokens, 1.0)
     if is_zai_reasoning_model(model_name):
-        if "glm-5.3" in model_name.lower():
-            # GLM-5.3 keeps thinking on and takes only "low", "high" and "max"
+        if is_zai_forced_thinking_model(model_name):
+            # GLM-5.3 and GLM-5.4 keep thinking on and take only "low", "high", and "max"
             generation_config["thinking"] = {"type": "enabled"}
             clamped = clamp_zai_reasoning_effort(
                 model_name, config.reasoning_effort or "high"

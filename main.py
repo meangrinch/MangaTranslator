@@ -32,7 +32,7 @@ CLI_DEFAULT_MODELS = {
     "SpaceXAI": "grok-4.7",
     "Meta Model": "muse-ember-1.0",
     "DeepSeek": "deepseek-flash",
-    "Z.ai": "glm-5.3-flash",
+    "Z.ai": "glm-5.4",
     "Moonshot AI": "kimi-k3.1-pro",
     "Xiaomi MiMo": "mimo-v2.6-pro",
     "QwenCloud": "qwen4-max",

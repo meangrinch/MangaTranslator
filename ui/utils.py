@@ -23,6 +23,7 @@ from utils.model_metadata import (
     anthropic_omits_thinking_config,
     anthropic_reasoning_effort_config,
     anthropic_uses_adaptive_thinking_info,
+    clamp_zai_reasoning_effort,
     default_gemini_thinking_level,
     default_qwencloud_reasoning_effort,
     flux_method_backends,
@@ -59,6 +60,7 @@ from utils.model_metadata import (
     is_opencode_multimodal_model,
     is_qwencloud_reasoning_model,
     is_xai_reasoning_model,
+    is_zai_forced_thinking_model,
     is_zai_reasoning_model,
     is_zai_vision_model,
     qwencloud_reasoning_efforts,
@@ -656,7 +658,7 @@ def get_reasoning_effort_config(
         is_reasoning = is_zai_reasoning_model(model_name)
         if not is_reasoning:
             return False, [], None
-        if "glm-5.3" in lm:
+        if is_zai_forced_thinking_model(model_name):
             return True, ["max", "high", "low"], "high"
         if supports_zai_reasoning_effort(model_name):
             return True, ["max", "high", "low", "none"], "high"
@@ -705,7 +707,7 @@ def get_reasoning_effort_config(
             )
         if is_qwencloud_reasoning_model(model_name):
             return True, ["auto", "none"], "auto"
-        if "glm-5.3" in lm:
+        if is_zai_forced_thinking_model(model_name):
             return True, ["max", "high", "low"], "high"
         if supports_zai_reasoning_effort(model_name):
             return True, ["max", "high", "low", "none"], "high"
@@ -1840,8 +1842,8 @@ def format_thinking_status(
             thinking_status_str = " (no thinking)"
         else:
             thinking_status_str = f" (thinking: {effort})"
-    elif provider == "Z.ai" and "glm-5.3" in model_name.lower():
-        effort = reasoning_effort or "high"
+    elif provider == "Z.ai" and is_zai_forced_thinking_model(model_name):
+        effort = clamp_zai_reasoning_effort(model_name, reasoning_effort or "high")
         thinking_status_str = f" (thinking: {effort})"
     elif provider == "Z.ai" and supports_zai_reasoning_effort(model_name):
         effort = reasoning_effort or "high"

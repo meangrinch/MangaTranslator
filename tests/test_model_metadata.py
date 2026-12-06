@@ -4,6 +4,7 @@ from utils.model_metadata import (
     FLUX_SDCPP_INT8_CONVROT,
     _nearest_effort,
     clamp_openai_reasoning_effort,
+    clamp_zai_reasoning_effort,
     flux_sdcpp_valid_diffusion_quant,
     flux_sdcpp_valid_text_encoder_quant,
     flux_sdnq_valid_quant,
@@ -14,10 +15,14 @@ from utils.model_metadata import (
     is_sonnet_5_model,
     is_sonnet_55_model,
     is_xai_reasoning_model,
+    is_zai_forced_thinking_model,
+    is_zai_reasoning_model,
+    is_zai_vision_model,
     resolve_openai_api_model_name,
     supports_gpt5_max_effort,
     supports_gpt5_xhigh_effort,
     supports_openai_original_image_detail,
+    supports_zai_reasoning_effort,
 )
 
 
@@ -118,6 +123,9 @@ def test_is_xai_reasoning_model(model, expected):
     ("model", "expected"),
     [
         ("glm-5.2", False),
+        ("glm-5.3", False),
+        ("glm-5.4", True),
+        ("opencode/glm-5.4", True),
         ("opencode/deepseek-v4-pro", False),
         ("qwen3-coder", False),
         ("gpt-5.5", True),
@@ -128,6 +136,47 @@ def test_is_xai_reasoning_model(model, expected):
 )
 def test_is_opencode_multimodal_model(model, expected):
     assert is_opencode_multimodal_model(model) is expected
+
+
+@pytest.mark.parametrize(
+    ("model", "reasoning", "effort_param", "forced_thinking", "vision"),
+    [
+        ("glm-5.4", True, True, True, True),
+        ("opencode/glm-5.4", True, True, True, True),
+        ("glm-5.3-flash", True, True, True, True),
+        ("glm-5.3", True, True, True, False),
+        ("glm-5.2", True, True, False, False),
+        ("glm-5.1", True, False, False, False),
+        ("glm-5", True, False, False, False),
+        ("glm-4.7", True, False, False, False),
+        (None, False, False, False, False),
+    ],
+)
+def test_zai_model_capabilities(
+    model, reasoning, effort_param, forced_thinking, vision
+):
+    assert is_zai_reasoning_model(model) is reasoning
+    assert supports_zai_reasoning_effort(model) is effort_param
+    assert is_zai_forced_thinking_model(model) is forced_thinking
+    assert is_zai_vision_model(model) is vision
+
+
+@pytest.mark.parametrize(
+    ("model", "effort", "expected"),
+    [
+        ("glm-5.4", "none", "low"),
+        ("glm-5.4", "minimal", "low"),
+        ("glm-5.4", "low", "low"),
+        ("glm-5.4", "medium", "high"),
+        ("glm-5.4", "auto", "high"),
+        ("glm-5.4", "high", "high"),
+        ("glm-5.4", "xhigh", "max"),
+        ("glm-5.4", "max", "max"),
+        ("glm-5.2", "none", "none"),
+    ],
+)
+def test_clamp_zai_reasoning_effort(model, effort, expected):
+    assert clamp_zai_reasoning_effort(model, effort) == expected
 
 
 def test_is_rosetta_model_requires_vendor_and_name():
