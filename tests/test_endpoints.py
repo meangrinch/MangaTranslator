@@ -314,6 +314,24 @@ def test_anthropic_keeps_sampling_params_without_thinking(post):
     assert post.sent["top_k"] == 5
 
 
+def test_anthropic_marks_system_prompt_for_ephemeral_caching(post):
+    post.body = {"content": [{"type": "text", "text": "ok"}]}
+    call_anthropic_endpoint(
+        "key",
+        "claude-sonnet-4-6",
+        [{"text": "go"}],
+        {},
+        system_prompt="You are a translator.",
+    )
+    assert post.sent["system"] == [
+        {
+            "type": "text",
+            "text": "You are a translator.",
+            "cache_control": {"type": "ephemeral"},
+        }
+    ]
+
+
 def test_gemini_keeps_answer_text_after_code_execution(post):
     post.body = {
         "candidates": [

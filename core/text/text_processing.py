@@ -391,14 +391,40 @@ def _is_detached_ellipsis(token: str) -> bool:
     return is_detached_trailing_punctuation(token) and token.startswith("..")
 
 
+_EM_DASH_BREAK_RE = re.compile(r"(?<=—)(?!—)(?![!?,.;:…\)\]\}\u2019\u201D]|['\"]+$)")
+
+
+def _split_after_em_dash(token: str) -> list[str]:
+    """Allow line breaks after an internal em-dash without inserting spaces."""
+    if "—" not in token:
+        return [token]
+    raw_parts = [p for p in _EM_DASH_BREAK_RE.split(token) if p]
+    if len(raw_parts) < 2:
+        return [token]
+    # Keep a leading em-dash attached to the word that follows it (e.g. "—what").
+    if raw_parts[0].strip("—") == "":
+        raw_parts = [raw_parts[0] + raw_parts[1], *raw_parts[2:]]
+    if len(raw_parts) < 2:
+        return raw_parts
+    return [raw_parts[0]] + [
+        f"{NO_SPACE_BEFORE_MARKER}{part}" for part in raw_parts[1:]
+    ]
+
+
 def _append_breakable_token(token: str, tokens: list[str]) -> None:
-    """Append a word-level token, segmenting Thai runs with PyThaiNLP."""
+    """Append a word-level token, splitting Thai runs and internal em-dashes."""
     if not token:
         return
-    if _contains_thai(token):
-        tokens.extend(_thai_word_tokenize(token))
-    else:
-        tokens.append(token)
+    for part in _split_after_em_dash(token):
+        no_space = part.startswith(NO_SPACE_BEFORE_MARKER)
+        clean_part = strip_no_space_before_marker(part)
+        if _contains_thai(clean_part):
+            thai_parts = _thai_word_tokenize(clean_part)
+            if no_space and thai_parts:
+                thai_parts[0] = f"{NO_SPACE_BEFORE_MARKER}{thai_parts[0]}"
+            tokens.extend(thai_parts)
+        else:
+            tokens.append(part)
 
 
 def _split_with_cjk_awareness(
@@ -491,7 +517,13 @@ def tokenize_styled_text(
         content = match.group(2)
         if content:
             for w in _split_with_cjk_awareness(content, detach_trailing_punctuation):
-                tokens.append((f"{marker}{w}{marker}", True))
+                if w.startswith(NO_SPACE_BEFORE_MARKER):
+                    clean_w = strip_no_space_before_marker(w)
+                    tokens.append(
+                        (f"{NO_SPACE_BEFORE_MARKER}{marker}{clean_w}{marker}", True)
+                    )
+                else:
+                    tokens.append((f"{marker}{w}{marker}", True))
 
         last_end = end
 
@@ -638,19 +670,20 @@ def try_hyphenate_word(
             return [final_left_part, final_right_part]
         return None
 
-    # Try splitting at existing hyphens first
+    # Try splitting at existing hyphens first, keeping double dashes ("--") intact
     mid = len(core_word) // 2
     hyphen_positions = sorted(
         (
             i
             for i, ch in enumerate(core_word)
-            if ch == "-" and 0 < i < len(core_word) - 1
+            if ch == "-" and 0 < i < len(core_word) - 1 and core_word[i + 1] != "-"
         ),
         key=lambda i: abs(i - mid),
     )
     for pos in hyphen_positions:
         right_part = core_word[pos + 1 :]
-        if _repeats_hyphen(lang, core_word, right_part):
+        is_double_dash = core_word[pos - 1] == "-"
+        if not is_double_dash and _repeats_hyphen(lang, core_word, right_part):
             right_part = "-" + right_part
         split = _fitting_split(core_word[: pos + 1], right_part)
         if split:

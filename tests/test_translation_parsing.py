@@ -20,11 +20,13 @@ from utils.exceptions import TranslationError
 
 
 def test_parse_numbered_list():
-    response = '1: Hello\n2. "Quoted"\n3 : Spaced'
-    assert _parse_llm_response_unified(response, 3, "P") == [
+    response = '1: Hello\n2. "Quoted"\n3 : Spaced\n4: "Split start\n5: split end"'
+    assert _parse_llm_response_unified(response, 5, "P") == [
         "Hello",
-        "Quoted",
+        '"Quoted"',
         "Spaced",
+        '"Split start',
+        'split end"',
     ]
 
 
@@ -234,3 +236,229 @@ def test_prepare_bubble_images_raises_on_encode_failure(monkeypatch):
         prepare_bubble_images_for_translation(
             bubbles, page, None, None, "image/png", 0, upscale_method="none"
         )
+
+
+@pytest.mark.parametrize(
+    "ocr_method",
+    ["manga-ocr", "paddleocr-vl-1.6", "hayai-ocr-v2.5-nova", "baberu-ocr"],
+)
+def test_local_ocr_methods_skip_full_page_and_llm_transcription_rules(
+    monkeypatch, ocr_method
+):
+    from core.config import TranslationConfig
+    from core.services import translation
+
+    captured = {}
+    monkeypatch.setattr(translation, "_run_ocr_step", lambda *a, **k: ["こんにちは"])
+
+    def fake_call(config, parts, prompt_text, debug=False, system_prompt=None, **_):
+        captured["parts"] = parts
+        captured["prompt"] = prompt_text
+        captured["system"] = system_prompt
+        return "1: Hello."
+
+    monkeypatch.setattr(translation, "_call_llm_endpoint", fake_call)
+    config = TranslationConfig(
+        translation_mode="two-step",
+        ocr_method=ocr_method,
+        send_full_page_context=True,
+        temperature=0.7,
+    )
+    result = translation.call_translation_api_batch(
+        config,
+        [f"crop-{ocr_method}"],
+        "FULLPAGEB64",
+        ["image/png"],
+        "image/png",
+        [{}],
+    )
+    assert result == ["Hello."]
+    assert captured["parts"] == []
+    assert "Full page" not in captured["prompt"]
+    assert "Furigana Readings" not in captured["system"]
+    assert "Bold or italic markers in a transcription" not in captured["system"]
+
+
+def test_hy_mt2_two_step_strips_image_context_notes_and_previous_image_flag(
+    monkeypatch,
+):
+    from core.config import TranslationConfig
+    from core.services import translation
+
+    captured = {}
+    monkeypatch.setattr(translation, "_run_ocr_step", lambda *a, **k: ["テスト"])
+
+    def fake_call(config, parts, prompt_text, debug=False, system_prompt=None, **_):
+        captured["parts"] = parts
+        captured["prompt"] = prompt_text
+        captured["system"] = system_prompt
+        return "1: Test."
+
+    monkeypatch.setattr(translation, "_call_llm_endpoint", fake_call)
+    config = TranslationConfig(
+        provider="OpenAI-Compatible",
+        model_name="HY-MT2-7B",
+        translation_mode="two-step",
+        ocr_method="LLM",
+        send_full_page_context=True,
+        previous_context_image_count=1,
+        previous_context_text_count=0,
+        temperature=0.7,
+    )
+    result = translation.call_translation_api_batch(
+        config,
+        ["crop-hymt2"],
+        "FULLPAGEB64",
+        ["image/png"],
+        "image/png",
+        [{}],
+        previous_context_images=[{"mime_type": "image/png", "data": "PREV"}],
+    )
+    assert result == ["Test."]
+    assert captured["parts"] == []
+    assert "Full page" not in captured["prompt"]
+    assert "previous page image" not in captured["prompt"].lower()
+    assert "Previous pages are context only" not in captured["system"]
+
+
+def test_prompt_cache_key_reuses_config_key_and_separates_ocr_from_translate(
+    monkeypatch,
+):
+    from core.config import TranslationConfig
+    from core.services import translation
+
+    keys = []
+
+    def fake_call(
+        config,
+        parts,
+        prompt_text,
+        debug=False,
+        system_prompt=None,
+        prompt_cache_key=None,
+    ):
+        keys.append(prompt_cache_key)
+        return "1: テスト" if len(keys) % 2 == 1 else "1: Test."
+
+    monkeypatch.setattr(translation, "_call_llm_endpoint", fake_call)
+    config = TranslationConfig(
+        provider="SpaceXAI",
+        model_name="grok-4.7",
+        translation_mode="two-step",
+        ocr_method="LLM",
+        prompt_cache_key="batch-key-123",
+        temperature=0.7,
+    )
+    for idx in (1, 2):
+        translation.call_translation_api_batch(
+            config,
+            [f"crop-cache-{idx}"],
+            "",
+            ["image/png"],
+            "image/png",
+            [{}],
+        )
+    assert keys == [
+        "batch-key-123-ocr",
+        "batch-key-123-translate",
+        "batch-key-123-ocr",
+        "batch-key-123-translate",
+    ]
+
+
+def test_llm_ocr_joins_multiline_items(monkeypatch):
+    from core.config import TranslationConfig
+    from core.services import translation
+
+    monkeypatch.setattr(
+        translation,
+        "_call_llm_endpoint",
+        lambda *a, **k: "1: 何やってんだ\n俺は！！\n2: [OCR FAILED]",
+    )
+    result = translation._perform_llm_ocr(
+        TranslationConfig(),
+        ["c1", "c2"],
+        ["image/png", "image/png"],
+        "Transcribe the 2 crops above.",
+        "Google",
+        "Japanese",
+    )
+    assert result == ["何やってんだ俺は！！", "[OCR FAILED]"]
+
+
+def test_translation_normalizes_unicode_ellipsis_and_fullwidth_tilde_for_non_cjk(
+    monkeypatch,
+):
+    from core.config import TranslationConfig
+    from core.services import translation
+
+    monkeypatch.setattr(
+        translation,
+        "_call_llm_endpoint",
+        lambda *a, **k: "1: …… || ……\n2: ねえ～ || Hey～",
+    )
+    en_result = translation.call_translation_api_batch(
+        TranslationConfig(
+            translation_mode="one-step", output_language="English", temperature=0.7
+        ),
+        ["norm-en-1", "norm-en-2"],
+        "",
+        ["image/png", "image/png"],
+        "image/png",
+        [{}, {}],
+    )
+    assert en_result == ["......", "Hey~"]
+
+    ja_result = translation.call_translation_api_batch(
+        TranslationConfig(
+            translation_mode="one-step", output_language="Japanese", temperature=0.7
+        ),
+        ["norm-ja-1", "norm-ja-2"],
+        "",
+        ["image/png", "image/png"],
+        "image/png",
+        [{}, {}],
+    )
+    assert ja_result == ["……", "Hey～"]
+
+
+def test_system_prompts_gate_rules_and_include_manga_guidelines():
+    from core.services.translation import (
+        _build_system_prompt_ocr,
+        _build_system_prompt_translation,
+    )
+
+    ocr_ja = _build_system_prompt_ocr("Japanese")
+    assert "\n\n\n" not in ocr_ja
+    assert "bouten" in ocr_ja.lower()
+    assert "Furigana/Ruby" in ocr_ja
+    assert "<transcription of crop" not in ocr_ja
+
+    ocr_ko = _build_system_prompt_ocr("Korean")
+    assert "Furigana/Ruby" not in ocr_ko
+
+    tr_en = _build_system_prompt_translation(
+        "English",
+        mode="two-step",
+        input_language="Japanese",
+        terminology_memory=True,
+        llm_transcription=True,
+        ocr_correction=True,
+    )
+    assert "<custom_instructions>" in tr_en
+    assert "NEW TERMS:" in tr_en.split("## OUTPUT FORMAT", 1)[1]
+    assert "→" not in tr_en.split("## GLOSSARY", 1)[1]
+    assert "without macrons" in tr_en
+    assert "sentence casing" in tr_en.lower() or "sentence case" in tr_en.lower()
+    assert "signs" in tr_en.lower()
+
+    tr_no_mem = _build_system_prompt_translation(
+        "English",
+        mode="two-step",
+        input_language="Korean",
+        terminology_memory=False,
+        llm_transcription=False,
+    )
+    assert "without macrons" in tr_no_mem or "romanization" in tr_no_mem.lower()
+    assert "Furigana Readings" not in tr_no_mem
+    assert "Bold or italic markers in a transcription" not in tr_no_mem

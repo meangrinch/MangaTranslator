@@ -2629,10 +2629,21 @@ def batch_translate_images(
         glossary_path = glossary_path or str(
             default_glossary_path(glossary_name or image_files[0].stem)
         )
-        config = replace(
-            config,
-            translation=replace(translation_cfg, terminology_memory_path=glossary_path),
-        )
+    if translates:
+        import uuid
+
+        translation_updates: dict[str, Any] = {}
+        if glossary_path and translation_cfg.terminology_memory_path != glossary_path:
+            translation_updates["terminology_memory_path"] = glossary_path
+        if not translation_cfg.prompt_cache_key:
+            translation_updates["prompt_cache_key"] = (
+                f"manga-translation-{uuid.uuid4()}"
+            )
+        if translation_updates:
+            config = replace(
+                config,
+                translation=replace(translation_cfg, **translation_updates),
+            )
     if glossary_path:
         _check_glossary_path(Path(glossary_path))
         log_message(f"Terminology memory: {glossary_path}", always_print=True)

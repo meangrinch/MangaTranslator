@@ -171,6 +171,17 @@ def test_try_hyphenate_word_repeats_existing_hyphen(language, word, expected):
     assert try_hyphenate_word(word, 4, lambda s: True, language) == expected
 
 
+@pytest.mark.parametrize(
+    ("language", "word", "expected"),
+    [
+        ("English", "Wait--what", ["Wait--", "what"]),
+        ("Spanish", "espera--qué", ["espera--", "qué"]),
+    ],
+)
+def test_try_hyphenate_word_keeps_double_dash_intact(language, word, expected):
+    assert try_hyphenate_word(word, 4, lambda s: True, language) == expected
+
+
 def test_try_hyphenate_word_never_splits_at_apostrophe():
     assert try_hyphenate_word("ng'ombe", 4, lambda s: True, "Swahili") == [
         "ng'o-",
@@ -212,6 +223,37 @@ def test_find_optimal_breaks_joins_cjk_and_detached_punctuation_without_spaces()
         "こんにちは。"
     ]
     assert find_optimal_breaks_dp(["Wait", "..."], 100, len, 1) == ["Wait..."]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Wait—what", ["Wait—", f"{NO_SPACE_BEFORE_MARKER}what"]),
+        ("Wait——what", ["Wait——", f"{NO_SPACE_BEFORE_MARKER}what"]),
+        ("Wait—!", ["Wait—!"]),
+        ("Wait—", ["Wait—"]),
+        ("—what", ["—what"]),
+        ('Wait—"no"', ["Wait—", f'{NO_SPACE_BEFORE_MARKER}"no"']),
+        ('Wait—"', ['Wait—"']),
+        ("*Wait—what*", ["*Wait—*", f"{NO_SPACE_BEFORE_MARKER}*what*"]),
+    ],
+)
+def test_tokenize_splits_after_internal_em_dash(text, expected):
+    assert [t for t, _ in tokenize_styled_text(text)] == expected
+
+
+def test_find_optimal_breaks_wraps_at_em_dash_and_joins_without_space():
+    tokens = [t for t, _ in tokenize_styled_text("Wait—what")]
+    assert find_optimal_breaks_dp(tokens, 20, len, 1) == ["Wait—what"]
+    assert find_optimal_breaks_dp(tokens, 6, len, 1) == ["Wait—", "what"]
+
+    styled_tokens = [t for t, _ in tokenize_styled_text("*Wait—what*")]
+    joined = find_optimal_breaks_dp(styled_tokens, 20, len, 1)
+    assert joined == ["*Wait—**what*"]
+    assert parse_styled_segments(joined[0]) == [
+        ("Wait—", "italic"),
+        ("what", "italic"),
+    ]
 
 
 def test_split_thai_word_breaks_between_syllables():

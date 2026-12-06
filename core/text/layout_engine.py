@@ -555,11 +555,17 @@ def check_fit(
 
     if hyphenate_before_scaling:
         for token_text, is_styled in tokens:
+            leading_no_space = (
+                NO_SPACE_BEFORE_MARKER
+                if token_text.startswith(NO_SPACE_BEFORE_MARKER)
+                else ""
+            )
+            clean_token = strip_no_space_before_marker(token_text)
             marker = ""
-            core_text = token_text
+            core_text = clean_token
 
             if is_styled:
-                styled_match = STYLE_PATTERN.match(token_text)
+                styled_match = STYLE_PATTERN.match(clean_token)
                 if not styled_match:
                     augmented_tokens.append(token_text)
                     continue
@@ -571,7 +577,7 @@ def check_fit(
 
             if core_word_length >= hyphenation_min_word_length:
                 word_width = calculate_styled_line_width(
-                    token_text, font_size, loaded_hb_faces, features_to_enable
+                    clean_token, font_size, loaded_hb_faces, features_to_enable
                 )
 
                 if word_width > max_render_width:
@@ -587,7 +593,10 @@ def check_fit(
                     def width_test_func(part: str) -> bool:
                         wrapped = wrap_part(part)
                         w = calculate_styled_line_width(
-                            wrapped, font_size, loaded_hb_faces, features_to_enable
+                            strip_no_space_before_marker(wrapped),
+                            font_size,
+                            loaded_hb_faces,
+                            features_to_enable,
                         )
                         return w <= max_render_width
 
@@ -603,7 +612,12 @@ def check_fit(
                         )
 
                     if split_parts:
-                        augmented_tokens.extend(wrap_part(p) for p in split_parts)
+                        wrapped_parts = [wrap_part(p) for p in split_parts]
+                        if leading_no_space and not wrapped_parts[0].startswith(
+                            NO_SPACE_BEFORE_MARKER
+                        ):
+                            wrapped_parts[0] = f"{leading_no_space}{wrapped_parts[0]}"
+                        augmented_tokens.extend(wrapped_parts)
                     else:
                         augmented_tokens.append(token_text)
                 else:

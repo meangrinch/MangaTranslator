@@ -59,7 +59,7 @@ def format_glossary_section(terms: dict[str, str]) -> str:
     if not terms:
         return ""
     lines = "\n".join(f"{source} -> {tr}" for source, tr in terms.items())
-    return f"\n## GLOSSARY\n{lines}\n"
+    return f"\n<glossary>\n{lines}\n</glossary>\n"
 
 
 def split_new_terms(

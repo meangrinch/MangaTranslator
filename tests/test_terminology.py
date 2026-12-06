@@ -269,7 +269,7 @@ def test_one_step_records_new_terms_and_injects_glossary(monkeypatch, tmp_path):
     )
     assert result == ["Maomao", "It's Xiaolan."]
     prompt, system_prompt = calls[0]
-    assert "## GLOSSARY\n猫猫 -> Maomao" in prompt
+    assert "<glossary>\n猫猫 -> Maomao\n</glossary>" in prompt
     assert "NEW TERMS:" in system_prompt
     assert path.read_text(encoding="utf-8") == "猫猫 -> Maomao\n小蘭 -> Xiaolan\n"
 

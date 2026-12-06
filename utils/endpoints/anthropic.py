@@ -126,10 +126,22 @@ def call_anthropic_endpoint(
     thinking = _thinking_payload(generation_config)
     thinking_type = thinking["type"] if thinking else None
 
+    system_blocks = (
+        [
+            {
+                "type": "text",
+                "text": system_prompt,
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
+        if system_prompt
+        else None
+    )
+
     temp = generation_config.get("temperature")
     payload = {
         "model": model_name,
-        "system": system_prompt,
+        "system": system_blocks,
         "messages": messages,
         "temperature": min(temp, 1.0) if temp is not None else None,
         "top_k": generation_config.get("top_k"),
