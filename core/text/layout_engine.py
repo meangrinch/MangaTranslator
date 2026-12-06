@@ -27,7 +27,9 @@ from utils.logging import log_message
 VISUAL_WIDTH_EPSILON = 0.0
 HB_26_6_SCALE_FACTOR = 64.0
 VERTICAL_ADVANCE_TRACKING = 0.90
-VERTICAL_GROUPED_PUNCTUATION = set(".,;:!?…。．！？｡")
+VERTICAL_DOT_ADVANCE_RATIO = 0.55
+VERTICAL_ELLIPSIS_DOT_COUNTS = {"…": 3, "‥": 2}
+VERTICAL_GROUPED_PUNCTUATION = set(",;:!?！？")
 
 
 def shape_line(
@@ -264,6 +266,14 @@ def _iter_vertical_units(text: str) -> list[tuple[str, str]]:
             if unicodedata.combining(ch) and current:
                 current += ch
                 continue
+            ellipsis_dots = VERTICAL_ELLIPSIS_DOT_COUNTS.get(ch)
+            if ellipsis_dots is not None:
+                if current:
+                    units.append((current, style_name))
+                    current = ""
+                    current_is_punctuation = False
+                units.extend([(".", style_name)] * ellipsis_dots)
+                continue
             ch_is_punctuation = ch in VERTICAL_GROUPED_PUNCTUATION
             if current and current_is_punctuation and ch_is_punctuation:
                 current += ch
@@ -342,14 +352,23 @@ def _measure_vertical_unit(
 
     visual_width = max(1.0, (right - left) / HB_26_6_SCALE_FACTOR)
     visual_height = max(1.0, (bottom - top) / HB_26_6_SCALE_FACTOR)
-    advance_height = max(vertical_advances) if vertical_advances else 0.0
-    if advance_height <= 0:
-        advance_height = max(visual_height, float(font_size))
-
-    if first_vertical_origin_y is None:
+    if text == ".":
+        # Dot glyphs are tiny relative to 1em; compact spacing keeps 3-6 vertical dots readable.
+        advance_height = max(
+            visual_height * 2.0, float(font_size) * VERTICAL_DOT_ADVANCE_RATIO
+        )
         first_vertical_origin_y = -top / HB_26_6_SCALE_FACTOR + max(
             0.0, (advance_height - visual_height) / 2.0
         )
+    else:
+        advance_height = max(vertical_advances) if vertical_advances else 0.0
+        if advance_height <= 0:
+            advance_height = max(visual_height, float(font_size))
+
+        if first_vertical_origin_y is None:
+            first_vertical_origin_y = -top / HB_26_6_SCALE_FACTOR + max(
+                0.0, (advance_height - visual_height) / 2.0
+            )
 
     return {
         "text_with_markers": text,

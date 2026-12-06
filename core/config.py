@@ -155,6 +155,8 @@ class RenderingConfig:
     auto_vertical_text: bool = True
     vertical_line_spacing_mult: float = 1.0
     vertical_font_size_mult: float = 1.0
+    # Set per render to distinguish OSB from speech bubbles; not a user setting.
+    is_outside_text: bool = False
 
 
 @dataclass

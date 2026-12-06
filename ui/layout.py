@@ -1598,8 +1598,8 @@ def create_layout(
                                 value=saved_settings.get("auto_vertical_text", True),
                                 label="Auto Vertical Text for Tall Bubbles",
                                 info=(
-                                    "Stack short translated text vertically in tall speech bubbles "
-                                    "when it improves readability."
+                                    "Stack short CJK text or ellipses vertically in tall speech bubbles, "
+                                    "and fall back to vertical when horizontal text cannot fit."
                                 ),
                             )
                             vertical_line_spacing_mult = gr.Slider(

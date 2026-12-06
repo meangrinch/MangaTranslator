@@ -1,4 +1,5 @@
 import math
+import unicodedata
 
 import numpy as np
 import skia
@@ -22,7 +23,11 @@ from core.text.font_manager import (
     sanitize_text_for_font,
 )
 from core.text.layout_engine import find_optimal_layout
-from core.text.text_processing import is_rtl_script, parse_styled_segments
+from core.text.text_processing import (
+    is_cjk_character,
+    is_rtl_script,
+    parse_styled_segments,
+)
 from utils.exceptions import FontError, ImageProcessingError, RenderingError
 from utils.logging import log_message
 
@@ -36,14 +41,44 @@ AUTO_VERTICAL_MIN_FILL_GAIN = 0.20
 OSB_TILT_SUPERSAMPLE_MARGIN = 8
 
 
+ELLIPSIS_DOT_COUNTS = {".": 1, "…": 3, "‥": 2}
+
+
 def _plain_text_for_layout_policy(text: str) -> str:
     return "".join(segment_text for segment_text, _ in parse_styled_segments(text))
+
+
+def _is_pure_ellipsis_text(plain_text: str) -> bool:
+    stripped = "".join(ch for ch in plain_text if not ch.isspace())
+    if not stripped:
+        return False
+    total_dots = 0
+    for ch in stripped:
+        dots = ELLIPSIS_DOT_COUNTS.get(ch)
+        if dots is None:
+            return False
+        total_dots += dots
+    return total_dots >= 2
+
+
+def _is_cjk_vertical_text(plain_text: str) -> bool:
+    cjk_letters = 0
+    total_letters = 0
+    for ch in plain_text:
+        if unicodedata.category(ch).startswith("L"):
+            total_letters += 1
+            if is_cjk_character(ch):
+                cjk_letters += 1
+    return total_letters > 0 and cjk_letters * 2 > total_letters
 
 
 def _should_try_auto_vertical_text(
     text: str,
     max_render_width: float,
     max_render_height: float,
+    *,
+    is_outside_text: bool = False,
+    is_fallback: bool = False,
 ) -> bool:
     if max_render_width <= 0 or max_render_height <= 0:
         return False
@@ -56,16 +91,24 @@ def _should_try_auto_vertical_text(
 
     non_space_chars = sum(1 for ch in plain_text if not ch.isspace())
     word_count = len(plain_text.split())
-    return (
-        non_space_chars <= AUTO_VERTICAL_MAX_CHARS
-        and word_count <= AUTO_VERTICAL_MAX_WORDS
-    )
+    if (
+        non_space_chars > AUTO_VERTICAL_MAX_CHARS
+        or word_count > AUTO_VERTICAL_MAX_WORDS
+    ):
+        return False
+
+    if is_outside_text or is_fallback:
+        return True
+
+    return _is_cjk_vertical_text(plain_text) or _is_pure_ellipsis_text(plain_text)
 
 
 def _auto_vertical_layout_is_better(
     horizontal_layout: dict,
     vertical_layout: dict,
     max_render_height: float,
+    *,
+    prefer_vertical_at_equal_size: bool = False,
 ) -> bool:
     if max_render_height <= 0:
         return False
@@ -75,11 +118,16 @@ def _auto_vertical_layout_is_better(
     if horizontal_block_height <= 0 or vertical_block_height <= 0:
         return False
 
+    if vertical_layout["font_size"] < horizontal_layout["font_size"]:
+        return False
+
+    if prefer_vertical_at_equal_size:
+        return len(vertical_layout.get("lines") or []) >= 2
+
     horizontal_fill = horizontal_block_height / max_render_height
     vertical_fill = vertical_block_height / max_render_height
     return (
-        vertical_layout["font_size"] >= horizontal_layout["font_size"]
-        and horizontal_fill <= AUTO_VERTICAL_MAX_HORIZONTAL_FILL
+        horizontal_fill <= AUTO_VERTICAL_MAX_HORIZONTAL_FILL
         and vertical_fill >= horizontal_fill + AUTO_VERTICAL_MIN_FILL_GAIN
     )
 
@@ -563,7 +611,11 @@ def render_text_skia(
             config.auto_vertical_text
             and not vertical_stack
             and _should_try_auto_vertical_text(
-                layout_text, max_render_width, max_render_height
+                layout_text,
+                max_render_width,
+                max_render_height,
+                is_outside_text=config.is_outside_text,
+                is_fallback=True,
             )
         ):
             raise RenderingError(f"Layout optimization failed: {e}") from e
@@ -581,13 +633,24 @@ def render_text_skia(
             config.auto_vertical_text
             and not vertical_stack
             and _should_try_auto_vertical_text(
-                layout_text, max_render_width, max_render_height
+                layout_text,
+                max_render_width,
+                max_render_height,
+                is_outside_text=config.is_outside_text,
+                is_fallback=False,
             )
         ):
             try:
                 vertical_layout_data = _find_layout(True)
+                plain_layout_text = _plain_text_for_layout_policy(layout_text)
+                prefer_vertical = _is_cjk_vertical_text(
+                    plain_layout_text
+                ) or _is_pure_ellipsis_text(plain_layout_text)
                 if _auto_vertical_layout_is_better(
-                    layout_data, vertical_layout_data, max_render_height
+                    layout_data,
+                    vertical_layout_data,
+                    max_render_height,
+                    prefer_vertical_at_equal_size=prefer_vertical,
                 ):
                     layout_data = vertical_layout_data
                     log_message("Using auto vertical text layout", verbose=verbose)

@@ -1191,6 +1191,7 @@ def _text_render_config(
             if is_outside_text
             else rendering.vertical_font_size_mult
         ),
+        is_outside_text=is_outside_text,
     )
 
 

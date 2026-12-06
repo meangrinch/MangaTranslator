@@ -106,6 +106,7 @@ def generate_test_placeholders(
                 if is_outside_text
                 else config.rendering.vertical_font_size_mult
             ),
+            is_outside_text=is_outside_text,
         )
         best_fit = (
             placeholder_tiny.rstrip(".") if is_outside_text else placeholder_tiny

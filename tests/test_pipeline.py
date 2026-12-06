@@ -255,6 +255,15 @@ def test_osb_render_attempts_respects_auto_vertical_text_false():
     assert all(not vertical for _, vertical, _ in attempts)
 
 
+def test_text_render_config_tracks_is_outside_text():
+    config = _config()
+    sizes = pipeline._scaled_render_sizes(config, 1.0)
+    bubble_cfg = pipeline._text_render_config(config, sizes, is_outside_text=False)
+    osb_cfg = pipeline._text_render_config(config, sizes, is_outside_text=True)
+    assert bubble_cfg.is_outside_text is False
+    assert osb_cfg.is_outside_text is True
+
+
 def test_render_outside_text_restores_original_patch_when_all_attempts_fail():
     from PIL import Image
 

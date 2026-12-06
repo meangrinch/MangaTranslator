@@ -291,3 +291,261 @@ def test_draw_layout_raises_rendering_error_when_segment_shaping_fails(monkeypat
             features_to_enable={},
             text_color=skia.ColorBLACK,
         )
+
+
+def _multi_glyph_font_bytes(chars: str) -> bytes:
+    """Build a minimal TTF supporting every character in `chars`."""
+    unique_chars = list(dict.fromkeys(chars))
+    glyph_names = [".notdef"]
+    cmap: dict[int, str] = {}
+    glyf = {".notdef": TTGlyphPen(None).glyph()}
+    hmtx = {".notdef": (600, 0)}
+
+    for idx, ch in enumerate(unique_chars):
+        name = f"g{idx}"
+        glyph_names.append(name)
+        cmap[ord(ch)] = name
+
+        pen = TTGlyphPen(None)
+        if ch == ".":
+            outline = [(200, 0), (200, 140), (340, 140), (340, 0)]
+            advance = 300
+        elif ch == "…":
+            outline = [(50, 0), (50, 140), (850, 140), (850, 0)]
+            advance = 900
+        else:
+            outline = BOX_GLYPH
+            advance = 600
+        pen.moveTo(outline[0])
+        for point in outline[1:]:
+            pen.lineTo(point)
+        pen.closePath()
+        glyf[name] = pen.glyph()
+        hmtx[name] = (advance, 50)
+
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(glyph_names)
+    fb.setupCharacterMap(cmap)
+    fb.setupGlyf(glyf)
+    fb.setupHorizontalMetrics(hmtx)
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupOS2(
+        sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200
+    )
+    fb.setupNameTable({"familyName": "Test Multi", "styleName": "Regular"})
+    fb.setupPost()
+    buffer = io.BytesIO()
+    fb.save(buffer)
+    return buffer.getvalue()
+
+
+def _capture_rendered_layout(monkeypatch, tmp_path, text, bbox, config):
+    from PIL import Image
+
+    from core.text import text_renderer
+
+    pack = tmp_path / "test_font"
+    pack.mkdir(exist_ok=True)
+    charset = (
+        text
+        + "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.…!?啊哈哈おっかぁ하"
+    )
+    (pack / "Regular.ttf").write_bytes(_multi_glyph_font_bytes(charset))
+
+    captured = {}
+    real_draw_layout = text_renderer.draw_layout
+
+    def spy_draw_layout(*args, **kwargs):
+        captured["layout"] = args[1] if len(args) > 1 else kwargs["layout_data"]
+        return real_draw_layout(*args, **kwargs)
+
+    monkeypatch.setattr(text_renderer, "draw_layout", spy_draw_layout)
+    page = Image.new("RGB", (max(300, bbox[2] + 20), max(300, bbox[3] + 20)), "white")
+    text_renderer.render_text_skia(
+        pil_image=page,
+        text=text,
+        bbox=bbox,
+        font_dir=str(pack),
+        config=config,
+    )
+    return captured["layout"]
+
+
+def test_iter_vertical_units_expands_ellipses_but_groups_exclamation_pairs():
+    assert [u for u, _ in layout_engine._iter_vertical_units("...")] == [".", ".", "."]
+    assert [u for u, _ in layout_engine._iter_vertical_units("......")] == ["."] * 6
+    assert [u for u, _ in layout_engine._iter_vertical_units("……")] == ["."] * 6
+    assert [u for u, _ in layout_engine._iter_vertical_units("おっかぁ……")] == [
+        "お",
+        "っ",
+        "か",
+        "ぁ",
+        ".",
+        ".",
+        ".",
+        ".",
+        ".",
+        ".",
+    ]
+    assert [u for u, _ in layout_engine._iter_vertical_units("!?")] == ["!?"]
+    assert [u for u, _ in layout_engine._iter_vertical_units("やー!!")] == [
+        "や",
+        "ー",
+        "!!",
+    ]
+    assert [u for u, _ in layout_engine._iter_vertical_units("Ahaha.")] == [
+        "A",
+        "h",
+        "a",
+        "h",
+        "a",
+        ".",
+    ]
+
+
+@pytest.mark.parametrize("text", ["Ahaha.", "...Ah?", "Hmm..."])
+def test_auto_vertical_keeps_english_dialogue_horizontal_in_tall_bubble(
+    monkeypatch, tmp_path, text
+):
+    from core.config import RenderingConfig
+
+    cfg = RenderingConfig(
+        min_font_size=8,
+        max_font_size=32,
+        auto_vertical_text=True,
+        is_outside_text=False,
+        supersampling_factor=1,
+    )
+    layout = _capture_rendered_layout(
+        monkeypatch, tmp_path, text, bbox=(10, 10, 90, 190), config=cfg
+    )
+    assert layout["orientation"] == "horizontal"
+
+
+@pytest.mark.parametrize("text,expected_dots", [("...", 3), ("......", 6), ("……", 6)])
+def test_auto_vertical_stacks_pure_ellipsis_vertically_in_tall_bubble(
+    monkeypatch, tmp_path, text, expected_dots
+):
+    from core.config import RenderingConfig
+
+    cfg = RenderingConfig(
+        min_font_size=8,
+        max_font_size=32,
+        auto_vertical_text=True,
+        is_outside_text=False,
+        supersampling_factor=1,
+    )
+    layout = _capture_rendered_layout(
+        monkeypatch, tmp_path, text, bbox=(10, 10, 62, 160), config=cfg
+    )
+    assert layout["orientation"] == "vertical"
+    assert [line["text_with_markers"] for line in layout["lines"]] == [
+        "."
+    ] * expected_dots
+
+    cfg_off = RenderingConfig(
+        min_font_size=8,
+        max_font_size=32,
+        auto_vertical_text=False,
+        is_outside_text=False,
+        supersampling_factor=1,
+    )
+    layout_off = _capture_rendered_layout(
+        monkeypatch, tmp_path, text, bbox=(10, 10, 62, 160), config=cfg_off
+    )
+    assert layout_off["orientation"] == "horizontal"
+
+
+@pytest.mark.parametrize(
+    "text,expected_units",
+    [
+        ("啊哈哈", ["啊", "哈", "哈"]),
+        ("おっかぁ……", ["お", "っ", "か", "ぁ", ".", ".", ".", ".", ".", "."]),
+        ("하하하", ["하", "하", "하"]),
+    ],
+)
+def test_auto_vertical_stacks_cjk_dialogue_in_tall_bubble(
+    monkeypatch, tmp_path, text, expected_units
+):
+    from core.config import RenderingConfig
+
+    cfg = RenderingConfig(
+        min_font_size=8,
+        max_font_size=32,
+        auto_vertical_text=True,
+        is_outside_text=False,
+        supersampling_factor=1,
+    )
+    layout = _capture_rendered_layout(
+        monkeypatch, tmp_path, text, bbox=(10, 10, 82, 210), config=cfg
+    )
+    assert layout["orientation"] == "vertical"
+    assert [line["text_with_markers"] for line in layout["lines"]] == expected_units
+
+
+def test_auto_vertical_stacks_cjk_even_when_horizontal_wraps_two_lines(
+    monkeypatch, tmp_path
+):
+    from core.config import RenderingConfig
+
+    cfg = RenderingConfig(
+        min_font_size=8,
+        max_font_size=32,
+        auto_vertical_text=True,
+        is_outside_text=False,
+        supersampling_factor=1,
+    )
+    # 80x160 bubble where 3 CJK chars wrap 2+1 horizontally (high horizontal fill),
+    # yet single-column vertical fits cleanly at the same max font size.
+    layout = _capture_rendered_layout(
+        monkeypatch, tmp_path, "啊哈哈", bbox=(10, 10, 90, 170), config=cfg
+    )
+    assert layout["orientation"] == "vertical"
+    assert [line["text_with_markers"] for line in layout["lines"]] == ["啊", "哈", "哈"]
+
+
+def test_auto_vertical_falls_back_to_vertical_for_english_when_horizontal_fails(
+    monkeypatch, tmp_path
+):
+    from core.config import RenderingConfig
+
+    cfg = RenderingConfig(
+        min_font_size=14,
+        max_font_size=32,
+        auto_vertical_text=True,
+        is_outside_text=False,
+        supersampling_factor=1,
+    )
+    # Width 28px (padded ~23px) cannot fit 5 glyphs of "AAAH!" horizontally at 14px (~42px wide)
+    layout = _capture_rendered_layout(
+        monkeypatch, tmp_path, "AAAH!", bbox=(10, 10, 38, 190), config=cfg
+    )
+    assert layout["orientation"] == "vertical"
+
+    cfg_off = RenderingConfig(
+        min_font_size=14,
+        max_font_size=32,
+        auto_vertical_text=False,
+        is_outside_text=False,
+        supersampling_factor=1,
+    )
+    with pytest.raises(RenderingError):
+        _capture_rendered_layout(
+            monkeypatch, tmp_path, "AAAH!", bbox=(10, 10, 38, 190), config=cfg_off
+        )
+
+
+def test_auto_vertical_keeps_eager_vertical_for_osb_latin_sfx(monkeypatch, tmp_path):
+    from core.config import RenderingConfig
+
+    cfg = RenderingConfig(
+        min_font_size=8,
+        max_font_size=32,
+        auto_vertical_text=True,
+        is_outside_text=True,
+        supersampling_factor=1,
+    )
+    layout = _capture_rendered_layout(
+        monkeypatch, tmp_path, "STARE", bbox=(10, 10, 76, 210), config=cfg
+    )
+    assert layout["orientation"] == "vertical"
