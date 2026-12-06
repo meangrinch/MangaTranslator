@@ -11,6 +11,7 @@ from core.image.glyph_mask import (
     refine_mask_to_glyphs,
     texts_sharing_detections,
     verified_glyph_box,
+    verified_glyph_boxes,
 )
 from utils import cancellation
 from utils.exceptions import CancellationError
@@ -356,6 +357,52 @@ def test_verified_box_keeps_only_components_inside_a_detection():
     assert verified_glyph_box(word, [(95, 95, 212, 145)]) == (100, 100, 210, 140)
     assert verified_glyph_box(word, [(400, 95, 500, 145)]) is None
     assert verified_glyph_box(word, []) is None
+
+
+def test_verified_glyph_boxes_splits_sparse_diagonal_group_along_disjoint_detections():
+    from core.image.glyph_mask import GlyphGroup
+
+    # Mirrors manhwa/605316266 diagonal shout: one chained GlyphGroup whose letters
+    # are covered by three disjoint RF-DETR detections (sum of sub-box areas << outer box).
+    comps = [
+        (289, 2226, 630, 2529),
+        (383, 2715, 687, 2897),
+        (649, 3169, 956, 3338),
+        (941, 3544, 1242, 3725),
+        (1172, 3733, 1419, 3903),
+        (1241, 3864, 1700, 4383),
+    ]
+    group = GlyphGroup((289, 2226, 1700, 4383), comps)
+    detections = [
+        (271, 2199, 710, 2916),
+        (639, 3162, 1262, 3737),
+        (1165, 3726, 1708, 4383),
+    ]
+
+    assert sorted(verified_glyph_boxes(group, detections)) == sorted(
+        [
+            (289, 2226, 687, 2897),
+            (649, 3169, 1242, 3725),
+            (1172, 3733, 1700, 4383),
+        ]
+    )
+
+
+def test_verified_glyph_boxes_keeps_straight_word_intact_even_with_two_half_detections():
+    from core.image.glyph_mask import GlyphGroup
+
+    # Normal horizontal word where two non-overlapping detections split left/right halves:
+    # sub-box areas cover ~90% of the outer box, so it must stay as one box.
+    comps = [
+        (100, 100, 130, 140),
+        (140, 100, 170, 140),
+        (185, 100, 215, 140),
+        (225, 100, 255, 140),
+    ]
+    group = GlyphGroup((100, 100, 255, 140), comps)
+    detections = [(95, 95, 175, 145), (180, 95, 260, 145)]
+
+    assert verified_glyph_boxes(group, detections) == [(100, 100, 255, 140)]
 
 
 def test_boxes_inside_one_detection_form_one_text():

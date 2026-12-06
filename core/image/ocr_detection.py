@@ -321,6 +321,7 @@ class OutsideTextDetector:
         panels: list | None = None,
         bubble_boxes: np.ndarray | None = None,
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
+        allow_glyph_overlap: bool = True,
     ) -> list:
         sfx_indices = [
             i for i, (_, _, cls_id) in enumerate(results) if cls_id == CLASS_SFX_TEXT
@@ -370,14 +371,20 @@ class OutsideTextDetector:
                             break
 
         # Pass 2: overlapping same-panel SFX pairs sharing one SAM-TS-L glyph group
-        overlapping_pairs = [
-            (i, j)
-            for a_pos, i in enumerate(sfx_indices)
-            for j in sfx_indices[a_pos + 1 :]
-            if find(i) != find(j)
-            and same_panel(i, j)
-            and self.boxes_overlap(results[i][0], results[j][0])
-        ]
+        # (round 0 only so inflated corners of diagonal round-1 unions cannot absorb
+        # unrelated SFX that never overlapped the original boxes)
+        overlapping_pairs = (
+            [
+                (i, j)
+                for a_pos, i in enumerate(sfx_indices)
+                for j in sfx_indices[a_pos + 1 :]
+                if find(i) != find(j)
+                and same_panel(i, j)
+                and self.boxes_overlap(results[i][0], results[j][0])
+            ]
+            if allow_glyph_overlap
+            else []
+        )
         if overlapping_pairs and get_glyph_prob is not None:
             glyph_prob = get_glyph_prob()
             if glyph_prob is not None:
@@ -469,13 +476,14 @@ class OutsideTextDetector:
         the pairwise gap ratio.
         """
         current = results
-        for _ in range(SPLIT_SFX_MAX_ROUNDS):
+        for round_idx in range(SPLIT_SFX_MAX_ROUNDS):
             merged = self._merge_split_sfx_once(
                 current,
                 spanning_sfx_boxes,
                 panels=panels,
                 bubble_boxes=bubble_boxes,
                 get_glyph_prob=get_glyph_prob,
+                allow_glyph_overlap=round_idx == 0,
             )
             if len(merged) == len(current):
                 break

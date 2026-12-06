@@ -647,6 +647,40 @@ def test_merge_split_sfx_pass2_requires_exclusive_glyphs_in_both_boxes():
     }
 
 
+def test_merge_split_sfx_pass2_does_not_absorb_corner_sfx_after_diagonal_merge():
+    # Mirrors manhwa/605316266: two diagonal boxes merge in round 1 via a spanning box;
+    # an unrelated SFX that only overlaps the empty corner of the merged union box (never
+    # either original box) must not be absorbed by Pass 2 in round 2.
+    detector = _detector()
+    top_left = (np.array([100, 100, 220, 200], dtype=np.float32), 0.81, CLASS_SFX_TEXT)
+    bot_right = (np.array([200, 205, 320, 320], dtype=np.float32), 0.66, CLASS_SFX_TEXT)
+    corner_bang = (
+        np.array([40, 235, 160, 330], dtype=np.float32),
+        0.47,
+        CLASS_SFX_TEXT,
+    )
+    span = np.array([[95, 95, 325, 325]], dtype=np.float32)
+
+    glyph_prob = np.zeros((400, 400), dtype=np.float32)
+    # Large glyphs so group_glyphs links top_left and corner_bang across the 35 px gap
+    glyph_prob[105:195, 105:210] = 1.0
+    glyph_prob[210:315, 210:310] = 1.0
+    glyph_prob[240:325, 45:155] = 1.0
+
+    merged = detector.merge_split_sfx_detections(
+        [top_left, bot_right, corner_bang],
+        span,
+        panels=[(0, 0, 400, 400)],
+        get_glyph_prob=lambda: glyph_prob,
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in merged}
+    assert boxes == {
+        (100.0, 100.0, 320.0, 320.0),
+        (40.0, 235.0, 160.0, 330.0),
+    }
+
+
 def test_detect_cover_fallback_text_rescues_glyph_confirmed_titles(monkeypatch):
     model = _FakeLayoutCropModel(
         [

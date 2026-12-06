@@ -53,6 +53,10 @@ MIN_TEXT_AREA = 150
 # A letter, or a verified word, belongs to a detection when this share of its box
 # lies inside it
 VERIFIED_LETTER_OVERLAP = 0.5
+# Split a recovered GlyphGroup along disjoint detections only when the combined sub-box
+# area is at most this share of the single enclosing box (e.g. a sparse diagonal shout
+# wrapping artwork, never a straight word split into halves)
+SPARSE_GROUP_SPLIT_MAX_FILL = 0.60
 # Text covers at most 22% of a bubble's fill on 376 sample bubbles, and all of the
 # fill of an SFX letter detected as a bubble
 FILL_TEXT_MAX_SHARE = 0.5
@@ -545,6 +549,29 @@ def verified_glyph_box(group: GlyphGroup, detections: list) -> Box | None:
         if any(_overlap_share(box, d) > VERIFIED_LETTER_OVERLAP for d in detections)
     ]
     return _bounds(kept) if kept else None
+
+
+def verified_glyph_boxes(group: GlyphGroup, detections: list) -> list[Box]:
+    """Bounds of the group's confirmed letters, split along disjoint detections when
+    one enclosing box would wrap mostly empty art (e.g. a curved/diagonal shout).
+    """
+    kept = [
+        box
+        for box in group.components
+        if any(_overlap_share(box, d) > VERIFIED_LETTER_OVERLAP for d in detections)
+    ]
+    if not kept:
+        return []
+    outer = _bounds(kept)
+    clusters = texts_sharing_detections(kept, detections)
+    if len(clusters) < 2:
+        return [outer]
+    sub_boxes = [_bounds([kept[i] for i in cluster]) for cluster in clusters]
+    outer_area = max(1, (outer[2] - outer[0]) * (outer[3] - outer[1]))
+    sub_area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in sub_boxes)
+    if sub_area > SPARSE_GROUP_SPLIT_MAX_FILL * outer_area:
+        return [outer]
+    return sub_boxes
 
 
 def texts_sharing_detections(boxes: list[Box], detections: list) -> list[list[int]]:

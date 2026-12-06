@@ -21,11 +21,13 @@ from core.batch_coordinator import (
 from core.config import MangaTranslatorConfig
 from core.image.glyph_mask import THRESHOLD as GLYPH_THRESHOLD
 from core.image.glyph_mask import (
+    VERIFIED_LETTER_OVERLAP,
+    _overlap_share,
     glyph_dilation_radius,
     group_glyphs,
     lama_box_margin,
     texts_sharing_detections,
-    verified_glyph_box,
+    verified_glyph_boxes,
 )
 from core.image.image_utils import (
     cv2_to_pil,
@@ -868,14 +870,27 @@ def _recover_missed_osb_text(
         # Let SFX compete on crops so SFX-dominated regions don't leak into caption mode
         if caption_boxes_only and best_cls != CLASS_NARRATION_BLOCK:
             continue
-        confirm_boxes = [
-            d
-            for d, _, cls_id in detections
-            if not caption_boxes_only or cls_id == CLASS_NARRATION_BLOCK
+        confirm_dets = [
+            item
+            for item in detections
+            if not caption_boxes_only or item[2] == CLASS_NARRATION_BLOCK
         ]
-        box = verified_glyph_box(group, confirm_boxes)
-        if box is not None:
-            words.append((box, best_conf, best_cls))
+        confirm_boxes = [d for d, _, _ in confirm_dets]
+        sub_boxes = verified_glyph_boxes(group, confirm_boxes)
+        for box in sub_boxes:
+            if len(sub_boxes) == 1:
+                words.append((box, best_conf, best_cls))
+                continue
+            matching = [
+                item
+                for item in confirm_dets
+                if _overlap_share(box, item[0]) > VERIFIED_LETTER_OVERLAP
+                or _overlap_share(item[0], box) > VERIFIED_LETTER_OVERLAP
+            ]
+            _, sub_conf, sub_cls = max(
+                matching or confirm_dets, key=lambda item: item[1]
+            )
+            words.append((box, sub_conf, sub_cls))
     recovered = []
     all_detections = [
         d
