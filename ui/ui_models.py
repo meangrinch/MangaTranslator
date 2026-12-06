@@ -172,9 +172,6 @@ class UIOutsideTextSettings:
     render_expansion_area_ratio_threshold: float = 0.005
     text_box_proximity_ratio: float = 0.02
     follow_tilt: bool = True
-    max_tilt_deg: float = 20.0
-    min_tilt_deg: float = 3.0
-    tilt_confidence_threshold: float = 0.5
 
     def __post_init__(self) -> None:
         self.inpainting_backend = flux_valid_backend(
@@ -367,11 +364,6 @@ class UIConfigState:
             ),
             "outside_text_text_box_proximity_ratio": self.outside_text.text_box_proximity_ratio,
             "outside_text_follow_tilt": self.outside_text.follow_tilt,
-            "outside_text_max_tilt_deg": self.outside_text.max_tilt_deg,
-            "outside_text_min_tilt_deg": self.outside_text.min_tilt_deg,
-            "outside_text_tilt_confidence_threshold": (
-                self.outside_text.tilt_confidence_threshold
-            ),
             "output_format": self.output.output_format,
             "jpeg_quality": self.output.jpeg_quality,
             "png_compression": self.output.png_compression,
@@ -568,11 +560,6 @@ class UIConfigState:
                     "outside_text_text_box_proximity_ratio", 0.02
                 ),
                 follow_tilt=data.get("outside_text_follow_tilt", True),
-                max_tilt_deg=data.get("outside_text_max_tilt_deg", 20.0),
-                min_tilt_deg=data.get("outside_text_min_tilt_deg", 3.0),
-                tilt_confidence_threshold=data.get(
-                    "outside_text_tilt_confidence_threshold", 0.5
-                ),
             ),
             provider_settings=UITranslationProviderSettings(
                 provider=data.get("provider", defaults["provider"]),
@@ -995,9 +982,6 @@ def map_ui_to_backend_config(
         render_expansion_area_ratio_threshold=ui_state.outside_text.render_expansion_area_ratio_threshold,
         text_box_proximity_ratio=ui_state.outside_text.text_box_proximity_ratio,
         follow_tilt=ui_state.outside_text.follow_tilt,
-        max_tilt_deg=ui_state.outside_text.max_tilt_deg,
-        min_tilt_deg=ui_state.outside_text.min_tilt_deg,
-        tilt_confidence_threshold=ui_state.outside_text.tilt_confidence_threshold,
     )
 
     preprocessing_cfg = PreprocessingConfig(

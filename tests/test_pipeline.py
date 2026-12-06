@@ -255,6 +255,35 @@ def test_osb_render_attempts_respects_auto_vertical_text_false():
     assert all(not vertical for _, vertical, _ in attempts)
 
 
+def test_osb_render_attempts_caps_horizontal_rotation_for_vertical_axis_only():
+    config = _config()
+    config.outside_text.follow_tilt = True
+    config.outside_text.auto_vertical_text = True
+    sizes = pipeline._scaled_render_sizes(config, 1.0)
+
+    horiz_bubble = {
+        "bbox": (0, 0, 200, 140),
+        "tilt_deg": -37.0,
+        "tilt_conf": 1.0,
+        "tilt_axis": "horizontal",
+    }
+    horiz_attempts = pipeline._osb_render_attempts(horiz_bubble, config, sizes)
+    assert horiz_attempts[0][0] == pytest.approx(-37.0)
+    assert horiz_attempts[0][1] is False
+
+    vert_bubble = {
+        "bbox": (0, 0, 120, 180),
+        "tilt_deg": -25.0,
+        "tilt_conf": 1.0,
+        "tilt_axis": "vertical",
+    }
+    vert_attempts = pipeline._osb_render_attempts(vert_bubble, config, sizes)
+    assert vert_attempts[0][0] == pytest.approx(-20.0)
+    assert vert_attempts[0][1] is False
+    assert vert_attempts[1][0] == pytest.approx(-25.0)
+    assert vert_attempts[1][1] is True
+
+
 def test_text_render_config_tracks_is_outside_text():
     config = _config()
     sizes = pipeline._scaled_render_sizes(config, 1.0)

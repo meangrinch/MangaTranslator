@@ -1067,24 +1067,6 @@ def main():
     )
     parser.set_defaults(osb_follow_tilt=True)
     parser.add_argument(
-        "--osb-max-tilt-deg",
-        type=float,
-        default=20.0,
-        help="Maximum tilt angle clamp for OSB text rendering (0.0-45.0 degrees)",
-    )
-    parser.add_argument(
-        "--osb-min-tilt-deg",
-        type=float,
-        default=3.0,
-        help="Deadband threshold below which OSB tilt snaps to 0.0 degrees",
-    )
-    parser.add_argument(
-        "--osb-tilt-confidence-threshold",
-        type=float,
-        default=0.5,
-        help="Minimum confidence required to apply OSB tilt rotation (0.0-1.0)",
-    )
-    parser.add_argument(
         "--bubble-min-side-pixels",
         type=int,
         default=128,
@@ -1402,9 +1384,6 @@ def main():
             ),
             text_box_proximity_ratio=args.osb_text_box_proximity_ratio,
             follow_tilt=args.osb_follow_tilt,
-            max_tilt_deg=args.osb_max_tilt_deg,
-            min_tilt_deg=args.osb_min_tilt_deg,
-            tilt_confidence_threshold=args.osb_tilt_confidence_threshold,
         ),
         preprocessing=PreprocessingConfig(
             upscale_initial_image=args.image_upscale_mode == "initial",

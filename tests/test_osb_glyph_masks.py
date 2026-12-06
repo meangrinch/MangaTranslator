@@ -471,9 +471,7 @@ def _tilt_data(
 def _heuristic_tilt(image):
     x0, y0, x1, y1 = TILT_RAW_BOX
     crop = cv2.cvtColor(np.asarray(image)[y0:y1, x0:x1], cv2.COLOR_RGB2BGR)
-    return detect_crop_tilt_angle(
-        crop, max_side=256, deadband_deg=3.0, max_tilt_deg=20.0
-    )
+    return detect_crop_tilt_angle(crop, max_side=256)
 
 
 def test_tilt_is_measured_on_the_glyph_map(patched):

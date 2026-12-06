@@ -1198,6 +1198,9 @@ def _text_render_config(
 _OsbAttempt = tuple[float, bool, tuple[float, float] | None]
 
 
+VERTICAL_AXIS_HORIZONTAL_RENDER_MAX_TILT_DEG = 20.0
+
+
 def _osb_render_attempts(
     bubble: dict[str, Any], config: MangaTranslatorConfig, sizes: _RenderSizes
 ) -> list[_OsbAttempt]:
@@ -1211,9 +1214,6 @@ def _osb_render_attempts(
             tilt_deg=float(bubble.get("tilt_deg", 0.0) or 0.0),
             tilt_conf=float(bubble.get("tilt_conf", 0.0) or 0.0),
             follow_tilt=osb.follow_tilt,
-            confidence_threshold=osb.tilt_confidence_threshold,
-            min_tilt_deg=osb.min_tilt_deg,
-            max_tilt_deg=osb.max_tilt_deg,
         )
         if abs(rotation_deg) > 0.01:
             conf = float(bubble.get("tilt_conf", 0.0) or 0.0)
@@ -1222,20 +1222,29 @@ def _osb_render_attempts(
                 verbose=verbose,
             )
 
-    tilted_layout_dims = None
-    if abs(rotation_deg) > 0.01:
-        shrink = max(0.70, math.cos(math.radians(rotation_deg)))
-        avail_w = max(1.0, (bbox[2] - bbox[0]) - 2 * sizes.osb_padding_pixels)
-        avail_h = max(1.0, (bbox[3] - bbox[1]) - 2 * sizes.osb_padding_pixels)
-        tilted_layout_dims = (avail_w * shrink, avail_h * shrink)
+    avail_w = max(1.0, (bbox[2] - bbox[0]) - 2 * sizes.osb_padding_pixels)
+    avail_h = max(1.0, (bbox[3] - bbox[1]) - 2 * sizes.osb_padding_pixels)
+
+    def _tilted_dims(rot: float) -> tuple[float, float] | None:
+        if abs(rot) <= 0.01:
+            return None
+        shrink = max(0.70, math.cos(math.radians(rot)))
+        return (avail_w * shrink, avail_h * shrink)
+
+    # Steep vertical-column tilt makes horizontal English text cross perpendicular to
+    # the original trail, so keep horizontal attempts mild on vertical-axis detections.
+    horiz_rot = rotation_deg
+    if bubble.get("tilt_axis") == "vertical" and abs(rotation_deg) > 0.01:
+        cap = VERTICAL_AXIS_HORIZONTAL_RENDER_MAX_TILT_DEG
+        horiz_rot = max(-cap, min(cap, rotation_deg))
 
     # OSB renders default to horizontal; vertical stacking is fallback-only when enabled.
     # Try the detected tilt first, then upright in each allowed orientation.
     allow_vertical = bool(osb.auto_vertical_text)
-    attempts = [(rotation_deg, False, tilted_layout_dims)]
+    attempts = [(horiz_rot, False, _tilted_dims(horiz_rot))]
     if abs(rotation_deg) > 0.01:
         if allow_vertical:
-            attempts.append((rotation_deg, True, tilted_layout_dims))
+            attempts.append((rotation_deg, True, _tilted_dims(rotation_deg)))
         attempts.append((0.0, False, None))
     if allow_vertical:
         attempts.append((0.0, True, None))

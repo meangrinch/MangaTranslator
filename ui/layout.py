@@ -2251,46 +2251,6 @@ def create_layout(
                                     label="Match Original Text Tilt",
                                     info="Render outside-bubble text rotated to match the detected tilt angle of the original text.",
                                 )
-                                outside_text_osb_max_tilt_deg = gr.Slider(
-                                    5.0,
-                                    45.0,
-                                    value=saved_settings.get(
-                                        "outside_text_max_tilt_deg", 20.0
-                                    ),
-                                    step=1.0,
-                                    label="Max Tilt Angle (deg)",
-                                    info="Maximum angle clamp for rotated outside text.",
-                                    visible=saved_settings.get(
-                                        "outside_text_follow_tilt", True
-                                    ),
-                                )
-                                outside_text_osb_min_tilt_deg = gr.Slider(
-                                    0.0,
-                                    10.0,
-                                    value=saved_settings.get(
-                                        "outside_text_min_tilt_deg", 3.0
-                                    ),
-                                    step=0.5,
-                                    label="Min Tilt Deadband (deg)",
-                                    info="Angles below this threshold snap to 0.0° (upright).",
-                                    visible=saved_settings.get(
-                                        "outside_text_follow_tilt", True
-                                    ),
-                                )
-                                outside_text_osb_tilt_confidence_threshold = gr.Slider(
-                                    0.1,
-                                    1.0,
-                                    value=saved_settings.get(
-                                        "outside_text_tilt_confidence_threshold",
-                                        0.5,
-                                    ),
-                                    step=0.05,
-                                    label="Tilt Confidence Threshold",
-                                    info="Minimum confidence score required to apply rotation to rendered text.",
-                                    visible=saved_settings.get(
-                                        "outside_text_follow_tilt", True
-                                    ),
-                                )
                                 outside_text_osb_padding_pixels = gr.Slider(
                                     2,
                                     12,
@@ -2637,9 +2597,6 @@ def create_layout(
             outside_text_osb_render_expansion_area_threshold_percent,
             outside_text_text_box_proximity_ratio,
             outside_text_osb_follow_tilt,
-            outside_text_osb_max_tilt_deg,
-            outside_text_osb_min_tilt_deg,
-            outside_text_osb_tilt_confidence_threshold,
             image_upscale_mode,
             image_upscale_factor,
             image_upscale_model,
@@ -2786,9 +2743,6 @@ def create_layout(
             outside_text_osb_render_expansion_area_threshold_percent,
             outside_text_text_box_proximity_ratio,
             outside_text_osb_follow_tilt,
-            outside_text_osb_max_tilt_deg,
-            outside_text_osb_min_tilt_deg,
-            outside_text_osb_tilt_confidence_threshold,
             image_upscale_mode,
             image_upscale_factor,
             image_upscale_model,
@@ -2925,9 +2879,6 @@ def create_layout(
             outside_text_osb_render_expansion_area_threshold_percent,
             outside_text_text_box_proximity_ratio,
             outside_text_osb_follow_tilt,
-            outside_text_osb_max_tilt_deg,
-            outside_text_osb_min_tilt_deg,
-            outside_text_osb_tilt_confidence_threshold,
             image_upscale_mode,
             image_upscale_factor,
             image_upscale_model,
@@ -3283,21 +3234,6 @@ def create_layout(
             outputs=[
                 outside_text_osb_vertical_line_spacing_mult,
                 outside_text_osb_vertical_font_size_mult,
-            ],
-            queue=False,
-        )
-
-        outside_text_osb_follow_tilt.change(
-            fn=lambda x: (
-                gr.update(visible=x),
-                gr.update(visible=x),
-                gr.update(visible=x),
-            ),
-            inputs=outside_text_osb_follow_tilt,
-            outputs=[
-                outside_text_osb_max_tilt_deg,
-                outside_text_osb_min_tilt_deg,
-                outside_text_osb_tilt_confidence_threshold,
             ],
             queue=False,
         )

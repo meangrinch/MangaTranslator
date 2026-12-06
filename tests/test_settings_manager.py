@@ -179,7 +179,7 @@ def test_pre_v1_config_resets_detection_confidence_thresholds_on_load(
         "panel_confidence": 0.25,
         "outside_text_osb_confidence": 0.5,
         "conjoined_confidence": 0.4,
-        "outside_text_tilt_confidence_threshold": 0.65,
+        "outside_text_outline_ratio": 0.25,
     }
     config_file.write_text(json.dumps(raw), encoding="utf-8")
     monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
@@ -190,7 +190,7 @@ def test_pre_v1_config_resets_detection_confidence_thresholds_on_load(
     assert loaded["conjoined_confidence"] == 0.65
     assert loaded["panel_confidence"] == 0.45
     assert loaded["outside_text_confidence"] == 0.35
-    assert loaded["outside_text_tilt_confidence_threshold"] == 0.65
+    assert loaded["outside_text_outline_ratio"] == 0.25
     # Read-only load does not rewrite the file on disk
     assert json.loads(config_file.read_text(encoding="utf-8")) == raw
 

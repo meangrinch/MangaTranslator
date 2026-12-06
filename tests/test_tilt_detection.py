@@ -142,3 +142,61 @@ def test_ink_mask_picks_the_column_axis_of_a_near_square_crop():
     assert angle == pytest.approx(-14, abs=2.5)
     # Heuristic ink keeps the axis from the box shape
     assert detect_crop_tilt_angle(crop, max_tilt_deg=20.0)[3] == "horizontal"
+
+
+def test_vertical_sweep_ignores_opposite_sign_stroke_peak_at_high_cap():
+    # A vertical column leaning down-and-right (-20 deg) whose characters have long
+    # diagonal strokes slanting the other way (+35 deg, like カッ). Expanding the sweep
+    # to 45 deg must not let the +35 deg stroke peak override the -20 deg column lean
+    # and collapse the result to 0.
+    shape = (240, 170)
+    text = np.zeros(shape, np.uint8)
+    col_rad = np.radians(90 - 20)
+    stroke_rad = np.radians(90 + 35)
+    for k in range(3):
+        offset = (k - 1) * 52
+        cx = 85 + offset * np.cos(col_rad)
+        cy = 120 + offset * np.sin(col_rad)
+        dx = round(26 * np.cos(stroke_rad))
+        dy = round(26 * np.sin(stroke_rad))
+        cv2.line(text, (int(cx - dx), int(cy - dy)), (int(cx + dx), int(cy + dy)), 1, 9)
+        cv2.circle(text, (int(cx), int(cy)), 10, 1, -1)
+    text = text.astype(bool)
+    crop = np.full((*shape, 3), 255, np.uint8)
+    crop[text] = 0
+
+    angle, conf, _, axis = detect_crop_tilt_angle(
+        crop, max_tilt_deg=45.0, ink_mask=text
+    )
+
+    assert axis == "vertical"
+    assert -25.0 <= angle <= -12.0
+    assert conf >= 0.6
+
+
+def test_steep_horizontal_keeps_full_45_while_vertical_is_capped_at_25():
+    horiz_text = _glyph_run(
+        (220, 260), (130, 110), -38, count=6, step=32, glyph_deg=-38
+    )
+    horiz_crop = np.full((220, 260, 3), 255, np.uint8)
+    horiz_crop[horiz_text] = 0
+
+    h_angle, h_conf, _, h_axis = detect_crop_tilt_angle(
+        horiz_crop, max_tilt_deg=45.0, ink_mask=horiz_text
+    )
+    assert h_axis == "horizontal"
+    assert h_angle == pytest.approx(-38, abs=3)
+    assert h_conf >= 0.5
+
+    vert_text = _glyph_run(
+        (260, 190), (95, 130), 90 - 38, count=5, step=32, glyph_deg=-38
+    )
+    vert_crop = np.full((260, 190, 3), 255, np.uint8)
+    vert_crop[vert_text] = 0
+
+    v_angle, v_conf, _, v_axis = detect_crop_tilt_angle(
+        vert_crop, max_tilt_deg=45.0, ink_mask=vert_text
+    )
+    assert v_axis == "vertical"
+    assert -25.0 <= v_angle <= -18.0
+    assert v_conf >= 0.6

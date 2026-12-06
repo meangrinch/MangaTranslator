@@ -8,6 +8,8 @@ import numpy as np
 
 DEFAULT_ESTIMATION_MAX_SIDE: int = 256
 MIN_INK_ELONGATION_RATIO: float = 1.25
+# Vertical sweeps lose accuracy and over-twist upright kanji past ~25 deg.
+VERTICAL_MAX_TILT_DEG: float = 25.0
 
 
 class _Ink(NamedTuple):
@@ -271,6 +273,7 @@ def detect_crop_tilt_angle(
 
     if is_vertical:
         tilt_axis = "vertical"
+        vertical_max_deg = min(float(max_tilt_deg), VERTICAL_MAX_TILT_DEG)
         col_counts = np.sum(filtered_mask > 0, axis=0).astype(np.float32)
         active_mask = col_counts > 0
         if not np.any(active_mask):
@@ -330,7 +333,7 @@ def detect_crop_tilt_angle(
             if spread <= 7.0 and abs(avg_angle) < 4.0:
                 return 0.0, 1.0, oriented_dims, "vertical"
             if spread <= 7.0:
-                clamped = max(-max_tilt_deg, min(max_tilt_deg, avg_angle))
+                clamped = max(-vertical_max_deg, min(vertical_max_deg, avg_angle))
                 final_deg = 0.0 if abs(clamped) < deadband_deg else clamped
                 return float(final_deg), 0.85, oriented_dims, "vertical"
             return 0.0, 0.0, oriented_dims, "vertical"
@@ -354,9 +357,22 @@ def detect_crop_tilt_angle(
         base_total = np.sum(c_0)
         base_conc = (np.sum(c_0**2) / (base_total**2)) if base_total > 0 else 0.0
 
-        # Positive OpenCV rotation deskews Skia counter-clockwise tilt
+        # Positive OpenCV rotation deskews Skia counter-clockwise tilt.
+        # On a single tilted column, skip opposite-sign sweep angles so cross-strokes
+        # cannot outscore the real column lean and trigger a false zero-out below.
+        v1 = eigenvectors[0]
+        if v1[1] < 0:
+            v1 = -v1
+        layout_deg = -math.degrees(math.atan2(v1[0], v1[1]))
+
         rot_center = (pad_x + w / 2.0, pad_y + h / 2.0)
-        for s_deg in range(-int(max_tilt_deg), int(max_tilt_deg) + 1):
+        for s_deg in range(-int(vertical_max_deg), int(vertical_max_deg) + 1):
+            if (
+                text_cols < 2
+                and abs(layout_deg) >= deadband_deg
+                and layout_deg * s_deg < 0
+            ):
+                continue
             m = cv2.getRotationMatrix2D(rot_center, float(s_deg), 1.0)
             rot = cv2.warpAffine(padded_mask, m, (diag, diag), flags=cv2.INTER_NEAREST)
             col_counts = np.sum(rot > 0, axis=0).astype(np.float64)
@@ -373,10 +389,6 @@ def detect_crop_tilt_angle(
                 # Stroke slant (italics) can win the sweep, but a turned column also moves its
                 # glyphs, so the ink layout must lean most of the way with it.
                 # Staggered columns lean the ink the way they step, so it only holds with one column
-                v1 = eigenvectors[0]
-                if v1[1] < 0:
-                    v1 = -v1
-                layout_deg = -math.degrees(math.atan2(v1[0], v1[1]))
                 if text_cols < 2 and layout_deg * best_s < 0.6 * best_s**2:
                     return 0.0, 0.0, oriented_dims, "vertical"
                 conf = min(1.0, max(0.60, (gain - 1.0) / 0.12))
@@ -405,7 +417,7 @@ def detect_crop_tilt_angle(
                 return 0.0, 0.75, oriented_dims, "vertical"
             if abs(theta_row - theta_pca) <= 8.0:
                 cand_angle = (theta_row + theta_pca) / 2.0
-                clamped = max(-max_tilt_deg, min(max_tilt_deg, cand_angle))
+                clamped = max(-vertical_max_deg, min(vertical_max_deg, cand_angle))
                 final_deg = 0.0 if abs(clamped) < deadband_deg else clamped
                 return float(final_deg), 0.75, oriented_dims, "vertical"
 
@@ -546,7 +558,7 @@ def compute_effective_tilt_angle(
     follow_tilt: bool = True,
     confidence_threshold: float = 0.5,
     min_tilt_deg: float = 3.0,
-    max_tilt_deg: float = 20.0,
+    max_tilt_deg: float = 45.0,
 ) -> float:
     """Compute clamped and deadband-filtered tilt angle for rendering/filling.
 

@@ -239,8 +239,6 @@ def _build_outside_text_data(
                 # original_text_colors flags a dark background, i.e. light ink
                 is_dark_text=not original_text_colors.get(raw_bbox_tuple, False),
                 max_side=osb_tilt_estimation_side_pixels,
-                deadband_deg=config.outside_text.min_tilt_deg,
-                max_tilt_deg=config.outside_text.max_tilt_deg,
                 ink_mask=(
                     None
                     if glyph_prob is None
@@ -1352,9 +1350,6 @@ def _effective_osb_tilt(item: dict[str, Any], config: MangaTranslatorConfig) -> 
         tilt_deg=item.get("tilt_deg", 0.0),
         tilt_conf=item.get("tilt_conf", 0.0),
         follow_tilt=config.outside_text.follow_tilt,
-        confidence_threshold=config.outside_text.tilt_confidence_threshold,
-        min_tilt_deg=config.outside_text.min_tilt_deg,
-        max_tilt_deg=config.outside_text.max_tilt_deg,
     )
 
 

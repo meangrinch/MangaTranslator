@@ -209,9 +209,6 @@ class OutsideTextConfig:
     render_expansion_area_ratio_threshold: float = 0.005
     text_box_proximity_ratio: float = 0.02  # Share of the shorter image side
     follow_tilt: bool = True
-    max_tilt_deg: float = 20.0
-    min_tilt_deg: float = 3.0
-    tilt_confidence_threshold: float = 0.5
 
 
 @dataclass
