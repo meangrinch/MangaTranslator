@@ -2213,6 +2213,68 @@ class QwenImage21Inpainter(_EditModelInpainter):
         return out.images[0].convert("RGB")
 
 
+# Pre-inference JPEG ringing suppression around LaMa masks (crop-pixel units)
+_LAMA_RING_BAND_RADIUS = 5
+_LAMA_RING_INNER_RADIUS = 2
+_LAMA_RING_FLAT_WINDOW = 5
+_LAMA_RING_FLAT_SPREAD = 6
+_LAMA_RING_TOLERANCE = 12.0
+_LAMA_RING_SIGMA = 8.0
+_LAMA_RING_MIN_DENSITY = 0.25
+_LAMA_RING_MIN_SAMPLES = 16
+
+
+def _suppress_lama_boundary_ringing(
+    crop_rgb: np.ndarray, mask_bool: np.ndarray
+) -> np.ndarray:
+    """Replace faint JPEG ringing just outside `mask_bool` with the local flat tone.
+
+    LaMa amplifies 8x8 DCT halos (even 3 levels off flat paper) hugging a glyph mask
+    edge into dark curved strokes across the hole. Clamping only low-contrast pixels
+    near genuinely flat unmasked neighborhoods leaves line art and screentone intact
+    and never alters pixels outside the mask (LaMa composites strictly inside it).
+    """
+    mask_u8 = np.asarray(mask_bool, dtype=np.uint8)
+    band_size = 2 * _LAMA_RING_BAND_RADIUS + 1
+    k_band = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (band_size, band_size))
+    band = (cv2.dilate(mask_u8, k_band) > 0) & (mask_u8 == 0)
+    if not band.any():
+        return crop_rgb
+
+    # Sample flat pixels >= 3 px outside the mask so the 5x5 spread window never
+    # overlaps masked ink or its immediate ringing halo.
+    inner_size = 2 * _LAMA_RING_INNER_RADIUS + 1
+    k_inner = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (inner_size, inner_size))
+    outer_unmasked = cv2.dilate(mask_u8, k_inner) == 0
+    k_flat = np.ones((_LAMA_RING_FLAT_WINDOW, _LAMA_RING_FLAT_WINDOW), np.uint8)
+    spread = (cv2.dilate(crop_rgb, k_flat) - cv2.erode(crop_rgb, k_flat)).max(axis=2)
+    flat_ref = (outer_unmasked & (spread <= _LAMA_RING_FLAT_SPREAD)).astype(np.float32)
+    if flat_ref.sum() < _LAMA_RING_MIN_SAMPLES:
+        return crop_rgb
+
+    density = cv2.GaussianBlur(flat_ref, (0, 0), _LAMA_RING_SIGMA)
+    denom = np.maximum(density, 1e-6)
+    ref_color = np.empty(crop_rgb.shape, dtype=np.float32)
+    for ch in range(3):
+        ref_color[:, :, ch] = (
+            cv2.GaussianBlur(
+                crop_rgb[:, :, ch].astype(np.float32) * flat_ref,
+                (0, 0),
+                _LAMA_RING_SIGMA,
+            )
+            / denom
+        )
+
+    diff = np.abs(crop_rgb.astype(np.float32) - ref_color).max(axis=2)
+    snap = band & (density >= _LAMA_RING_MIN_DENSITY) & (diff <= _LAMA_RING_TOLERANCE)
+    if not snap.any():
+        return crop_rgb
+
+    out = crop_rgb.copy()
+    out[snap] = np.clip(np.rint(ref_color[snap]), 0, 255).astype(np.uint8)
+    return out
+
+
 class LamaInpainter(_CropInpainter):
     """Inpainter using the manga-finetuned Big-LaMa, a fast non-diffusion model."""
 
@@ -2298,7 +2360,10 @@ class LamaInpainter(_CropInpainter):
                 > 0
             )
         device = self.pipeline.device
-        image_np = np.asarray(image.convert("RGB"), dtype=np.float32) / 255.0
+        image_u8 = _suppress_lama_boundary_ringing(
+            np.asarray(image.convert("RGB"), dtype=np.uint8), mask
+        )
+        image_np = image_u8.astype(np.float32) / 255.0
         image_t = torch.from_numpy(image_np).permute(2, 0, 1)[None].to(device)
         mask_t = torch.from_numpy(mask.astype(np.float32))[None, None].to(device)
         pad_h = (-height) % self.LAMA_MODULO

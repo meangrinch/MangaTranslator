@@ -6,6 +6,7 @@ from PIL import Image
 from core.image.inpainting import (
     FluxKleinInpainter,
     _match_luminance,
+    _suppress_lama_boundary_ringing,
     make_flux_inpainter,
 )
 from core.image.ocr_detection import OutsideTextDetector
@@ -743,3 +744,56 @@ def test_match_luminance_closes_flat_interior_seam_sag():
     # Boundary ring inside mask should smoothly recover close to 200
     inner_edge_mean = float(corrected[35:38, 40:80].mean())
     assert inner_edge_mean >= 198.0
+
+
+def test_suppress_lama_boundary_ringing_cleans_flat_jpeg_halos_and_preserves_art():
+    # Flat cream paper with faint JPEG ringing just outside the mask, plus dark line art
+    # and a checkerboard screentone block that must stay intact
+    paper = np.array([242, 236, 224], dtype=np.uint8)
+    crop = np.broadcast_to(paper, (120, 120, 3)).copy()
+    mask = np.zeros((120, 120), dtype=bool)
+    mask[40:80, 40:80] = True
+    crop[mask] = 0  # black text inside the mask
+
+    # Faint 6-level ringing on the 1-2 px rim along the top edge of the mask
+    crop[38:40, 44:76] = paper - 6
+    # High-contrast dark stroke touching the bottom edge of the mask
+    crop[80:84, 50:70] = 30
+    # Screentone pattern touching the right edge of the mask
+    tone = crop[40:80, 80:110]
+    tone[::2, ::2] = 160
+    tone[1::2, 1::2] = 160
+
+    cleaned = _suppress_lama_boundary_ringing(crop, mask)
+
+    # Ringing on flat paper snaps to the local cream tone (not forced to 255)
+    assert np.array_equal(cleaned[38:40, 44:76], np.broadcast_to(paper, (2, 32, 3)))
+    # Dark line art and screentone next to the mask remain untouched
+    assert np.array_equal(cleaned[80:84, 50:70], crop[80:84, 50:70])
+    assert np.array_equal(cleaned[40:80, 80:110], crop[40:80, 80:110])
+
+
+def test_lama_generate_patch_suppresses_boundary_ringing_before_inference():
+    inpainter = _make("lama_manga", luminance_correction=False)
+    seen = {}
+
+    def fake_model(image, mask):
+        seen["image"] = image.clone()
+        return torch.ones_like(image)
+
+    fake_model.device = torch.device("cpu")
+    inpainter.pipeline = fake_model
+
+    crop = np.full((120, 120, 3), 255, dtype=np.uint8)
+    mask = np.zeros((120, 120), dtype=bool)
+    mask[40:80, 40:80] = True
+    crop[mask] = 0
+    # Subtle 249 JPEG ringing sitting 1 px outside the mask on pure white paper
+    crop[39, 44:76] = 249
+
+    inpainter._generate_patch(
+        Image.fromarray(crop), mask, 120, 120, seed=1, verbose=False
+    )
+
+    rim = seen["image"][0, :, 39, 44:76]
+    assert float(rim.min()) == pytest.approx(1.0)
