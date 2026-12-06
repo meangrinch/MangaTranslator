@@ -93,6 +93,19 @@ class LayoutDetections:
             return self.class_names[cls_id]
         return str(cls_id)
 
+    def extract_mask(self, index: int) -> np.ndarray | None:
+        """Return the 0/255 uint8 mask for detection `index` at `orig_shape`."""
+        if self.masks is None or index < 0 or index >= len(self.masks):
+            return None
+        mask_u8 = np.asarray(self.masks[index], dtype=np.uint8) * 255
+        orig_h, orig_w = self.orig_shape
+        if mask_u8.shape[:2] != (orig_h, orig_w):
+            resized = cv2.resize(
+                mask_u8, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR
+            )
+            return np.where(resized >= 128, np.uint8(255), np.uint8(0))
+        return mask_u8
+
 
 class RFDETRComicLayoutDetector:
     """Wrapper around an owned RF-DETR-Seg 2XLarge inference snapshot."""
@@ -119,15 +132,38 @@ class RFDETRComicLayoutDetector:
     ) -> LayoutDetections:
         """Run RF-DETR-Seg inference and return clipped, confidence-sorted detections."""
         image_pil, orig_h, orig_w = self._to_pil(source)
+        # RF-DETR always runs at (resolution, resolution) internally, but postprocess()
+        # upsamples every kept mask to the input size in FP32 on GPU. Pre-resizing
+        # oversized pages (e.g. tall manhwa strips) caps GPU/pinned-RAM mask allocations
+        # without losing encoder detail; bubble masks are upsampled on demand in extract_mask().
+        res = self.resolution
+        scale_x = 1.0
+        scale_y = 1.0
+        predict_image = image_pil
+        if orig_h * orig_w > res * res:
+            predict_image = Image.fromarray(
+                cv2.resize(
+                    np.asarray(image_pil),
+                    (res, res),
+                    interpolation=cv2.INTER_LINEAR,
+                )
+            )
+            scale_x = orig_w / float(res)
+            scale_y = orig_h / float(res)
+
         # rfdetr filters with strict `scores > threshold`; nudge down so exact matches survive
         query_threshold = max(0.0, float(threshold) - 1e-6)
         with self._predict_lock:
             raw = self.predictor.predict(
-                image_pil,
+                predict_image,
                 threshold=query_threshold,
                 include_source_image=False,
             )
         xyxy = getattr(raw, "xyxy", None)
+        if xyxy is not None and len(xyxy) > 0 and (scale_x != 1.0 or scale_y != 1.0):
+            xyxy = np.asarray(xyxy, dtype=np.float32).reshape(-1, 4).copy()
+            xyxy[:, 0::2] *= scale_x
+            xyxy[:, 1::2] *= scale_y
         confidence = getattr(raw, "confidence", None)
         class_id = getattr(raw, "class_id", None)
         masks = getattr(raw, "mask", None)

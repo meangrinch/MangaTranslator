@@ -389,9 +389,7 @@ def _extract_layout_mask(primary_layout: LayoutDetections | None, i: int):
         return None
 
     try:
-        if i < 0 or i >= len(primary_layout.masks):
-            return None
-        return np.asarray(primary_layout.masks[i], dtype=np.uint8) * 255
+        return primary_layout.extract_mask(i)
     except (IndexError, AttributeError) as e:
         log_message(
             f"Could not extract RF-DETR mask for detection {i}: {e}",

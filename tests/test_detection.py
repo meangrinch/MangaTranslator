@@ -107,6 +107,48 @@ def test_rfdetr_detector_clips_boxes_sorts_by_confidence_and_filters():
     assert bubbles.class_id.tolist() == [CLASS_SPEECH_BUBBLE]
 
 
+def test_rfdetr_detector_caps_oversized_input_to_resolution_and_rescales():
+    import core.image.detection as det_mod
+
+    mask_small = np.zeros((100, 100), dtype=bool)
+    mask_small[25:75, 10:60] = True
+
+    class FakePredictor:
+        def __init__(self):
+            self.seen_sizes = []
+
+        def predict(self, image, threshold=0.35, include_source_image=False):
+            self.seen_sizes.append(image.size)
+            return SimpleNamespace(
+                xyxy=np.array([[10.0, 25.0, 60.0, 75.0]], dtype=np.float32),
+                confidence=np.array([0.85], dtype=np.float32),
+                class_id=np.array([CLASS_SPEECH_BUBBLE], dtype=np.int64),
+                mask=mask_small[None, ...],
+            )
+
+    predictor = FakePredictor()
+    detector = RFDETRComicLayoutDetector(
+        predictor=predictor,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        resolution=100,
+    )
+
+    result = detector.predict(Image.new("RGB", (200, 400), "white"), threshold=0.35)
+
+    assert predictor.seen_sizes == [(100, 100)]
+    assert result.orig_shape == (400, 200)
+    assert result.xyxy.tolist() == [[20.0, 100.0, 120.0, 300.0]]
+    assert result.masks is not None and result.masks.shape == (1, 100, 100)
+
+    extracted = det_mod._extract_layout_mask(result, 0)
+    assert extracted is not None
+    assert extracted.shape == (400, 200)
+    assert extracted.dtype == np.uint8
+    assert extracted[200, 70] == 255
+    assert extracted[10, 10] == 0
+
+
 def test_detect_comic_layout_reuses_shared_cache_and_reruns_below_floor():
     calls = []
 
