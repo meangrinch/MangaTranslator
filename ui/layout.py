@@ -1739,12 +1739,7 @@ def create_layout(
                                         "text blocks), ignoring SFX text detections."
                                     ),
                                 )
-                                _recovery_interactive = (
-                                    _text_segmentation
-                                    and not saved_settings.get(
-                                        "outside_text_caption_boxes_only", False
-                                    )
-                                )
+                                _recovery_interactive = _text_segmentation
                                 outside_text_osb_recover_missed_text = gr.Checkbox(
                                     value=_recovery_interactive
                                     and saved_settings.get(
@@ -3455,29 +3450,19 @@ def create_layout(
             queue=False,
         )
 
-        def _update_recovery_interactivity(
-            text_free_only: bool, text_segmentation: bool
-        ):
-            """Recovery needs the text segmentation model and adds mostly SFX, which
-            caption-box-only mode ignores."""
+        def _update_recovery_interactivity(text_segmentation: bool):
+            """Recovery needs the text segmentation model."""
             return _forced_off_checkbox_update(
                 "outside_text_recover_missed_text",
-                text_segmentation and not text_free_only,
+                text_segmentation,
             )
 
-        for control in (
-            outside_text_osb_text_free_only,
-            text_segmentation,
-        ):
-            control.change(
-                fn=_update_recovery_interactivity,
-                inputs=[
-                    outside_text_osb_text_free_only,
-                    text_segmentation,
-                ],
-                outputs=[outside_text_osb_recover_missed_text],
-                queue=False,
-            )
+        text_segmentation.change(
+            fn=_update_recovery_interactivity,
+            inputs=[text_segmentation],
+            outputs=[outside_text_osb_recover_missed_text],
+            queue=False,
+        )
 
         def _update_sfx_font_interactivity(text_free_only: bool):
             return gr.update(interactive=not text_free_only)

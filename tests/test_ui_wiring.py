@@ -256,6 +256,40 @@ def test_caption_boxes_only_disables_sfx_font_dropdown(app):
     assert dep.fn(False)["interactive"] is True
 
 
+def test_caption_boxes_only_keeps_recover_missed_text_interactive(app):
+    caption_only_cb = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "Only Target Caption Boxes"
+    )
+    text_seg_cb = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "Use Text Segmentation Model"
+    )
+    recover_cb = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "Recover Missed Text"
+    )
+    caption_deps = [
+        dep
+        for dep in app.fns.values()
+        if any(block_id == caption_only_cb._id for block_id, _ in dep.targets)
+        and recover_cb in dep.outputs
+    ]
+    assert caption_deps == []
+
+    seg_dep = next(
+        dep
+        for dep in app.fns.values()
+        if any(block_id == text_seg_cb._id for block_id, _ in dep.targets)
+        and recover_cb in dep.outputs
+    )
+    assert seg_dep.fn(True)["interactive"] is True
+    assert seg_dep.fn(False)["interactive"] is False
+
+
 def test_save_config_click_allows_roi_shrink_px_up_to_10(app, tmp_path, monkeypatch):
     from ui import settings_manager
 

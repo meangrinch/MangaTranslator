@@ -790,11 +790,8 @@ def _probe_original_text_colors(
 
 
 def _recovers_missed_text(config: MangaTranslatorConfig) -> bool:
-    # Caption-box-only mode deliberately ignores the SFX that recovery mostly finds
     return bool(
-        config.outside_text.recover_missed_text
-        and config.cleaning.text_segmentation
-        and not config.outside_text.caption_boxes_only
+        config.outside_text.recover_missed_text and config.cleaning.text_segmentation
     )
 
 
@@ -820,14 +817,16 @@ def _recover_missed_osb_text(
     verbose: bool,
     confidence: float = OSB_RECOVERY_CONFIDENCE,
     rejected_results: list | None = None,
+    caption_boxes_only: bool = False,
 ) -> list:
     """OSB results for text the OSB model missed: glyph-map letters outside every
     bubble and OSB box, kept where the OSB model finds text on crops around them at
     `confidence`, and joined where one of its boxes spans several of them, like the
     words of a caption.
 
-    `rejected_results` are the page-level detections at the default confidence, so
-    text a raised OSB confidence filtered out isn't recovered: the model saw it."""
+    `rejected_results` are the page-level detections at the reference confidence (and
+    page-level SFX in `caption_boxes_only` mode), so text already classified as SFX or
+    filtered out by a raised OSB confidence isn't recovered."""
     img_w, img_h = pil_image.size
     radius = glyph_dilation_radius((img_w, img_h))
     covered = np.zeros((img_h, img_w), bool)
@@ -863,12 +862,27 @@ def _recover_missed_osb_text(
         image_cv, [group.box for group in groups], confidence
     )
     for group, detections in zip(groups, near, strict=True):
-        box = verified_glyph_box(group, [d for d, _, _ in detections])
+        if not detections:
+            continue
+        _, best_conf, best_cls = max(detections, key=lambda item: item[1])
+        # Let SFX compete on crops so SFX-dominated regions don't leak into caption mode
+        if caption_boxes_only and best_cls != CLASS_NARRATION_BLOCK:
+            continue
+        confirm_boxes = [
+            d
+            for d, _, cls_id in detections
+            if not caption_boxes_only or cls_id == CLASS_NARRATION_BLOCK
+        ]
+        box = verified_glyph_box(group, confirm_boxes)
         if box is not None:
-            _, best_conf, best_cls = max(detections, key=lambda item: item[1])
             words.append((box, best_conf, best_cls))
     recovered = []
-    all_detections = [d for detections in near for d, _, _ in detections]
+    all_detections = [
+        d
+        for detections in near
+        for d, _, cls_id in detections
+        if not caption_boxes_only or cls_id == CLASS_NARRATION_BLOCK
+    ]
     for text in texts_sharing_detections([box for box, _, _ in words], all_detections):
         boxes = np.array([words[i][0] for i in text], dtype=np.float32)
         best_word = max((words[i] for i in text), key=lambda item: item[1])
@@ -1153,17 +1167,21 @@ def prepare_outside_text_work(
             glyph_prob = glyph_map.get()
         if glyph_prob is not None:
             try:
-                # Text a raised OSB confidence filtered out stays out
+                # Text a raised OSB confidence filtered out — or page-level SFX in
+                # caption-only mode — stays out of missed-text recovery
                 rejected = []
-                if osb_confidence > OSB_RECOVERY_REFERENCE_CONFIDENCE:
+                caption_only = config.outside_text.caption_boxes_only
+                if osb_confidence > OSB_RECOVERY_REFERENCE_CONFIDENCE or caption_only:
+                    ref_conf = min(osb_confidence, OSB_RECOVERY_REFERENCE_CONFIDENCE)
                     log_message(
                         f"Checking reference OSB detections at "
-                        f"{OSB_RECOVERY_REFERENCE_CONFIDENCE} confidence to "
+                        f"{ref_conf} confidence to "
                         f"exclude from missed-text recovery...",
                         verbose=verbose,
                     )
                     rejected = detect(
-                        confidence=OSB_RECOVERY_REFERENCE_CONFIDENCE,
+                        confidence=ref_conf,
+                        caption_boxes_only=False,
                         log_info=False,
                     )
                 recovered = _recover_missed_osb_text(
@@ -1175,6 +1193,7 @@ def prepare_outside_text_work(
                     verbose,
                     confidence=_recovery_confidence(osb_confidence),
                     rejected_results=rejected,
+                    caption_boxes_only=caption_only,
                 )
                 outside_text_results = list(outside_text_results) + list(recovered)
                 if (

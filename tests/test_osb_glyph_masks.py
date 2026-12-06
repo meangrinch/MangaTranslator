@@ -143,7 +143,9 @@ def patched(monkeypatch):
         monkeypatch.setattr(
             otp,
             "score_crops_with_hayai_ocr",
-            lambda crops, verbose=False: [HayaiOcrScore("TEXT", 0.0, 0.1) for _ in crops],
+            lambda crops, verbose=False: [
+                HayaiOcrScore("TEXT", 0.0, 0.1) for _ in crops
+            ],
         )
         return windows
 
@@ -708,16 +710,29 @@ class _FakeOsbDetector:
         # The detection reported for regions left of x=100; the region itself by default
         self.near_detection = near_detection
         self.near_class_id = near_class_id
+        # Optional explicit list of (box_or_None, conf, class_id) per region left of x=100
+        self.near_detections = None
         # A page-level detection scored 0.6, which a higher OSB confidence drops
         self.weak_detection = None
+        # Optional page-level SFX detection (class 2) ignored by caption_boxes_only
+        self.page_sfx = None
         self.page_confidences = []
         self.near_confidences = []
 
-    def detect_outside_text(self, *args, confidence=0.5, log_info=True, **kwargs):
+    def detect_outside_text(
+        self, *args, confidence=0.5, caption_boxes_only=False, log_info=True, **kwargs
+    ):
+        from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK, CLASS_SFX_TEXT
+
         self.page_confidences.append(confidence)
-        found = [(np.array(YOLO_BOX, np.float32), 0.8, 2)]
+        # Keep YOLO_BOX as narration when caption_boxes_only is enabled so baseline
+        # page-level narration stays present in caption-only recovery tests.
+        base_cls = CLASS_NARRATION_BLOCK if caption_boxes_only else CLASS_SFX_TEXT
+        found = [(np.array(YOLO_BOX, np.float32), 0.8, base_cls)]
         if self.weak_detection is not None and confidence <= 0.6:
-            found.append((np.array(self.weak_detection, np.float32), 0.6, 2))
+            found.append((np.array(self.weak_detection, np.float32), 0.6, base_cls))
+        if self.page_sfx is not None and not caption_boxes_only and confidence <= 0.5:
+            found.append((np.array(self.page_sfx, np.float32), 0.5, CLASS_SFX_TEXT))
         return found
 
     def get_text_masks(self, *args, **kwargs):
@@ -726,18 +741,29 @@ class _FakeOsbDetector:
     def detect_text_near(self, image_cv, boxes, confidence):
         self.near_confidences.append(confidence)
         self.near_calls += [tuple(box) for box in boxes]
-        return [
-            [
-                (
-                    self.near_detection or tuple(float(c) for c in b),
-                    0.7,
-                    self.near_class_id,
+        out = []
+        for b in boxes:
+            if b[0] >= 100:
+                out.append([])
+                continue
+            if self.near_detections is not None:
+                out.append(
+                    [
+                        (det or tuple(float(c) for c in b), conf, cls_id)
+                        for det, conf, cls_id in self.near_detections
+                    ]
                 )
-            ]
-            if b[0] < 100
-            else []
-            for b in boxes
-        ]
+            else:
+                out.append(
+                    [
+                        (
+                            self.near_detection or tuple(float(c) for c in b),
+                            0.7,
+                            self.near_class_id,
+                        )
+                    ]
+                )
+        return out
 
 
 @pytest.fixture
@@ -746,10 +772,20 @@ def recovery(patched, monkeypatch):
     detector = _FakeOsbDetector()
     monkeypatch.setattr(otp, "OutsideTextDetector", lambda **kwargs: detector)
 
-    def run(letters=MISSED_LETTERS, near=None, weak=None, near_class_id=2, **settings):
+    def run(
+        letters=MISSED_LETTERS,
+        near=None,
+        weak=None,
+        near_class_id=2,
+        near_detections=None,
+        page_sfx=None,
+        **settings,
+    ):
         detector.near_detection = near
         detector.near_class_id = near_class_id
+        detector.near_detections = near_detections
         detector.weak_detection = weak
+        detector.page_sfx = page_sfx
         config = MangaTranslatorConfig()
         config.device = torch.device("cuda")  # never used by the fakes
         config.outside_text.enabled = True
@@ -798,13 +834,61 @@ def test_recovered_words_of_one_caption_become_one_region(recovery):
     "settings",
     [
         {"outside_text.recover_missed_text": False},
-        {"outside_text.caption_boxes_only": True},
+        {
+            "outside_text.caption_boxes_only": True,
+            "outside_text.recover_missed_text": False,
+        },
         {"cleaning.text_segmentation": False},
     ],
 )
 def test_missed_text_recovery_is_skipped(recovery, settings):
     boxes, near_calls = recovery(**settings)
 
+    assert near_calls == []
+    assert boxes == [YOLO_BOX]
+
+
+def test_caption_boxes_only_recovers_missed_narration_text(recovery):
+    from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK
+
+    boxes, near_calls = recovery(
+        near_class_id=CLASS_NARRATION_BLOCK,
+        **{"outside_text.caption_boxes_only": True},
+    )
+
+    assert near_calls == [(50, 200, 94, 220)]
+    assert boxes == [YOLO_BOX, (50, 200, 94, 220)]
+    assert [item["osb_type"] for item in recovery.last_work.outside_text_data] == [
+        "narration",
+        "narration",
+    ]
+
+
+def test_caption_boxes_only_ignores_sfx_and_sfx_winning_recoveries(recovery):
+    from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK, CLASS_SFX_TEXT
+
+    boxes, near_calls = recovery(
+        near_detections=[
+            (None, 0.85, CLASS_SFX_TEXT),
+            (None, 0.55, CLASS_NARRATION_BLOCK),
+        ],
+        **{"outside_text.caption_boxes_only": True},
+    )
+
+    assert near_calls == [(50, 200, 94, 220)]
+    assert boxes == [YOLO_BOX]
+
+
+def test_caption_boxes_only_excludes_page_level_sfx_from_recovery(recovery):
+    from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK
+
+    boxes, near_calls = recovery(
+        near_class_id=CLASS_NARRATION_BLOCK,
+        page_sfx=(50, 200, 94, 220),
+        **{"outside_text.caption_boxes_only": True},
+    )
+
+    assert recovery.detector.page_confidences == [0.35, 0.35]
     assert near_calls == []
     assert boxes == [YOLO_BOX]
 
