@@ -1289,6 +1289,36 @@ def supports_gemini_code_execution(model_name: str | None) -> bool:
     return is_gemini_3_plus_model(model_name)
 
 
+def supports_gemini_service_tier(model_name: str | None) -> bool:
+    """Whether a Google model supports generateContent serviceTier (Gemini 2.5, 3+, 4; not Gemma)."""
+    if not model_name:
+        return False
+    return "gemini-2.5" in model_name.lower() or is_gemini_3_plus_model(model_name)
+
+
+def openai_service_tiers(model_name: str | None) -> tuple[str, ...]:
+    """Service tiers accepted by an OpenAI model on /v1/responses.
+
+    OpenAI rejects service_tier='flex' on GPT-6.2 models with HTTP 400.
+    """
+    if model_name and "gpt-6.2" in model_name.lower():
+        return ("standard", "priority")
+    return ("standard", "flex", "priority")
+
+
+def service_tiers_for_model(provider: str, model_name: str | None) -> tuple[str, ...]:
+    """Service tiers accepted for a provider/model pair, or empty when unsupported."""
+    if provider == "Google":
+        return (
+            ("standard", "flex", "priority")
+            if supports_gemini_service_tier(model_name)
+            else ()
+        )
+    if provider == "OpenAI":
+        return openai_service_tiers(model_name)
+    return ()
+
+
 def is_gemini_38_flash_model(model_name: str | None) -> bool:
     """Check if a model is Gemini 3.8 Flash."""
     if not model_name:

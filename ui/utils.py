@@ -64,6 +64,7 @@ from utils.model_metadata import (
     is_zai_reasoning_model,
     is_zai_vision_model,
     qwencloud_reasoning_efforts,
+    service_tiers_for_model,
     supports_gemini_code_execution,
     supports_gpt5_max_effort,
     supports_gpt5_xhigh_effort,
@@ -980,6 +981,33 @@ def get_image_detail_config(
     return True, choices, "auto", info
 
 
+def get_service_tier_config(
+    provider: str, model_name: str | None
+) -> tuple[bool, list[str], str, str]:
+    """Get service tier configuration for Google Gemini and OpenAI models."""
+    tiers = service_tiers_for_model(provider, model_name)
+    if not tiers:
+        return False, ["standard"], "standard", ""
+
+    if provider == "Google":
+        info = (
+            "Processing tier for Google Gemini. 'flex' is 50% cheaper with higher "
+            "latency; 'priority' is faster at 1.8x cost."
+        )
+    elif "flex" in tiers:
+        info = (
+            "Processing tier for OpenAI. 'flex' is 50% cheaper with higher latency; "
+            "'priority' (Fast mode) is faster at 2x cost."
+        )
+    else:
+        info = (
+            "Processing tier for OpenAI. 'priority' (Fast mode) is faster at 2x cost. "
+            "'flex' is unavailable on GPT-6.2."
+        )
+
+    return True, list(tiers), "standard", info
+
+
 def is_code_execution_visible(provider: str, model_name: str | None) -> bool:
     """Check if code execution checkbox should be visible (Gemini 3+ on Google only)."""
     return provider == "Google" and supports_gemini_code_execution(model_name)
@@ -1223,6 +1251,25 @@ def update_translation_ui(
         value=verbosity_default_value,
     )
 
+    (
+        service_tier_visible,
+        service_tier_choices,
+        service_tier_default,
+        service_tier_info,
+    ) = get_service_tier_config(provider, remembered_model)
+    saved_service_tier = saved_settings.get("service_tier", service_tier_default)
+    service_tier_value = (
+        saved_service_tier
+        if saved_service_tier in service_tier_choices
+        else service_tier_default
+    )
+    service_tier_update = gr.update(
+        visible=service_tier_visible,
+        choices=service_tier_choices,
+        value=service_tier_value,
+        info=service_tier_info,
+    )
+
     return (
         google_visible_update,
         openai_visible_update,
@@ -1254,6 +1301,7 @@ def update_translation_ui(
         reasoning_effort_visible_update,
         effort_update,
         verbosity_update,
+        service_tier_update,
     )
 
 
@@ -1262,6 +1310,7 @@ def update_params_for_model(
     model_name: str | None,
     current_temp: float,
     use_custom_sampling: bool = True,
+    current_service_tier: str | None = None,
 ):
     """Adjusts temp/top_k sliders and visibility toggles based on selected provider/model."""
     if not provider:
@@ -1422,6 +1471,24 @@ def update_params_for_model(
         value=verbosity_default_value,
     )
 
+    (
+        service_tier_visible,
+        service_tier_choices,
+        service_tier_default,
+        service_tier_info,
+    ) = get_service_tier_config(provider, model_name)
+    service_tier_value = (
+        current_service_tier
+        if current_service_tier in service_tier_choices
+        else service_tier_default
+    )
+    service_tier_update = gr.update(
+        visible=service_tier_visible,
+        choices=service_tier_choices,
+        value=service_tier_value,
+        info=service_tier_info,
+    )
+
     return (
         temp_update,
         top_p_update,
@@ -1437,6 +1504,7 @@ def update_params_for_model(
         reasoning_effort_update,
         effort_update,
         verbosity_update,
+        service_tier_update,
     )
 
 

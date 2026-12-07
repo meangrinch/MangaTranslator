@@ -327,6 +327,7 @@ def test_save_config_preserves_none_and_hidden_settings(tmp_path, monkeypatch):
                 "config_version": settings_manager.CURRENT_CONFIG_VERSION,
                 "effort": "high",
                 "verbosity": "high",
+                "service_tier": "flex",
             }
         ),
         encoding="utf-8",
@@ -340,6 +341,7 @@ def test_save_config_preserves_none_and_hidden_settings(tmp_path, monkeypatch):
             "max_tokens": None,
             "effort": None,
             "verbosity": None,
+            "service_tier": None,
         }
     )
     on_disk = json.loads(config_file.read_text(encoding="utf-8"))
@@ -347,6 +349,17 @@ def test_save_config_preserves_none_and_hidden_settings(tmp_path, monkeypatch):
     assert on_disk["max_tokens"] is None
     assert on_disk["effort"] == "high"
     assert on_disk["verbosity"] == "high"
+    assert on_disk["service_tier"] == "flex"
+
+
+def test_service_tier_round_trips_through_ui_state_and_backend_config(tmp_path):
+    from ui.ui_models import UIConfigState, map_ui_to_backend_config
+
+    state = UIConfigState.from_dict({"provider": "Google", "service_tier": "priority"})
+    assert state.general.service_tier == "priority"
+    assert state.to_save_dict()["service_tier"] == "priority"
+    backend = map_ui_to_backend_config(state, tmp_path, None)
+    assert backend.translation.service_tier == "priority"
 
 
 def test_to_save_dict_preserves_batch_previous_context_image_count():

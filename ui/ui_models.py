@@ -209,6 +209,7 @@ class UIGeneralSettings:
     # Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+: how eagerly it spends tokens
     effort: str | None = None
     verbosity: str | None = None  # GPT-5 and GPT-6 series (high/medium/low)
+    service_tier: str = "standard"  # Google Gemini and OpenAI (standard/flex/priority)
     auto_scale: bool = True
     overlap_llm_with_inpaint: bool = True
 
@@ -385,6 +386,7 @@ class UIConfigState:
             "reasoning_effort": self.general.reasoning_effort,
             "effort": self.general.effort,
             "verbosity": self.general.verbosity,
+            "service_tier": self.general.service_tier,
             "auto_scale": self.general.auto_scale,
             "input_language": self.input_language,
             "output_language": self.output_language,
@@ -748,6 +750,9 @@ class UIConfigState:
                 ),
                 effort=data.get("effort", defaults.get("effort", "medium")),
                 verbosity=data.get("verbosity", defaults.get("verbosity", "low")),
+                service_tier=data.get(
+                    "service_tier", defaults.get("service_tier", "standard")
+                ),
                 auto_scale=data.get("auto_scale", defaults.get("auto_scale", True)),
                 overlap_llm_with_inpaint=bool(
                     data.get(
@@ -901,6 +906,7 @@ def map_ui_to_backend_config(
         reasoning_effort=ui_state.general.reasoning_effort,
         effort=ui_state.general.effort,
         verbosity=ui_state.general.verbosity,
+        service_tier=ui_state.general.service_tier,
     )
 
     rendering_cfg = RenderingConfig(

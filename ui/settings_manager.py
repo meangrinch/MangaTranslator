@@ -244,6 +244,7 @@ DEFAULT_SETTINGS = {
     # Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+: how eagerly it spends tokens
     "effort": "medium",
     "verbosity": "low",  # GPT-5 and GPT-6 series (high/medium/low)
+    "service_tier": "standard",  # Google Gemini and OpenAI (standard/flex/priority)
     "enable_web_search": False,
     # Google, Gemini 3+: lets the model zoom into and rotate crops with code
     "enable_code_execution": False,
@@ -432,6 +433,7 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "reasoning_effort",
     "effort",
     "verbosity",
+    "service_tier",
     "enable_web_search",
     "enable_code_execution",
     "use_custom_sampling",
@@ -691,7 +693,7 @@ def save_config(incoming_settings: dict[str, Any]):
             "batch_font_pack",
         }
         # Hidden provider-specific controls send None; keep their on-disk value.
-        preserve_when_none_keys = {"effort", "verbosity"}
+        preserve_when_none_keys = {"effort", "verbosity", "service_tier"}
 
         for key in known_keys:
             if key == "provider_models":

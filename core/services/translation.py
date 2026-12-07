@@ -90,6 +90,7 @@ from utils.model_metadata import (
     is_rosetta_model,
     is_zai_forced_thinking_model,
     is_zai_reasoning_model,
+    service_tiers_for_model,
     supports_gemini_code_execution,
     supports_meta_reasoning_effort,
     supports_moonshot_reasoning_effort,
@@ -962,6 +963,24 @@ _PROVIDER_ENDPOINTS = {
 }
 
 
+def _resolved_service_tier(
+    provider: str, model_name: str | None, service_tier: str | None
+) -> str | None:
+    """Return 'flex'/'priority' when supported by the model, else None (standard)."""
+    tier = (service_tier or "standard").strip().lower()
+    if tier == "standard":
+        return None
+    supported = service_tiers_for_model(provider, model_name)
+    if tier in supported:
+        return tier
+    if supported:
+        log_message(
+            f"Warning: service_tier='{tier}' is not supported by {model_name}; using 'standard'.",
+            always_print=True,
+        )
+    return None
+
+
 def _call_llm_endpoint(
     config: TranslationConfig,
     parts: list[dict[str, Any]],
@@ -1012,6 +1031,13 @@ def _call_llm_endpoint(
         provider_args["enable_web_search"] = config.enable_web_search
     if provider == "Google":
         provider_args["enable_code_execution"] = _uses_code_execution(config)
+        provider_args["service_tier"] = _resolved_service_tier(
+            provider, model_name, config.service_tier
+        )
+    elif provider == "OpenAI":
+        provider_args["service_tier"] = _resolved_service_tier(
+            provider, model_name, config.service_tier
+        )
     elif provider == "OpenCode":
         provider_args["tier"] = getattr(config, "opencode_tier", "zen") or "zen"
 

@@ -149,6 +149,7 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         reasoning_effort_val,
         effort_val,
         verbosity_val,
+        service_tier_val,
         send_full_page_context_val,
         whiteout_conjoined_bubbles_val,
         upscale_method_val,
@@ -399,6 +400,7 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             reasoning_effort=reasoning_effort_val,
             effort=effort_val,
             verbosity=verbosity_val,
+            service_tier=service_tier_val,
             auto_scale=auto_scale_val,
             overlap_llm_with_inpaint=bool(final_overlap_llm_with_inpaint),
         ),
@@ -1190,6 +1192,7 @@ def handle_save_config_click(*args: Any) -> str:
         reasoning_effort_val,
         effort_val,
         verbosity_val,
+        service_tier_val,
         send_full_page_context_val,
         whiteout_conjoined_bubbles_val,
         upscale_method_val,
@@ -1421,6 +1424,7 @@ def handle_save_config_click(*args: Any) -> str:
             reasoning_effort=reasoning_effort_val,
             effort=effort_val,
             verbosity=verbosity_val,
+            service_tier=service_tier_val,
             auto_scale=auto_scale_val,
             overlap_llm_with_inpaint=bool(overlap_llm_with_inpaint_val),
         ),
@@ -1511,6 +1515,7 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
         reasoning_effort_update,
         effort_update,
         verbosity_update,
+        service_tier_update,
     ) = utils.update_params_for_model(
         default_provider, default_model_name, default_ui_state.llm_settings.temperature
     )
@@ -1540,6 +1545,7 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
     effort_val = effort_update.get("value", default_ui_state.general.effort)
     verbosity_visible = verbosity_update.get("visible", False)
     verbosity_val = verbosity_update.get("value", default_ui_state.general.verbosity)
+    service_tier_visible = service_tier_update.get("visible", False)
     text_encoder_quant = flux_sdcpp_valid_text_encoder_quant(
         default_ui_state.outside_text.inpainting_method,
         default_ui_state.outside_text.sdcpp_text_encoder_quant,
@@ -1746,6 +1752,12 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
             value=verbosity_val,
             visible=verbosity_visible,
             choices=verbosity_update.get("choices"),
+        ),
+        gr.update(
+            value=default_ui_state.general.service_tier,
+            visible=service_tier_visible,
+            choices=service_tier_update.get("choices"),
+            info=service_tier_update.get("info"),
         ),
         "Settings reset to defaults (API keys preserved).",
         gr.update(value=default_ui_state.llm_settings.send_full_page_context),
@@ -1964,10 +1976,11 @@ def handle_model_change(
     model_name: str | None,
     current_temp: float,
     use_custom_sampling: bool = True,
+    current_service_tier: str | None = None,
 ):
     """Handles changes in the model name dropdown."""
     return utils.update_params_for_model(
-        provider, model_name, current_temp, use_custom_sampling
+        provider, model_name, current_temp, use_custom_sampling, current_service_tier
     )
 
 

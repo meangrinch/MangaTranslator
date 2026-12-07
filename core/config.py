@@ -105,6 +105,7 @@ class TranslationConfig:
     # Claude Opus/Sonnet 4.6+, Haiku 5.5+, Fable 5+: how eagerly it spends tokens
     effort: str | None = "medium"
     verbosity: str | None = None  # GPT-5 and GPT-6 series (high/medium/low)
+    service_tier: str = "standard"  # Google Gemini and OpenAI (standard/flex/priority)
     send_full_page_context: bool = True
     whiteout_conjoined_bubbles: bool = True
     resize_method: str = "model_lite"  # "model", "model_lite", "lanczos", or "none"

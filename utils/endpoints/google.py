@@ -55,11 +55,12 @@ def call_gemini_endpoint(
     generation_config: dict[str, Any],
     system_prompt: str | None = None,
     debug: bool = False,
-    timeout: int = 300,
+    timeout: int | None = None,
     max_retries: int = 3,
     base_delay: float = 1.0,
     enable_web_search: bool = False,
     enable_code_execution: bool = False,
+    service_tier: str | None = None,
 ) -> str | None:
     """
     Calls the Google API endpoint with the provided data and handles retries.
@@ -71,11 +72,12 @@ def call_gemini_endpoint(
         generation_config (Dict[str, Any]): Configuration for generation (temp, top_p, etc.).
         system_prompt (Optional[str]): System prompt for the conversation.
         debug (bool): Whether to print debugging information.
-        timeout (int): Request timeout in seconds.
+        timeout (Optional[int]): Request timeout in seconds (defaults to 900 for flex, 300 otherwise).
         max_retries (int): Maximum number of retries for rate limiting and connection errors.
         base_delay (float): Initial delay for retries in seconds.
         enable_web_search (bool): Enable web search (Google Search) for up-to-date information.
         enable_code_execution (bool): Enable Gemini's code execution tool for image zoom/inspection.
+        service_tier (Optional[str]): Service tier ('flex' or 'priority'; omitted for standard).
 
     Returns:
         Optional[str]: The raw text content from the API response if successful,
@@ -100,6 +102,12 @@ def call_gemini_endpoint(
     }
     if system_prompt:
         payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+    if service_tier in ("flex", "priority"):
+        payload["serviceTier"] = service_tier
+
+    effective_timeout = (
+        timeout if timeout is not None else (900 if service_tier == "flex" else 300)
+    )
 
     tools = []
     if enable_web_search:
@@ -131,7 +139,7 @@ def call_gemini_endpoint(
             parse,
             label="Google",
             debug=debug,
-            timeout=timeout,
+            timeout=effective_timeout,
             max_retries=max_retries,
             base_delay=base_delay,
         )

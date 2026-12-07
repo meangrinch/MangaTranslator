@@ -60,6 +60,7 @@ def post(monkeypatch):
 
     def fake(url, json=None, **kwargs):
         fake.url, fake.sent = url, copy.deepcopy(json)
+        fake.timeout = kwargs.get("timeout")
         return FakeResponse()
 
     fake.body = {}
@@ -675,3 +676,80 @@ def test_openrouter_caches_metadata_failure_and_keeps_explicit_reasoning_effort(
         {"reasoning_effort": "high"},
     )
     assert get_calls == 1
+
+
+@pytest.mark.parametrize(
+    ("service_tier", "expected_sent", "expected_timeout"),
+    [
+        ("flex", "flex", 900),
+        ("priority", "priority", 300),
+        ("standard", None, 300),
+        (None, None, 300),
+    ],
+)
+def test_gemini_service_tier_payload_and_timeout(
+    post, service_tier, expected_sent, expected_timeout
+):
+    post.body = {"candidates": [{"content": {"parts": [{"text": "1: Hello"}]}}]}
+    result = call_gemini_endpoint(
+        "key",
+        "gemini-4-argon",
+        [{"text": "go"}],
+        {"maxOutputTokens": 4096},
+        service_tier=service_tier,
+    )
+    assert result == "1: Hello"
+    assert post.sent.get("serviceTier") == expected_sent
+    assert "serviceTier" not in post.sent["generationConfig"]
+    assert post.timeout == expected_timeout
+
+
+def test_gemini_flex_honors_explicit_timeout(post):
+    post.body = {"candidates": [{"content": {"parts": [{"text": "1: Hello"}]}}]}
+    call_gemini_endpoint(
+        "key",
+        "gemini-4-argon",
+        [{"text": "go"}],
+        {},
+        timeout=120,
+        service_tier="flex",
+    )
+    assert post.timeout == 120
+
+
+@pytest.mark.parametrize(
+    ("service_tier", "expected_sent", "expected_timeout"),
+    [
+        ("flex", "flex", 900),
+        ("priority", "priority", 300),
+        ("standard", None, 300),
+        (None, None, 300),
+    ],
+)
+def test_openai_service_tier_payload_and_timeout(
+    post, service_tier, expected_sent, expected_timeout
+):
+    post.body = RESPONSES_BODY
+    result = call_openai_endpoint(
+        "key",
+        "gpt-6.1-sol",
+        [{"text": "go"}],
+        {},
+        service_tier=service_tier,
+    )
+    assert result == "1: Hello"
+    assert post.sent.get("service_tier") == expected_sent
+    assert post.timeout == expected_timeout
+
+
+def test_openai_flex_honors_explicit_timeout(post):
+    post.body = RESPONSES_BODY
+    call_openai_endpoint(
+        "key",
+        "gpt-6.1-sol",
+        [{"text": "go"}],
+        {},
+        timeout=120,
+        service_tier="flex",
+    )
+    assert post.timeout == 120

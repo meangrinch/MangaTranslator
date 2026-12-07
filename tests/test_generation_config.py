@@ -104,3 +104,47 @@ def test_glm54_keeps_thinking_enabled_even_when_effort_is_none():
     generation_config = _build_generation_config("Z.ai", "glm-5.4", config)
     assert generation_config["thinking"] == {"type": "enabled"}
     assert generation_config["reasoning_effort"] == "low"
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "service_tier", "expected_sent"),
+    [
+        ("Google", "gemini-4-argon", "flex", "flex"),
+        ("Google", "gemini-4-argon", "priority", "priority"),
+        ("Google", "gemini-4-argon", "standard", None),
+        ("Google", "gemma-4-31b-it", "flex", None),
+        ("OpenAI", "gpt-6.1-sol", "flex", "flex"),
+        ("OpenAI", "gpt-6.2-sol", "flex", None),
+        ("OpenAI", "gpt-6.2-sol", "priority", "priority"),
+        ("OpenAI", "gpt-6.1-sol", "standard", None),
+    ],
+)
+def test_call_llm_endpoint_forwards_supported_service_tier(
+    monkeypatch, provider, model, service_tier, expected_sent
+):
+    from core.services import translation
+
+    captured = {}
+
+    def fake_endpoint(**kwargs):
+        captured.update(kwargs)
+        return "1: Hello"
+
+    monkeypatch.setitem(
+        translation._PROVIDER_ENDPOINTS,
+        provider,
+        (
+            "google_api_key" if provider == "Google" else "openai_api_key",
+            provider,
+            fake_endpoint,
+        ),
+    )
+    config = TranslationConfig(
+        provider=provider,
+        model_name=model,
+        google_api_key="g-key",
+        openai_api_key="o-key",
+        service_tier=service_tier,
+    )
+    assert translation._call_llm_endpoint(config, [], "go") == "1: Hello"
+    assert captured["service_tier"] == expected_sent

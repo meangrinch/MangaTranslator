@@ -1241,6 +1241,35 @@ def create_layout(
                                 elem_id="verbosity_dropdown",
                             )
 
+                            (
+                                _initial_service_tier_visible,
+                                _initial_service_tier_choices,
+                                _initial_service_tier_default,
+                                _initial_service_tier_info,
+                            ) = utils.get_service_tier_config(
+                                config_initial_provider, config_initial_model_name
+                            )
+                            _initial_service_tier_value = saved_settings.get(
+                                "service_tier", _initial_service_tier_default
+                            )
+                            if (
+                                _initial_service_tier_choices
+                                and _initial_service_tier_value
+                                not in _initial_service_tier_choices
+                            ):
+                                _initial_service_tier_value = (
+                                    _initial_service_tier_default
+                                )
+
+                            service_tier_dropdown = gr.Radio(
+                                choices=_initial_service_tier_choices,
+                                label="Service Tier",
+                                value=_initial_service_tier_value,
+                                info=_initial_service_tier_info,
+                                visible=_initial_service_tier_visible,
+                                elem_id="service_tier_dropdown",
+                            )
+
                             _initial_enable_web_search_visible = (
                                 config_initial_provider not in NO_WEB_SEARCH_PROVIDERS
                             )
@@ -2548,6 +2577,7 @@ def create_layout(
             reasoning_effort_dropdown,
             effort_dropdown,
             verbosity_dropdown,
+            service_tier_dropdown,
             send_full_page_context,
             whiteout_conjoined_bubbles,
             upscale_method,
@@ -2692,6 +2722,7 @@ def create_layout(
             reasoning_effort_dropdown,
             effort_dropdown,
             verbosity_dropdown,
+            service_tier_dropdown,
             config_status,
             send_full_page_context,
             whiteout_conjoined_bubbles,
@@ -2834,6 +2865,7 @@ def create_layout(
             reasoning_effort_dropdown,
             effort_dropdown,
             verbosity_dropdown,
+            service_tier_dropdown,
             send_full_page_context,
             whiteout_conjoined_bubbles,
             upscale_method,
@@ -3024,6 +3056,7 @@ def create_layout(
                 reasoning_effort_dropdown,
                 effort_dropdown,
                 verbosity_dropdown,
+                service_tier_dropdown,
             ],
             queue=False,
         ).then(  # Trigger model fetch *after* provider change updates visibility etc.
@@ -3084,6 +3117,7 @@ def create_layout(
                 reasoning_effort_dropdown,
                 effort_dropdown,
                 verbosity_dropdown,
+                service_tier_dropdown,
             ],
             queue=False,
         ).then(
@@ -3113,6 +3147,7 @@ def create_layout(
                 config_model_name,
                 temperature,
                 use_custom_sampling_checkbox,
+                service_tier_dropdown,
             ],
             outputs=[
                 temperature,
@@ -3129,6 +3164,7 @@ def create_layout(
                 reasoning_effort_dropdown,
                 effort_dropdown,
                 verbosity_dropdown,
+                service_tier_dropdown,
             ],
             queue=False,
         )

@@ -460,6 +460,17 @@ def main():
         ),
     )
     parser.add_argument(
+        "--service-tier",
+        type=str,
+        default="standard",
+        choices=["standard", "flex", "priority"],
+        help=(
+            "Google Gemini and OpenAI: Processing tier ('standard', 'flex' for 50%% lower cost "
+            "with higher latency, or 'priority' for faster processing at 1.8x cost on Google "
+            "and 2x cost on OpenAI; 'flex' is unavailable on OpenAI GPT-6.2)."
+        ),
+    )
+    parser.add_argument(
         "--ocr-method",
         type=str,
         default="LLM",
@@ -1288,6 +1299,7 @@ def main():
             reasoning_effort=args.reasoning_effort,
             effort=args.effort,
             verbosity=args.verbosity,
+            service_tier=args.service_tier,
             send_full_page_context=args.send_full_page_context,
             whiteout_conjoined_bubbles=args.whiteout_conjoined_bubbles,
             resize_method=args.resize_method,

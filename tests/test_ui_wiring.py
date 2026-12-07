@@ -66,6 +66,7 @@ def test_reset_defaults_sends_choices_with_every_choice_radio_value(app, tmp_pat
         "reasoning_effort_dropdown",
         "effort_dropdown",
         "verbosity_dropdown",
+        "service_tier_dropdown",
         "image_detail_dropdown",
         "media_resolution_bubbles_dropdown",
         "media_resolution_context_dropdown",
@@ -439,3 +440,89 @@ def test_single_translate_toggles_between_image_and_gallery_for_split_sections(
     assert gal_upd["visible"] is False
     assert gal_upd["value"] is None
     assert "boom" in status_upd["value"]
+
+
+def test_service_tier_radio_visibility_choices_and_fallback(app):
+    from ui import utils as ui_utils
+
+    service_tier_radio = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "elem_id", None) == "service_tier_dropdown"
+    )
+    assert isinstance(service_tier_radio, gr.Radio)
+
+    google_upd = callbacks.handle_model_change(
+        "Google", "gemini-4-argon", 0.1, True, "flex"
+    )[-1]
+    assert google_upd["visible"] is True
+    assert google_upd["choices"] == ["standard", "flex", "priority"]
+    assert google_upd["value"] == "flex"
+
+    gemma_upd = callbacks.handle_model_change(
+        "Google", "gemma-4-31b-it", 0.1, True, "flex"
+    )[-1]
+    assert gemma_upd["visible"] is False
+
+    gpt61_upd = callbacks.handle_model_change(
+        "OpenAI", "gpt-6.1-sol", 0.1, True, "flex"
+    )[-1]
+    assert gpt61_upd["visible"] is True
+    assert gpt61_upd["choices"] == ["standard", "flex", "priority"]
+    assert gpt61_upd["value"] == "flex"
+
+    # GPT-6.2 drops flex, so a prior flex selection falls back to standard
+    gpt62_upd = callbacks.handle_model_change(
+        "OpenAI", "gpt-6.2-sol", 0.1, True, "flex"
+    )[-1]
+    assert gpt62_upd["visible"] is True
+    assert gpt62_upd["choices"] == ["standard", "priority"]
+    assert gpt62_upd["value"] == "standard"
+
+    anthropic_upd = ui_utils.get_service_tier_config("Anthropic", "claude-opus-5")
+    assert anthropic_upd[0] is False
+
+
+def test_cli_service_tier_flag_wires_into_translation_config(monkeypatch, tmp_path):
+    import sys
+
+    from PIL import Image
+
+    import main as cli_main
+    from core import pipeline
+    from utils import logging as log_mod
+
+    img_path = tmp_path / "page.png"
+    Image.new("RGB", (32, 32)).save(img_path)
+    out_path = tmp_path / "out.png"
+    captured: list[str] = []
+
+    def fake_translate_and_render(
+        input_path, config, output_path, saved_paths_out=None, **_
+    ):
+        captured.append(config.translation.service_tier)
+        if saved_paths_out is not None:
+            saved_paths_out.append(tmp_path / "out.png")
+        return Image.new("RGB", (10, 10))
+
+    monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
+    monkeypatch.setattr(log_mod, "log_message", lambda *_, **__: None)
+    monkeypatch.setattr(log_mod, "init_file_logging", lambda: None)
+
+    for extra_args in ([], ["--service-tier", "flex"], ["--service-tier", "priority"]):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "main.py",
+                "--input",
+                str(img_path),
+                "--output",
+                str(out_path),
+                "--test-mode",
+                *extra_args,
+            ],
+        )
+        cli_main.main()
+
+    assert captured == ["standard", "flex", "priority"]

@@ -116,10 +116,11 @@ def call_openai_endpoint(
     generation_config: dict[str, Any],
     system_prompt: str | None = None,
     debug: bool = False,
-    timeout: int = 300,
+    timeout: int | None = None,
     max_retries: int = 3,
     base_delay: float = 1.0,
     enable_web_search: bool = False,
+    service_tier: str | None = None,
 ) -> str | None:
     """
     Calls the OpenAI Responses API endpoint with the provided data and handles retries.
@@ -132,9 +133,10 @@ def call_openai_endpoint(
         generation_config (Dict[str, Any]): Configuration for generation (temp, top_p, max_tokens).
                                             # 'top_k' is ignored by OpenAI Chat API.
         debug (bool): Whether to print debugging information.
-        timeout (int): Request timeout in seconds.
+        timeout (Optional[int]): Request timeout in seconds (defaults to 900 for flex, 300 otherwise).
         max_retries (int): Maximum number of retries for rate limiting errors.
         base_delay (float): Initial delay for retries in seconds.
+        service_tier (Optional[str]): Service tier ('flex' or 'priority'; omitted for standard).
 
     Returns:
         Optional[str]: The raw text content from the API response if successful,
@@ -166,7 +168,13 @@ def call_openai_endpoint(
         payload["instructions"] = system_prompt
     if enable_web_search:
         payload["tools"] = [{"type": "web_search"}]
+    if service_tier in ("flex", "priority"):
+        payload["service_tier"] = service_tier
     payload = {k: v for k, v in payload.items() if v is not None}
+
+    effective_timeout = (
+        timeout if timeout is not None else (900 if service_tier == "flex" else 300)
+    )
 
     is_chat_variant = "chat" in (model_name or "").lower()
     is_gpt5_or_gpt6 = is_gpt5_series(model_name) or is_gpt6_series(model_name)
@@ -195,7 +203,7 @@ def call_openai_endpoint(
         lambda result: read_responses_reply(result, "OpenAI", debug),
         label="OpenAI",
         debug=debug,
-        timeout=timeout,
+        timeout=effective_timeout,
         max_retries=max_retries,
         base_delay=base_delay,
         status_hints={400: "Check payload"},

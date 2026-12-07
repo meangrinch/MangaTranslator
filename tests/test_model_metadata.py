@@ -20,7 +20,10 @@ from utils.model_metadata import (
     is_zai_forced_thinking_model,
     is_zai_reasoning_model,
     is_zai_vision_model,
+    openai_service_tiers,
     resolve_openai_api_model_name,
+    service_tiers_for_model,
+    supports_gemini_service_tier,
     supports_gpt5_max_effort,
     supports_gpt5_xhigh_effort,
     supports_openai_original_image_detail,
@@ -234,3 +237,52 @@ def test_nearest_effort_picks_closest_and_breaks_ties_upward():
 def test_nearest_effort_rejects_unrecognized_effort_string():
     with pytest.raises(ValueError, match="Unsupported reasoning effort"):
         _nearest_effort("bogus", ("low", "high"))
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("gemini-4-neon", True),
+        ("gemini-4-argon", True),
+        ("gemini-3.8-flash", True),
+        ("gemini-2.5-flash-lite", True),
+        ("gemma-4-31b-it", False),
+        ("gemma-4-26b-a4b-it", False),
+        (None, False),
+    ],
+)
+def test_supports_gemini_service_tier(model, expected):
+    assert supports_gemini_service_tier(model) is expected
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("gpt-6.2-astra", ("standard", "priority")),
+        ("gpt-6.2-sol", ("standard", "priority")),
+        ("gpt-6.2-sol-pro", ("standard", "priority")),
+        ("gpt-6.2-astra-pro", ("standard", "priority")),
+        ("gpt-6.1-sol", ("standard", "flex", "priority")),
+        ("gpt-6-astra", ("standard", "flex", "priority")),
+        ("gpt-5.6-sol", ("standard", "flex", "priority")),
+        ("gpt-5.4-2026-03-05", ("standard", "flex", "priority")),
+        ("gpt-5.4-mini-2026-03-17", ("standard", "flex", "priority")),
+    ],
+)
+def test_openai_service_tiers(model, expected):
+    assert openai_service_tiers(model) == expected
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "expected"),
+    [
+        ("Google", "gemini-4-argon", ("standard", "flex", "priority")),
+        ("Google", "gemma-4-31b-it", ()),
+        ("OpenAI", "gpt-6.2-sol", ("standard", "priority")),
+        ("OpenAI", "gpt-6.1-sol", ("standard", "flex", "priority")),
+        ("Anthropic", "claude-opus-5", ()),
+        ("OpenRouter", "google/gemini-4-argon", ()),
+    ],
+)
+def test_service_tiers_for_model(provider, model, expected):
+    assert service_tiers_for_model(provider, model) == expected
