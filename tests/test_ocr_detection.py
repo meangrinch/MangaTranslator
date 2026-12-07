@@ -854,3 +854,68 @@ def test_score_crops_with_hayai_ocr_computes_eos_prob_and_entropy(monkeypatch):
 
     assert scores[2] is None
     assert scores[3] is None
+
+
+def test_detect_outside_text_does_not_merge_staggered_horizontal_sfx_words(monkeypatch):
+    # Mirrors manhwa/605316266: two complete, non-overlapping wide horizontal "THUD"
+    # boxes stepped vertically onto different baselines under a weak spanning box.
+    model = _FakeLayoutCropModel(
+        [
+            ((0, 0, 1920, 2500), 0.99, CLASS_FRAME),
+            ((897, 2020, 1295, 2196), 0.66, CLASS_SFX_TEXT),
+            ((1309, 2146, 1710, 2320), 0.64, CLASS_SFX_TEXT),
+            ((898, 2023, 1712, 2320), 0.26, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (1920, 2500), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.35,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[(0, 0, 1920, 2500)],
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in results}
+    assert boxes == {
+        (897.0, 2020.0, 1295.0, 2196.0),
+        (1309.0, 2146.0, 1710.0, 2320.0),
+    }
+
+
+def test_merge_split_sfx_blocks_mismatched_chromatic_hue_on_color_page():
+    # Mirrors manhwa/605316266 post-recovery: black "THUD" sitting in the corner of a
+    # low-conf spanning box around blue "HEON AAAH!" must not merge with the blue SFX.
+    detector = _detector()
+    rgb = np.full((600, 600, 3), (180, 175, 170), dtype=np.uint8)
+    glyph_prob = np.zeros((600, 600), dtype=np.float32)
+    # Blue SFX in left box (60..240, 100..260)
+    rgb[130:230, 90:210] = (0, 50, 250)
+    glyph_prob[130:230, 90:210] = 1.0
+    # Black SFX in right box (280..480, 140..230)
+    rgb[160:210, 300:460] = (15, 15, 15)
+    glyph_prob[160:210, 300:460] = 1.0
+
+    blue_box = (np.array([60, 100, 240, 260], dtype=np.float32), 0.81, CLASS_SFX_TEXT)
+    black_box = (
+        np.array([280, 140, 480, 230], dtype=np.float32),
+        0.70,
+        CLASS_SFX_TEXT,
+    )
+    span = np.array([[55, 95, 485, 265]], dtype=np.float32)
+
+    merged = detector.merge_split_sfx_detections(
+        [blue_box, black_box],
+        span,
+        panels=[(0, 0, 600, 600)],
+        get_glyph_prob=lambda: glyph_prob,
+        image_pil=Image.fromarray(rgb),
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in merged}
+    assert boxes == {
+        (60.0, 100.0, 240.0, 260.0),
+        (280.0, 140.0, 480.0, 230.0),
+    }

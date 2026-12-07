@@ -270,6 +270,57 @@ def _build_adaptive_shrink_mask(
     return shrunk
 
 
+def _sample_bubble_text_color_bgr(
+    image_bgr: np.ndarray | None,
+    thresholded_roi: np.ndarray,
+    shrunk_roi_mask: np.ndarray,
+    final_mask_crop: np.ndarray,
+    fill_color_bgr: tuple[int, int, int],
+    art_crop: np.ndarray | None = None,
+) -> tuple[int, int, int] | None:
+    """Sample bubble text color from interior text strokes, avoiding border bleed and intruding OSB."""
+    if image_bgr is None:
+        return None
+    text_mask = cv2.bitwise_and(cv2.bitwise_not(thresholded_roi), shrunk_roi_mask)
+    in_final = cv2.bitwise_and(text_mask, final_mask_crop)
+    if art_crop is not None and art_crop.any():
+        in_final = np.where(art_crop, 0, in_final).astype(np.uint8)
+    if np.count_nonzero(in_final) > 0:
+        text_mask = in_final
+
+    # Prefer components strictly inside shrunk_roi_mask so intruding exterior strokes
+    # (e.g. an overlapping colored OSB letter) or bubble border bleed cannot hijack the median
+    roi_boundary = cv2.bitwise_and(
+        shrunk_roi_mask,
+        cv2.bitwise_not(cv2.erode(shrunk_roi_mask, np.ones((3, 3), np.uint8))),
+    )
+    if np.count_nonzero(roi_boundary) > 0:
+        _, labels = cv2.connectedComponents(text_mask, connectivity=8)
+        touching = set(np.unique(labels[roi_boundary == 255]).tolist())
+        touching.discard(0)
+        if touching:
+            interior = np.where(
+                (labels > 0) & (~np.isin(labels, list(touching))), 255, 0
+            ).astype(np.uint8)
+            if np.count_nonzero(interior) >= 10:
+                text_mask = interior
+
+    sample_mask = cv2.erode(text_mask, np.ones((3, 3), np.uint8), iterations=1)
+    text_pixels_bgr = image_bgr[sample_mask == 255]
+    if text_pixels_bgr.size == 0:
+        text_pixels_bgr = image_bgr[text_mask == 255]
+    if text_pixels_bgr.size == 0:
+        return None
+
+    sampled_bgr = tuple(int(c) for c in np.median(text_pixels_bgr, axis=0))
+    hsv = cv2.cvtColor(np.uint8([[sampled_bgr]]), cv2.COLOR_BGR2HSV)[0][0]
+    if hsv[1] < 25:
+        b, g, r = fill_color_bgr[0], fill_color_bgr[1], fill_color_bgr[2]
+        luminance = 0.114 * b + 0.587 * g + 0.299 * r
+        return (0, 0, 0) if luminance >= 128 else (255, 255, 255)
+    return sampled_bgr
+
+
 def process_single_bubble(
     base_mask,
     img_gray,
@@ -606,38 +657,14 @@ def process_single_bubble(
                         art_mask = np.zeros((img_height, img_width), dtype=bool)
                         art_mask[crop] = art_crop
 
-                text_color_bgr = None
-                if image_bgr is not None:
-                    text_mask = cv2.bitwise_and(
-                        cv2.bitwise_not(thresholded_roi), shrunk_roi_mask
-                    )
-                    sample_mask = cv2.erode(
-                        text_mask, np.ones((3, 3), np.uint8), iterations=1
-                    )
-                    text_pixels_bgr = image_bgr[sample_mask == 255]
-                    # Fallback if erosion obliterates thin text
-                    if text_pixels_bgr.size == 0:
-                        text_pixels_bgr = image_bgr[text_mask == 255]
-
-                    if text_pixels_bgr.size > 0:
-                        sampled_bgr = tuple(
-                            np.median(text_pixels_bgr, axis=0).astype(int)
-                        )
-                        hsv = cv2.cvtColor(
-                            np.uint8([[sampled_bgr]]), cv2.COLOR_BGR2HSV
-                        )[0][0]
-                        if hsv[1] < 25:
-                            b, g, r = (
-                                fill_color_bgr[0],
-                                fill_color_bgr[1],
-                                fill_color_bgr[2],
-                            )
-                            luminance = 0.114 * b + 0.587 * g + 0.299 * r
-                            text_color_bgr = (
-                                (0, 0, 0) if luminance >= 128 else (255, 255, 255)
-                            )
-                        else:
-                            text_color_bgr = sampled_bgr
+                text_color_bgr = _sample_bubble_text_color_bgr(
+                    image_bgr,
+                    thresholded_roi,
+                    shrunk_roi_mask,
+                    final_mask[crop],
+                    fill_color_bgr,
+                    art_mask[crop] if art_mask is not None else None,
+                )
 
                 return (
                     final_mask,

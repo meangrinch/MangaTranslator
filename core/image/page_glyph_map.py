@@ -11,6 +11,7 @@ from core.image.glyph_mask import (
     LAMA_LOW_THRESHOLD,
     UpscaledGlyphMap,
     composite_glyphs,
+    expand_mask_through_white_halo,
     glyph_dilation_radius,
     page_glyph_probability,
     refine_box_mask_to_glyphs,
@@ -186,6 +187,16 @@ class PageGlyphMap:
                 radius,
                 low_threshold=LAMA_LOW_THRESHOLD,
                 spill_mask=spill_mask,
+            )
+        if refined.any():
+            rx, ry, rw, rh = cv2.boundingRect(refined.astype(np.uint8))
+            pad = max(16, 3 * radius)
+            img_w, img_h = self.image.size
+            cx0, cy0 = max(0, rx - pad), max(0, ry - pad)
+            cx1, cy1 = min(img_w, rx + rw + pad), min(img_h, ry + rh + pad)
+            crop_rgb = np.asarray(self.image.crop((cx0, cy0, cx1, cy1)).convert("RGB"))
+            refined[cy0:cy1, cx0:cx1] = expand_mask_through_white_halo(
+                crop_rgb, refined[cy0:cy1, cx0:cx1], radius
             )
         return (
             refined & ~self.exclude_mask if self.exclude_mask is not None else refined

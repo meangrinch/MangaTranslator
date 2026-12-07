@@ -1318,6 +1318,7 @@ def _render_osb_attempt(
         rotation_deg=rotation_deg,
         vertical_stack=vertical_stack,
         text_color_rgb=text_color_rgb,
+        outline_color_rgb=bubble.get("outline_color_rgb"),
         raise_on_safe_error=False,
         text_background_color=text_bg_rgb,
         fallback_padding_pixels=sizes.osb_padding_pixels,

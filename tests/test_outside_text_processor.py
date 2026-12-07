@@ -37,7 +37,11 @@ def test_drop_false_positive_osb_regions_filters_art_symbols_and_margin_page_num
         ([200, 550, 260, 620], 0.70, CLASS_SFX_TEXT),  # '!?' punctuation SFX -> keep
         ([880, 940, 930, 980], 0.80, CLASS_SFX_TEXT),  # margin page number -> drop
         ([450, 450, 520, 510], 0.80, CLASS_NARRATION_BLOCK),  # in-panel '20' -> keep
-        ([50, 50, 400, 150], 0.20, CLASS_NARRATION_BLOCK),  # noisy start, low mean_ent -> keep
+        (
+            [50, 50, 400, 150],
+            0.20,
+            CLASS_NARRATION_BLOCK,
+        ),  # noisy start, low mean_ent -> keep
         ([600, 600, 700, 700], 0.60, CLASS_SFX_TEXT),  # OCR error (None) -> fail open
     ]
     fake_scores = [
@@ -415,3 +419,39 @@ def test_outside_text_data_preserves_narration_and_sfx_osb_type():
     )
 
     assert [item["osb_type"] for item in items] == ["narration", "sfx"]
+
+
+def test_detect_osb_outline_color_finds_colored_outline_and_rejects_aa_and_noise():
+    from core.outside_text_processor import _detect_osb_outline_color
+
+    # 1. White-filled SFX with dark-red outline on neutral background -> dark red outline
+    page = Image.new("RGB", (400, 250), (112, 112, 109))
+    dark_red = (100, 10, 15)
+    box = _draw_text(
+        page, "BANG", (40, 70), 110, (240, 235, 235), stroke=5, stroke_fill=dark_red
+    )
+    prob = _letter_prob(page, "BANG", (40, 70), 110, stroke=5)
+    outline = _detect_osb_outline_color(page, box, (255, 255, 255), True, prob)
+    assert outline is not None
+    assert np.abs(np.subtract(outline, dark_red)).max() <= 15
+
+    # 2. Unoutlined white text on a solid blue system box -> None (AA blend rejected)
+    sys_page = Image.new("RGB", (400, 250), (255, 255, 255))
+    ImageDraw.Draw(sys_page).rectangle((30, 40, 370, 210), fill=(35, 145, 240))
+    _draw_text(sys_page, "ALARM", (95, 95), 55, (255, 255, 255))
+    sys_prob = _letter_prob(sys_page, "ALARM", (95, 95), 55, stroke=0, grow=2)
+    assert (
+        _detect_osb_outline_color(
+            sys_page, (30, 40, 370, 210), (255, 255, 255), True, sys_prob
+        )
+        is None
+    )
+
+    # 3. White text with black outline on color art -> None (achromatic outline)
+    bw_page = _colorful_art()
+    bw_box = _draw_text(bw_page, "FLY", (90, 90), 110, "white", 4, "black")
+    bw_prob = _letter_prob(bw_page, "FLY", (90, 90), 110, stroke=4)
+    assert (
+        _detect_osb_outline_color(bw_page, bw_box, (255, 255, 255), True, bw_prob)
+        is None
+    )

@@ -298,6 +298,91 @@ def refine_box_mask_to_glyphs(
     return refined
 
 
+# Thick-outline halo absorption for LaMa masks: only triggers when the immediate
+# boundary outside the dilated glyph mask is predominantly neutral white while the
+# wider context is non-white art (never on plain white paper).
+_HALO_INNER_WHITE_MIN = 0.70
+_HALO_OUTER_WHITE_MAX = 0.60
+_HALO_MIN_LUM_DROP = 25.0
+_HALO_PURE_LUM = 232
+_HALO_PURE_CHROMA = 22
+_HALO_NEAR_LUM = 218
+_HALO_NEAR_CHROMA = 28
+
+
+def expand_mask_through_white_halo(
+    image_rgb: np.ndarray,
+    mask: np.ndarray,
+    radius: int,
+) -> np.ndarray:
+    """Expand each component of `mask` through an unmasked thick white text outline.
+
+    When SAM-TS-L segments only the colored letter core and `radius` stops inside a
+    wider white outline, LaMa sees pure white all around the boundary and fills the
+    hole solid white. Each component is checked independently so mixed boxes (e.g.
+    outlined and unoutlined glyphs) only expand where a white halo actually exists.
+    """
+    m = np.asarray(mask, dtype=bool)
+    if not m.any():
+        return m.copy()
+
+    r_ch = image_rgb[..., 0].astype(np.int16)
+    g_ch = image_rgb[..., 1].astype(np.int16)
+    b_ch = image_rgb[..., 2].astype(np.int16)
+    lum = 0.299 * r_ch + 0.587 * g_ch + 0.114 * b_ch
+    chroma = np.maximum(np.maximum(r_ch, g_ch), b_ch) - np.minimum(
+        np.minimum(r_ch, g_ch), b_ch
+    )
+    is_white = (lum >= _HALO_PURE_LUM) & (chroma <= _HALO_PURE_CHROMA)
+    near_white = (lum >= _HALO_NEAR_LUM) & (chroma <= _HALO_NEAR_CHROMA)
+
+    max_extra = max(6, radius)
+    k3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    k_outer_in = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (2 * max_extra + 1, 2 * max_extra + 1)
+    )
+    k_outer_out = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (2 * (max_extra + radius) + 1, 2 * (max_extra + radius) + 1)
+    )
+    aa_r = max(2, min(4, radius // 5))
+    k_aa = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * aa_r + 1, 2 * aa_r + 1))
+
+    n_cc, labels = cv2.connectedComponents(m.astype(np.uint8), connectivity=8)
+    out = m.copy()
+    for cid in range(1, n_cc):
+        comp = labels == cid
+        if comp.sum() < 40:
+            continue
+        c_u8 = comp.astype(np.uint8)
+        inner_ring = (cv2.dilate(c_u8, k3) > 0) & (~m)
+        if inner_ring.sum() < 20:
+            continue
+        outer_band = (
+            (cv2.dilate(c_u8, k_outer_out) > 0)
+            & (cv2.dilate(c_u8, k_outer_in) == 0)
+            & (~m)
+        )
+        if outer_band.sum() < 30:
+            continue
+        if (
+            float(is_white[inner_ring].mean()) < _HALO_INNER_WHITE_MIN
+            or float(is_white[outer_band].mean()) > _HALO_OUTER_WHITE_MAX
+            or float(np.median(lum[inner_ring])) - float(np.median(lum[outer_band]))
+            < _HALO_MIN_LUM_DROP
+        ):
+            continue
+        reach = (cv2.dilate(c_u8, k_outer_in) > 0) & (~comp)
+        cand = near_white & reach
+        if not cand.any():
+            continue
+        _, hcc = cv2.connectedComponents((cand | comp).astype(np.uint8), connectivity=8)
+        seeds = np.unique(hcc[comp])
+        seeds = seeds[seeds > 0]
+        absorbed = np.isin(hcc, seeds)
+        out |= cv2.dilate(absorbed.astype(np.uint8), k_aa) > 0
+    return out
+
+
 def glyphs_missed_by_fill(
     prob: np.ndarray,
     region: np.ndarray,

@@ -193,6 +193,7 @@ def draw_layout(
     pre_translate_y: float = 0.0,
     pre_rotate_deg: float = 0.0,
     text_background_color: int | None = None,
+    outline_color: int | None = None,
 ) -> bool:
     """
     Draws the text layout onto a Skia surface.
@@ -233,11 +234,12 @@ def draw_layout(
 
         outline_paint = None
         if outline_width > 0:
-            r = skia.ColorGetR(text_color)
-            g = skia.ColorGetG(text_color)
-            b = skia.ColorGetB(text_color)
-            lum = 0.299 * r + 0.587 * g + 0.114 * b
-            outline_color = skia.ColorBLACK if lum >= 80 else skia.ColorWHITE
+            if outline_color is None:
+                r = skia.ColorGetR(text_color)
+                g = skia.ColorGetG(text_color)
+                b = skia.ColorGetB(text_color)
+                lum = 0.299 * r + 0.587 * g + 0.114 * b
+                outline_color = skia.ColorBLACK if lum >= 80 else skia.ColorWHITE
 
             outline_paint = skia.Paint(
                 AntiAlias=True,

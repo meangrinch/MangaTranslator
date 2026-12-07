@@ -45,6 +45,14 @@ SPLIT_SFX_SPAN_IOA_THRESHOLD = 0.7
 # Max axis-normalized gap between two split pieces (dx / max_w, dy / max_h); keeps
 # noisy wide spanning detections from fusing unrelated SFX or columns across art
 SPLIT_SFX_MAX_SPAN_GAP_RATIO = 0.42
+# Two non-overlapping wide horizontal boxes (w/h >= 1.6) stepped vertically by >= 65%
+# of their height are distinct staggered SFX (e.g. repeated "THUD"), not one split line
+SPLIT_SFX_WIDE_HORIZ_ASPECT = 1.6
+SPLIT_SFX_STAGGER_CY_RATIO = 0.65
+# Chromatic hue mismatch guard for Pass-1 merges on color pages
+SPLIT_SFX_HUE_MIN_SHARE = 0.60
+SPLIT_SFX_HUE_MIN_BG_LAB_DIST = 55.0
+SPLIT_SFX_HUE_MAX_LAB_DIFF = 55.0
 SPLIT_SFX_SPAN_FLOOR = 0.10
 SPLIT_SFX_MAX_ROUNDS = 6
 # Single-panel full-bleed cover fallback when page-level OSB + recovery find nothing
@@ -314,6 +322,59 @@ class OutsideTextDetector:
                 return idx
         return None
 
+    @staticmethod
+    def _is_staggered_horizontal_pair(box1, box2) -> bool:
+        """True when two non-overlapping wide horizontal boxes sit on different baselines."""
+        dx = float(max(box1[0], box2[0]) - min(box1[2], box2[2]))
+        if dx <= 0.0:
+            return False
+        w1, h1 = float(box1[2] - box1[0]), float(box1[3] - box1[1])
+        w2, h2 = float(box2[2] - box2[0]), float(box2[3] - box2[1])
+        if min(h1, h2) <= 0.0:
+            return False
+        if (
+            w1 / h1 < SPLIT_SFX_WIDE_HORIZ_ASPECT
+            or w2 / h2 < SPLIT_SFX_WIDE_HORIZ_ASPECT
+        ):
+            return False
+        cy_shift = abs(((box1[1] + box1[3]) - (box2[1] + box2[3])) / 2.0) / min(h1, h2)
+        return cy_shift >= SPLIT_SFX_STAGGER_CY_RATIO
+
+    @staticmethod
+    def _sfx_box_chromatic_hue(
+        image_rgb: np.ndarray, box, glyph_prob: np.ndarray
+    ) -> np.ndarray | None:
+        """Median LAB of a box's glyph cores if strongly colored and distinct from local bg."""
+        img_h, img_w = image_rgb.shape[:2]
+        x0 = max(0, min(img_w, int(box[0])))
+        y0 = max(0, min(img_h, int(box[1])))
+        x1 = max(0, min(img_w, int(box[2])))
+        y1 = max(0, min(img_h, int(box[3])))
+        if x1 <= x0 or y1 <= y0:
+            return None
+        letters = (glyph_prob[y0:y1, x0:x1] > GLYPH_THRESHOLD).astype(np.uint8)
+        core = cv2.erode(letters, np.ones((3, 3), np.uint8)) > 0
+        if core.sum() < 30:
+            return None
+        rgb = image_rgb[y0:y1, x0:x1]
+        hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+        colored = core & (hsv[..., 1] >= 60) & (hsv[..., 2] >= 60)
+        if colored.sum() < SPLIT_SFX_HUE_MIN_SHARE * core.sum():
+            return None
+        hue_med = np.median(rgb[colored], axis=0).astype(np.uint8)
+        hue_lab = cv2.cvtColor(np.uint8([[hue_med]]), cv2.COLOR_RGB2LAB)[0, 0].astype(
+            np.float32
+        )
+        bg_mask = letters == 0
+        if bg_mask.sum() >= 30:
+            bg_med = np.median(rgb[bg_mask], axis=0).astype(np.uint8)
+            bg_lab = cv2.cvtColor(np.uint8([[bg_med]]), cv2.COLOR_RGB2LAB)[0, 0].astype(
+                np.float32
+            )
+            if float(np.linalg.norm(hue_lab - bg_lab)) < SPLIT_SFX_HUE_MIN_BG_LAB_DIST:
+                return None
+        return hue_lab
+
     def _merge_split_sfx_once(
         self,
         results: list,
@@ -322,6 +383,7 @@ class OutsideTextDetector:
         bubble_boxes: np.ndarray | None = None,
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
         allow_glyph_overlap: bool = True,
+        image_rgb: np.ndarray | None = None,
     ) -> list:
         sfx_indices = [
             i for i, (_, _, cls_id) in enumerate(results) if cls_id == CLASS_SFX_TEXT
@@ -349,6 +411,32 @@ class OutsideTextDetector:
                 parent[ry] = rx
 
         # Pass 1: cached RF-DETR spanning OSB detections
+        glyph_prob_cache = None
+        box_hues: dict[int, np.ndarray | None] = {}
+
+        def hues_compatible(i: int, j: int) -> bool:
+            nonlocal glyph_prob_cache
+            if image_rgb is None or get_glyph_prob is None:
+                return True
+            if glyph_prob_cache is None:
+                glyph_prob_cache = get_glyph_prob()
+            if glyph_prob_cache is None:
+                return True
+            if i not in box_hues:
+                box_hues[i] = self._sfx_box_chromatic_hue(
+                    image_rgb, results[i][0], glyph_prob_cache
+                )
+            if j not in box_hues:
+                box_hues[j] = self._sfx_box_chromatic_hue(
+                    image_rgb, results[j][0], glyph_prob_cache
+                )
+            hi, hj = box_hues[i], box_hues[j]
+            if hi is None and hj is None:
+                return True
+            if (hi is None) != (hj is None):
+                return False
+            return float(np.linalg.norm(hi - hj)) < SPLIT_SFX_HUE_MAX_LAB_DIFF
+
         if len(spanning_sfx_boxes) > 0:
             for a_pos, i in enumerate(sfx_indices):
                 box_i = results[i][0]
@@ -359,6 +447,7 @@ class OutsideTextDetector:
                     if (
                         self._axis_gap_ratio(box_i, box_j)
                         > SPLIT_SFX_MAX_SPAN_GAP_RATIO
+                        or self._is_staggered_horizontal_pair(box_i, box_j)
                     ):
                         continue
                     for span in spanning_sfx_boxes:
@@ -367,7 +456,8 @@ class OutsideTextDetector:
                             and self.box_ioa(box_j, span)
                             >= SPLIT_SFX_SPAN_IOA_THRESHOLD
                         ):
-                            union(i, j)
+                            if hues_compatible(i, j):
+                                union(i, j)
                             break
 
         # Pass 2: overlapping same-panel SFX pairs sharing one SAM-TS-L glyph group
@@ -468,6 +558,7 @@ class OutsideTextDetector:
         bubble_boxes: np.ndarray | None = None,
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
         verbose: bool = False,
+        image_pil: Image.Image | None = None,
     ) -> list:
         """Merge `sfx_text` detections that split a single SFX across multiple queries.
 
@@ -475,6 +566,9 @@ class OutsideTextDetector:
         adjacent spaced characters under the same spanning detection without relaxing
         the pairwise gap ratio.
         """
+        image_rgb = (
+            np.asarray(image_pil.convert("RGB")) if image_pil is not None else None
+        )
         current = results
         for round_idx in range(SPLIT_SFX_MAX_ROUNDS):
             merged = self._merge_split_sfx_once(
@@ -484,6 +578,7 @@ class OutsideTextDetector:
                 bubble_boxes=bubble_boxes,
                 get_glyph_prob=get_glyph_prob,
                 allow_glyph_overlap=round_idx == 0,
+                image_rgb=image_rgb,
             )
             if len(merged) == len(current):
                 break
@@ -681,6 +776,7 @@ class OutsideTextDetector:
                 bubble_boxes=bubble_boxes_np,
                 get_glyph_prob=get_glyph_prob,
                 verbose=verbose,
+                image_pil=image_pil,
             )
 
         if log_info:
@@ -741,6 +837,7 @@ class OutsideTextDetector:
             bubble_boxes=bubble_boxes,
             get_glyph_prob=get_glyph_prob,
             verbose=verbose,
+            image_pil=image_rgb,
         )
 
     def detect_cover_fallback_text(

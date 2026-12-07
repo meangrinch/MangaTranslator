@@ -440,3 +440,44 @@ def test_colored_bubble_inpainting_failure_raises_instead_of_solid_fill(
             glyph_map=glyph_map,
             request_coordinator=coordinator,
         )
+
+
+def test_bubble_text_color_ignores_intruding_colored_edge_stroke():
+    # Mirrors manhwa/605316266 Bubble 2: thin black interior dialogue + a thicker blue
+    # OSB letter intruding across the bubble mask boundary must still detect black text.
+    bgr = np.full((300, 420, 3), (120, 120, 120), dtype=np.uint8)
+    base = np.zeros((300, 420), dtype=np.uint8)
+    cv2.ellipse(base, (220, 140), (160, 100), 0, 0, 360, 255, -1)
+    bgr[base == 255] = (255, 255, 255)
+    cv2.ellipse(bgr, (220, 140), (160, 100), 0, 0, 360, (0, 0, 0), 3)
+    # Thin black dialogue inside the bubble
+    cv2.putText(
+        bgr, "I JUST...", (150, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (10, 10, 10), 3
+    )
+    # Thick blue foreign stroke crossing the bottom-left edge of the mask
+    cv2.rectangle(bgr, (55, 165), (165, 210), (250, 50, 5), -1)
+
+    detection = {"bbox": (60, 40, 380, 240), "sam_mask": base > 0}
+    page = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+    _, info = clean_speech_bubbles(page, pre_computed_detections=[detection])
+
+    assert info[0]["text_color_bgr"] == (0, 0, 0)
+
+
+def test_bubble_text_color_preserves_genuine_colored_interior_text():
+    bgr = np.full((240, 320, 3), (120, 120, 120), dtype=np.uint8)
+    base = np.zeros((240, 320), dtype=np.uint8)
+    cv2.ellipse(base, (160, 120), (120, 80), 0, 0, 360, 255, -1)
+    bgr[base == 255] = (255, 255, 255)
+    cv2.ellipse(bgr, (160, 120), (120, 80), 0, 0, 360, (0, 0, 0), 3)
+    # Genuine red interior text
+    cv2.putText(
+        bgr, "BOOM!", (85, 130), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (20, 30, 210), 6
+    )
+
+    detection = {"bbox": (40, 40, 280, 200), "sam_mask": base > 0}
+    page = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+    _, info = clean_speech_bubbles(page, pre_computed_detections=[detection])
+
+    b, g, r = info[0]["text_color_bgr"]
+    assert r > 180 and b < 60 and g < 60

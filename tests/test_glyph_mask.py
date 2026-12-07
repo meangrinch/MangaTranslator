@@ -458,3 +458,36 @@ def test_cancelling_stops_the_upscaled_pass_between_windows(cancel_on_first_wind
         upscaled.box_probability((0, 0, 830, 830), predict)  # four windows at 2x
 
     assert len(calls) == 1
+
+
+def test_expand_mask_through_white_halo_clears_thick_outline_over_art():
+    from core.image.glyph_mask import expand_mask_through_white_halo
+
+    # Toned/colored art background with a blue stroke ringed by a 20 px white outline;
+    # the initial 12 px dilated glyph mask stops inside the white outline.
+    rgb = np.full((200, 240, 3), (165, 145, 150), dtype=np.uint8)
+    rgb[75:125, 75:165] = (255, 255, 255)  # thick white outline (20 px around core)
+    rgb[95:105, 95:145] = (0, 50, 250)  # blue letter core
+    base_mask = np.zeros((200, 240), dtype=bool)
+    base_mask[83:117, 83:157] = True  # stops 8 px short of the white outline's edge
+
+    expanded = expand_mask_through_white_halo(rgb, base_mask, radius=12)
+
+    assert expanded[76, 120]  # absorbed white outline
+    assert expanded[74, 120]  # cleared outer AA edge
+    assert not expanded[60, 120]  # surrounding art stays untouched
+
+
+def test_expand_mask_through_white_halo_leaves_plain_white_paper_alone():
+    from core.image.glyph_mask import expand_mask_through_white_halo
+
+    # Black stroke on plain white paper with a thin black art line 14 px away
+    rgb = np.full((200, 240, 3), 255, dtype=np.uint8)
+    rgb[95:105, 95:145] = 10  # black letter
+    rgb[72:75, 40:200] = 10  # nearby thin art line
+    base_mask = np.zeros((200, 240), dtype=bool)
+    base_mask[88:112, 88:152] = True
+
+    expanded = expand_mask_through_white_halo(rgb, base_mask, radius=12)
+
+    np.testing.assert_array_equal(expanded, base_mask)

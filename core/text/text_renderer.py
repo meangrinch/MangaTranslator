@@ -250,6 +250,7 @@ def _draw_text(
     outline_width: float,
     verbose: bool,
     text_background_color,
+    outline_color: int | None = None,
 ) -> None:
     """Draw the layout centered on `center`, rotated about it when tilted.
 
@@ -271,6 +272,7 @@ def _draw_text(
         pre_translate_y=float(center_y) if rotated else 0.0,
         pre_rotate_deg=float(rotation_deg) if rotated else 0.0,
         text_background_color=text_background_color,
+        outline_color=outline_color,
     )
     if not success:
         log_message("Drawing failed", always_print=True)
@@ -289,6 +291,7 @@ def _render_supersampled(
     outline_width: float,
     verbose: bool,
     text_background_color,
+    outline_color: int | None = None,
 ) -> Image.Image:
     """Draw at `factor`x on an upscaled crop of the bbox, then downscale and paste back."""
     x1, y1, x2, y2 = bbox
@@ -337,6 +340,7 @@ def _render_supersampled(
         outline_width * factor,
         verbose,
         text_background_color,
+        outline_color=outline_color,
     )
 
     try:
@@ -447,6 +451,7 @@ def render_text_skia(
     rotation_deg: float = 0.0,
     vertical_stack: bool = False,
     text_color_rgb: tuple[int, int, int] | None = None,
+    outline_color_rgb: tuple[int, int, int] | None = None,
     text_background_color: tuple[int, int, int] | None = None,
     layout_only: bool = False,
     fallback_padding_pixels: float | None = None,
@@ -673,6 +678,14 @@ def render_text_skia(
 
     text_color = _resolve_text_color(text_color_rgb, bubble_color_bgr)
 
+    skia_outline_color = None
+    if outline_color_rgb is not None:
+        skia_outline_color = skia.Color(
+            outline_color_rgb[0],
+            outline_color_rgb[1],
+            outline_color_rgb[2],
+        )
+
     skia_bg_color = None
     if text_background_color is not None:
         skia_bg_color = skia.Color(
@@ -697,6 +710,7 @@ def render_text_skia(
             outline_px,
             verbose,
             skia_bg_color,
+            outline_color=skia_outline_color,
         )
         log_message(
             f"Rendered at size {layout_data['font_size']} with {factor}x supersampling",
@@ -718,6 +732,7 @@ def render_text_skia(
             outline_px,
             verbose,
             skia_bg_color,
+            outline_color=skia_outline_color,
         )
 
         try:

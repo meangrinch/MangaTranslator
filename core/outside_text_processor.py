@@ -137,6 +137,7 @@ def _build_outside_text_data(
     config: MangaTranslatorConfig,
     verbose: bool,
     glyph_map: PageGlyphMap | None,
+    extracted_outline_colors: dict | None = None,
 ) -> list[dict[str, Any]]:
     outside_text_data = []
     original_cv_image = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
@@ -268,6 +269,11 @@ def _build_outside_text_data(
                 "mime_type": mime_type,
                 "is_dark_text": original_text_colors.get(raw_bbox_tuple, True),
                 "text_color_rgb": extracted_text_colors.get(raw_bbox_tuple),
+                "outline_color_rgb": (
+                    extracted_outline_colors.get(raw_bbox_tuple)
+                    if extracted_outline_colors
+                    else None
+                ),
                 "aspect_ratio": aspect_ratio,
                 "needs_text_background": needs_text_bg,
                 "original_crop_pil": original_crop_pil,
@@ -285,6 +291,7 @@ def _apply_inpaint_render_metadata(
     outside_text_data: list[dict[str, Any]],
     extracted_text_colors: dict,
     none_skipped_clip_bboxes: set,
+    extracted_outline_colors: dict | None = None,
 ) -> None:
     """Update existing OSB entries in-place with render-only fields from inpainting."""
     for item in outside_text_data:
@@ -307,6 +314,28 @@ def _apply_inpaint_render_metadata(
                 ):
                     item["text_color_rgb"] = color
                     break
+
+        if extracted_outline_colors:
+            if (
+                raw_bbox_tuple is not None
+                and raw_bbox_tuple in extracted_outline_colors
+            ):
+                item["outline_color_rgb"] = extracted_outline_colors[raw_bbox_tuple]
+            elif item.get("outline_color_rgb") is None and bbox:
+                x1, y1, x2, y2 = bbox
+                bcx, bcy = (x1 + x2) / 2, (y1 + y2) / 2
+                for key, color in extracted_outline_colors.items():
+                    if key in (raw_bbox_tuple, bbox):
+                        item["outline_color_rgb"] = color
+                        break
+                    if (
+                        isinstance(key, tuple)
+                        and len(key) == 4
+                        and key[0] <= bcx <= key[2]
+                        and key[1] <= bcy <= key[3]
+                    ):
+                        item["outline_color_rgb"] = color
+                        break
 
         needs_text_bg = False
         if none_skipped_clip_bboxes and bbox is not None:
@@ -2147,6 +2176,86 @@ def _general_text_color(
     return detected_text_color
 
 
+def _detect_osb_outline_color(
+    pil_image: Image.Image,
+    text_bounds: tuple[int, int, int, int],
+    text_color_rgb: tuple[int, int, int],
+    is_color_page: bool,
+    glyph_prob: np.ndarray | None,
+) -> tuple[int, int, int] | None:
+    """Detect a distinct chromatic outline wrapping neutral-filled hollow OSB letters."""
+    if not is_color_page or glyph_prob is None:
+        return None
+    if text_color_rgb not in ((255, 255, 255), (0, 0, 0)):
+        return None
+
+    x0, y0, x1, y1 = text_bounds
+    img_w, img_h = pil_image.size
+    pad = 8
+    px0, py0 = max(0, x0 - pad), max(0, y0 - pad)
+    px1, py1 = min(img_w, x1 + pad), min(img_h, y1 + pad)
+    if px1 <= px0 or py1 <= py0:
+        return None
+    rgb = np.array(pil_image.crop((px0, py0, px1, py1)).convert("RGB"))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+
+    letters = glyph_prob[py0:py1, px0:px1] > GLYPH_THRESHOLD
+    if letters.sum() < 100:
+        return None
+
+    if text_color_rgb == (255, 255, 255):
+        fill = letters & (gray > 190) & (hsv[..., 1] <= 45)
+    else:
+        fill = letters & (gray < 65) & (hsv[..., 1] <= 45)
+    if fill.sum() < 40:
+        return None
+
+    ring_r = max(3, min(10, round(min(img_w, img_h) * 0.004)))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * ring_r + 1, 2 * ring_r + 1))
+    outline_ring = (cv2.dilate(fill.astype(np.uint8), k) > 0) & (~fill)
+    if outline_ring.sum() < 40:
+        return None
+
+    colored = outline_ring & letters & (hsv[..., 1] >= 60) & (hsv[..., 2] >= 40)
+    if float(colored.sum()) / float(outline_ring.sum()) < 0.40:
+        return None
+
+    outline_rgb = np.median(rgb[colored], axis=0).astype(np.uint8)
+    outline_hsv = cv2.cvtColor(np.uint8([[outline_rgb]]), cv2.COLOR_RGB2HSV)[0, 0]
+    if int(outline_hsv[1]) < 75:
+        return None
+
+    # Require coherent hue around the outline (rejects chromatic aberration fringes)
+    h_vals = hsv[..., 0][colored].astype(np.int16)
+    dh = np.abs(h_vals - int(outline_hsv[0]))
+    if float((np.minimum(dh, 180 - dh) <= 20).mean()) < 0.70:
+        return None
+
+    # Reject anti-aliased blends lying on the RGB segment between fill and exterior bg
+    ext_ring = (cv2.dilate(letters.astype(np.uint8), k) > 0) & (~letters)
+    if ext_ring.sum() < 30:
+        ext_ring = ~letters
+    if ext_ring.sum() >= 30:
+        ext_bg = np.median(rgb[ext_ring], axis=0).astype(np.float32)
+        p = outline_rgb.astype(np.float32)
+        a = np.array(text_color_rgb, dtype=np.float32)
+        ab = ext_bg - a
+        t = float(
+            np.clip(np.dot(p - a, ab) / max(1e-6, float(np.dot(ab, ab))), 0.0, 1.0)
+        )
+        if float(np.linalg.norm(p - (a + t * ab))) < 40.0:
+            return None
+        if (
+            _lab_distance(outline_rgb, ext_bg.astype(np.uint8)) < 45.0
+            or _lab_distance(outline_rgb, np.array(text_color_rgb, dtype=np.uint8))
+            < 45.0
+        ):
+            return None
+
+    return tuple(int(c) for c in outline_rgb)
+
+
 class _RegionFill(NamedTuple):
     """How to fill one OSB region, from `_decide_osb_region_fill`."""
 
@@ -2155,6 +2264,7 @@ class _RegionFill(NamedTuple):
     fill_color: tuple[int, int, int] | None  # None: the region needs inpainting
     fallback_fill_color: tuple[int, int, int] | None
     text_color: tuple[int, int, int] | None
+    outline_color: tuple[int, int, int] | None = None
 
 
 def _glyph_prob_for_text_color(work: OutsideTextWork) -> np.ndarray | None:
@@ -2257,13 +2367,21 @@ def _decide_osb_region_fill(
         else (fallback_fill_color if fallback_fill_color is not None else (0, 0, 0)),
         dtype=np.uint8,
     )
+    glyph_prob_for_color = _glyph_prob_for_text_color(work)
     text_color = _detect_osb_text_color(
         work.pil_image,
         text_bounds,
         ref_bg_rgb,
         fallback_fill_color,
         work.is_color_page,
-        _glyph_prob_for_text_color(work),
+        glyph_prob_for_color,
+    )
+    outline_color = _detect_osb_outline_color(
+        work.pil_image,
+        text_bounds,
+        text_color,
+        work.is_color_page,
+        glyph_prob_for_color,
     )
 
     force_fill = work.config.outside_text.inpainting_method == "opencv"
@@ -2304,7 +2422,12 @@ def _decide_osb_region_fill(
             )
 
     return _RegionFill(
-        composite_clip_bbox, bounds, fill_color, fallback_fill_color, text_color
+        composite_clip_bbox,
+        bounds,
+        fill_color,
+        fallback_fill_color,
+        text_color,
+        outline_color,
     )
 
 
@@ -2348,7 +2471,18 @@ def _glyph_inpaint_mask(
     ] = True
     if work.total_bubble_mask is not None:
         spill_mask &= ~work.total_bubble_mask
-    return work.glyph_map.lama_mask(box_mask, spill_mask=spill_mask), expanded_bbox
+    refined = work.glyph_map.lama_mask(box_mask, spill_mask=spill_mask)
+    if work.total_bubble_mask is not None:
+        refined = refined & ~work.total_bubble_mask
+    if refined.any():
+        ry, rx = np.where(refined)
+        expanded_bbox = (
+            min(expanded_bbox[0], int(rx.min())),
+            min(expanded_bbox[1], int(ry.min())),
+            max(expanded_bbox[2], int(rx.max()) + 1),
+            max(expanded_bbox[3], int(ry.max()) + 1),
+        )
+    return refined, expanded_bbox
 
 
 def _composite_to_glyphs(
@@ -2522,6 +2656,7 @@ def finish_outside_text_work(
     outside_text_data = work.outside_text_data
 
     extracted_text_colors = {}
+    extracted_outline_colors = {}
     none_skipped_clip_bboxes = set()
     current_image = pil_image
 
@@ -2677,6 +2812,8 @@ def finish_outside_text_work(
             fallback_fill_color = region.fallback_fill_color
             if region.text_color is not None:
                 extracted_text_colors[composite_clip_bbox] = region.text_color
+            if region.outline_color is not None:
+                extracted_outline_colors[composite_clip_bbox] = region.outline_color
 
             region_fill_args = (
                 group,
@@ -2824,6 +2961,7 @@ def finish_outside_text_work(
         outside_text_data,
         extracted_text_colors,
         none_skipped_clip_bboxes,
+        extracted_outline_colors=extracted_outline_colors,
     )
     return current_image, outside_text_data
 
