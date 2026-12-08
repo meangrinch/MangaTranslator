@@ -63,13 +63,13 @@ from utils.model_metadata import (
     is_zai_forced_thinking_model,
     is_zai_reasoning_model,
     is_zai_vision_model,
+    meta_reasoning_efforts,
     qwencloud_reasoning_efforts,
     service_tiers_for_model,
     supports_gemini_code_execution,
     supports_gpt5_max_effort,
     supports_gpt5_xhigh_effort,
     supports_gpt6_none_effort,
-    supports_meta_max_effort,
     supports_meta_reasoning_effort,
     supports_moonshot_reasoning_effort,
     supports_openai_original_image_detail,
@@ -683,10 +683,9 @@ def get_reasoning_effort_config(
         return False, [], None
 
     elif provider == "Meta Model":
-        if supports_meta_max_effort(model_name):
-            return True, ["max", "xhigh", "high", "medium", "low", "minimal"], "medium"
-        if supports_meta_reasoning_effort(model_name):
-            return True, ["xhigh", "high", "medium", "low", "minimal"], "medium"
+        efforts = meta_reasoning_efforts(model_name)
+        if efforts:
+            return True, list(reversed(efforts)), "medium"
         return False, [], None
 
     elif provider == "OpenCode":
@@ -720,10 +719,8 @@ def get_reasoning_effort_config(
             return True, ["high", "medium", "low", "none"], "medium"
         if is_xai_reasoning_model(model_name):
             return True, ["high", "medium", "low", "none"], "medium"
-        if supports_meta_max_effort(model_name):
-            return True, ["max", "xhigh", "high", "medium", "low", "minimal"], "medium"
         if supports_meta_reasoning_effort(model_name):
-            return True, ["xhigh", "high", "medium", "low", "minimal"], "medium"
+            return True, list(reversed(meta_reasoning_efforts(model_name))), "medium"
         if is_anthropic_reasoning_model(model_name):
             return anthropic_reasoning_effort_config(model_name)
         return False, [], None

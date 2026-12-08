@@ -4,6 +4,7 @@ from utils.model_metadata import (
     FLUX_SDCPP_INT8_CONVROT,
     _nearest_effort,
     anthropic_model_flags,
+    clamp_meta_reasoning_effort,
     clamp_openai_reasoning_effort,
     clamp_zai_reasoning_effort,
     flux_sdcpp_valid_diffusion_quant,
@@ -188,6 +189,24 @@ def test_zai_model_capabilities(
 )
 def test_clamp_zai_reasoning_effort(model, effort, expected):
     assert clamp_zai_reasoning_effort(model, effort) == expected
+
+
+@pytest.mark.parametrize(
+    ("model", "effort", "expected"),
+    [
+        ("muse-ember-1.1", "none", "minimal"),
+        ("muse-ember-1.1", "auto", "high"),
+        ("muse-ember-1.1", "max", "max"),
+        ("muse-wonder-1.0", "max", "max"),
+        ("muse-spark-1.3", "none", "minimal"),
+        ("muse-spark-1.3-contributor", "none", "minimal"),
+        ("muse-spark-1.3-contributor", "max", "xhigh"),
+        ("muse-spark-1.2", "max", "xhigh"),
+        ("non-muse-model", "none", "none"),
+    ],
+)
+def test_clamp_meta_reasoning_effort(model, effort, expected):
+    assert clamp_meta_reasoning_effort(model, effort) == expected
 
 
 def test_is_rosetta_model_requires_vendor_and_name():

@@ -92,6 +92,7 @@ PROVIDER_MODELS: dict[str, list[str]] = {
         "grok-4.20-multi-agent-0309",
     ],
     "Meta Model": [
+        "muse-ember-1.1",
         "muse-wonder-1.0",
         "muse-ember-1.0",
         "muse-spark-1.3-contributor",

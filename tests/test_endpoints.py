@@ -207,6 +207,25 @@ def test_qwencloud_sends_qwen4_max_reasoning_effort(post):
     assert post.sent["reasoning"] == {"effort": "none"}
 
 
+def test_meta_model_clamps_unsupported_reasoning_efforts(post):
+    post.body = RESPONSES_BODY
+    call_meta_model_endpoint(
+        "key",
+        "muse-ember-1.1",
+        [{"text": "go"}],
+        {"reasoning_effort": "none"},
+    )
+    assert post.sent["reasoning"] == {"effort": "minimal"}
+
+    call_meta_model_endpoint(
+        "key",
+        "muse-spark-1.3-contributor",
+        [{"text": "go"}],
+        {"reasoning_effort": "max"},
+    )
+    assert post.sent["reasoning"] == {"effort": "xhigh"}
+
+
 def test_build_responses_content_orders_labels_images_and_prompt():
     content = build_responses_content(
         [{"text": "Crop 1:"}, IMAGE, {"text": "go"}],

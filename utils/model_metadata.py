@@ -1043,6 +1043,23 @@ def supports_meta_max_effort(model_name: str | None) -> bool:
     )
 
 
+def meta_reasoning_efforts(model_name: str | None) -> tuple[str, ...]:
+    """Reasoning efforts a Meta Model API model accepts, weakest to strongest.
+
+    Empty for non-Muse models.
+    """
+    if not supports_meta_reasoning_effort(model_name):
+        return ()
+    if supports_meta_max_effort(model_name):
+        return ("minimal", "low", "medium", "high", "xhigh", "max")
+    return ("minimal", "low", "medium", "high", "xhigh")
+
+
+def clamp_meta_reasoning_effort(model_name: str | None, effort: str) -> str:
+    """Replace a reasoning effort a Meta model lacks with the nearest one it accepts."""
+    return _nearest_effort(effort, meta_reasoning_efforts(model_name))
+
+
 def is_opus_46_model(model_name: str | None) -> bool:
     """Check if a model is Claude Opus 4.6 (adaptive thinking, max effort)."""
     if not model_name:

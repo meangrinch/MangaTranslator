@@ -30,7 +30,7 @@ CLI_DEFAULT_MODELS = {
     "OpenAI": "gpt-6.2-astra",
     "Anthropic": "claude-opus-5-5",
     "SpaceXAI": "grok-4.7",
-    "Meta Model": "muse-ember-1.0",
+    "Meta Model": "muse-ember-1.1",
     "DeepSeek": "deepseek-flash",
     "Z.ai": "glm-5.4",
     "Moonshot AI": "kimi-k3.1-pro",

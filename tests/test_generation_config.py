@@ -31,7 +31,16 @@ from core.services.translation import _build_generation_config
         ("Z.ai", "glm-5.4", "xhigh", "reasoning_effort", "max"),
         ("Z.ai", "glm-5.4", "max", "reasoning_effort", "max"),
         ("Moonshot AI", "kimi-k3", "none", "reasoning_effort", "low"),
-        ("Meta Model", "muse-spark-1.3", "none", "reasoning_effort", None),
+        ("Meta Model", "muse-ember-1.1", "none", "reasoning_effort", "minimal"),
+        ("Meta Model", "muse-ember-1.1", "max", "reasoning_effort", "max"),
+        ("Meta Model", "muse-spark-1.3", "none", "reasoning_effort", "minimal"),
+        (
+            "Meta Model",
+            "muse-spark-1.3-contributor",
+            "max",
+            "reasoning_effort",
+            "xhigh",
+        ),
     ],
 )
 def test_reasoning_effort_becomes_one_the_model_accepts(
@@ -68,6 +77,7 @@ def test_claude_effort_becomes_one_the_model_accepts(provider, model, effort, ex
         ("OpenRouter", "openai/gpt-6.2-sol", "reasoning_effort", "medium"),
         ("QwenCloud", "qwen4-max", "reasoning_effort", "high"),
         ("Z.ai", "glm-5.4", "reasoning_effort", "high"),
+        ("Meta Model", "muse-ember-1.1", "reasoning_effort", "medium"),
     ],
 )
 def test_default_effort_where_supported(provider, model, key, expected):

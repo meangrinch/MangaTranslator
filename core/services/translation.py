@@ -59,6 +59,7 @@ from utils.model_metadata import (
     clamp_claude_effort,
     clamp_gemini_reasoning_effort,
     clamp_gpt6_reasoning_effort,
+    clamp_meta_reasoning_effort,
     clamp_moonshot_reasoning_effort,
     clamp_openai_reasoning_effort,
     clamp_qwencloud_reasoning_effort,
@@ -807,13 +808,13 @@ def _meta_generation_config(
     max_tokens: int,
 ) -> dict[str, Any]:
     generation_config = _sampling_config(config, max_tokens, 1.0)
-    reasoning_effort = config.reasoning_effort or "auto"
-    # Meta has no thinking switch, so "auto" and "none" both send no effort
-    if supports_meta_reasoning_effort(model_name) and reasoning_effort not in (
-        "auto",
-        "none",
-    ):
-        generation_config["reasoning_effort"] = reasoning_effort
+    if supports_meta_reasoning_effort(model_name):
+        clamped = clamp_meta_reasoning_effort(
+            model_name, config.reasoning_effort or "medium"
+        )
+        generation_config["reasoning_effort"] = _clamp_effort_logged(
+            model_name, config.reasoning_effort, clamped
+        )
     return generation_config
 
 

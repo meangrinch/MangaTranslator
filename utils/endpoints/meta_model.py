@@ -1,7 +1,10 @@
 from typing import Any
 
 from utils.exceptions import ValidationError
-from utils.model_metadata import supports_meta_reasoning_effort
+from utils.model_metadata import (
+    clamp_meta_reasoning_effort,
+    supports_meta_reasoning_effort,
+)
 
 from ._http import COMMON_STATUS_HINTS, post_with_retries
 from .openai import build_responses_content, read_responses_reply
@@ -24,7 +27,7 @@ def call_meta_model_endpoint(
 
     Args:
         api_key (str): Meta Model API key.
-        model_name (str): Meta Model API model to use (e.g., muse-wonder-1.0, muse-ember-1.0, muse-spark-1.3).
+        model_name (str): Meta Model API model to use (e.g., muse-wonder-1.0, muse-ember-1.1, muse-spark-1.3).
         parts (List[Dict[str, Any]]): List of content parts (text and optional images).
         generation_config (Dict[str, Any]): Configuration for generation.
         system_prompt (Optional[str]): System prompt for the conversation.
@@ -66,12 +69,10 @@ def call_meta_model_endpoint(
         payload["top_p"] = top_p
 
     reasoning_effort = generation_config.get("reasoning_effort")
-    if (
-        reasoning_effort
-        and reasoning_effort not in ("auto", "none")
-        and supports_meta_reasoning_effort(model_name)
-    ):
-        payload["reasoning"] = {"effort": reasoning_effort}
+    if reasoning_effort and supports_meta_reasoning_effort(model_name):
+        payload["reasoning"] = {
+            "effort": clamp_meta_reasoning_effort(model_name, reasoning_effort)
+        }
 
     # Built-in web search only exists on the Responses API
     if enable_web_search:
