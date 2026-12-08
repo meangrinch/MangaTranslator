@@ -1017,7 +1017,7 @@ def create_layout(
                             )
                             meta_api_key = gr.Textbox(
                                 label="Meta Model API Key",
-                                placeholder="Enter Meta Model API key (starts with LLM|...)",
+                                placeholder="Enter Meta Model API key (starts with LLM_...)",
                                 type="password",
                                 value=saved_settings.get("meta_api_key", ""),
                                 visible=(config_initial_provider == "Meta Model"),

@@ -189,11 +189,11 @@ def validate_api_key(api_key: str, provider: str) -> tuple[bool, str]:
             "Invalid QwenCloud API key format (should start with 'sk-')",
         )
     if provider == "Meta Model" and not (
-        api_key.startswith("LLM|") and len(api_key) >= 20
+        api_key.startswith("LLM_") and len(api_key) >= 20
     ):
         return (
             False,
-            "Invalid Meta Model key format (should start with 'LLM|')",
+            "Invalid Meta Model API key format (should start with 'LLM_')",
         )
     if provider == "OpenCode" and not (
         (api_key.startswith(("sk-", "opencode-", "zen-", "go-"))) and len(api_key) >= 10

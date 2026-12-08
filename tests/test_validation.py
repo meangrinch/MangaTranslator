@@ -13,6 +13,7 @@ from core.validation import (
     validate_core_inputs,
     validate_zip_file,
 )
+from ui.utils import validate_api_key
 from utils.exceptions import ValidationError
 
 
@@ -160,3 +161,18 @@ def test_validate_core_inputs_rejects_empty_font_pack(dirs):
         validate_core_inputs(
             TranslationConfig(), RenderingConfig(font_dir="Empty"), models, fonts
         )
+
+
+@pytest.mark.parametrize(
+    ("api_key", "expected_valid"),
+    [
+        ("LLM_1607358788850350_nx9examplekeyLJY", True),
+        ("LLM|1607358788850350|nx9examplekeyLJY", False),
+        ("LLM_short", False),
+    ],
+)
+def test_validate_meta_model_api_key(api_key, expected_valid):
+    valid, msg = validate_api_key(api_key, "Meta Model")
+    assert valid is expected_valid
+    if not expected_valid:
+        assert "LLM_" in msg
