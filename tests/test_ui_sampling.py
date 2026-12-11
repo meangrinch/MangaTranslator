@@ -60,3 +60,24 @@ def test_glm54_is_default_zai_model_and_visible_in_llm_ocr():
     ]
     assert "glm-5.4" in llm_ocr_models
     assert "glm-5.3" not in llm_ocr_models
+
+
+@pytest.mark.parametrize("provider", ["OpenAI", "OpenCode", "OpenAI-Compatible"])
+def test_gpt63_astra_reasoning_effort_config_has_no_none_option(provider):
+    assert utils.get_reasoning_effort_config(provider, "gpt-6.3-astra") == (
+        True,
+        ["max", "xhigh", "high", "medium", "low"],
+        "medium",
+    )
+
+
+def test_gpt63_astra_disables_sampling_and_is_default_openai_model():
+    import main
+    from ui import settings_manager
+
+    assert utils.get_sampling_interactivity_for_effort(
+        "OpenAI", "gpt-6.3-astra", "none"
+    ) == (False, False)
+    assert settings_manager.PROVIDER_MODELS["OpenAI"][0] == "gpt-6.3-astra"
+    assert "gpt-6.3-astra-pro" not in settings_manager.PROVIDER_MODELS["OpenAI"]
+    assert main.CLI_DEFAULT_MODELS["OpenAI"] == "gpt-6.3-astra"

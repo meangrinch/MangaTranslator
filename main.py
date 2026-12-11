@@ -27,7 +27,7 @@ from utils.model_metadata import (
 # Model used when --model-name is not given; the keys are the --provider choices
 CLI_DEFAULT_MODELS = {
     "Google": "gemini-4-carbon",
-    "OpenAI": "gpt-6.2-astra",
+    "OpenAI": "gpt-6.3-astra",
     "Anthropic": "claude-opus-5-5",
     "SpaceXAI": "grok-4.7",
     "Meta Model": "muse-ember-1.1",
@@ -467,7 +467,7 @@ def main():
         help=(
             "Google Gemini and OpenAI: Processing tier ('standard', 'flex' for 50%% lower cost "
             "with higher latency, or 'priority' for faster processing at 1.8x cost on Google "
-            "and 2x cost on OpenAI; 'flex' is unavailable on OpenAI GPT-6.2)."
+            "and 2x cost on OpenAI; 'flex' is unavailable on OpenAI GPT-6.2+)."
         ),
     )
     parser.add_argument(

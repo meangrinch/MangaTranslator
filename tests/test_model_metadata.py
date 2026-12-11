@@ -13,6 +13,7 @@ from utils.model_metadata import (
     flux_valid_backend,
     get_max_tokens_cap,
     is_anthropic_reasoning_model,
+    is_openai_virtual_pro,
     is_opencode_multimodal_model,
     is_rosetta_model,
     is_sonnet_5_model,
@@ -73,6 +74,9 @@ def test_gpt5_effort_support(model, xhigh, max_):
         ("gpt-6-sol", "minimal", "low"),
         ("gpt-6-sol", "none", "none"),
         ("gpt-6.2-sol", "none", "low"),
+        ("gpt-6.3-astra", "none", "low"),
+        ("gpt-6.3-astra", "minimal", "low"),
+        ("gpt-6.3-astra", "max", "max"),
     ],
 )
 def test_clamp_openai_reasoning_effort(model, effort, expected):
@@ -84,6 +88,8 @@ def test_clamp_openai_reasoning_effort(model, effort, expected):
     [
         ("gpt-5.6-sol-pro", "gpt-5.6-sol"),
         ("gpt-6.2-sol-pro", "gpt-6.2-sol"),
+        ("gpt-6.3-astra", "gpt-6.3-astra"),
+        ("gpt-6.3-astra-pro", "gpt-6.3-astra-pro"),
         ("gpt-5.5-pro", "gpt-5.5-pro"),
         ("gpt-5.4", "gpt-5.4"),
         (None, None),
@@ -93,10 +99,16 @@ def test_resolve_openai_api_model_name(model, expected):
     assert resolve_openai_api_model_name(model) == expected
 
 
+def test_gpt63_astra_has_no_virtual_pro_mode():
+    assert is_openai_virtual_pro("gpt-6.3-astra-pro") is False
+    assert is_openai_virtual_pro("gpt-6.2-astra-pro") is True
+
+
 @pytest.mark.parametrize(
     ("model", "expected"),
     [
         ("gpt-6-luna", True),
+        ("gpt-6.3-astra", True),
         ("gpt-5.4", True),
         ("gpt-5.3", False),
         ("gpt-5.5-mini", False),
@@ -277,6 +289,7 @@ def test_supports_gemini_service_tier(model, expected):
 @pytest.mark.parametrize(
     ("model", "expected"),
     [
+        ("gpt-6.3-astra", ("standard", "priority")),
         ("gpt-6.2-astra", ("standard", "priority")),
         ("gpt-6.2-sol", ("standard", "priority")),
         ("gpt-6.2-sol-pro", ("standard", "priority")),
@@ -297,6 +310,7 @@ def test_openai_service_tiers(model, expected):
     [
         ("Google", "gemini-4-argon", ("standard", "flex", "priority")),
         ("Google", "gemma-4-31b-it", ()),
+        ("OpenAI", "gpt-6.3-astra", ("standard", "priority")),
         ("OpenAI", "gpt-6.2-sol", ("standard", "priority")),
         ("OpenAI", "gpt-6.1-sol", ("standard", "flex", "priority")),
         ("Anthropic", "claude-opus-5", ()),

@@ -13,6 +13,9 @@ from core.services.translation import _build_generation_config
         ("Google", "gemini-4-argon", "minimal", "thinkingLevel", "low"),
         ("Google", "gemini-2.5-flash-lite", "none", "thinkingBudget", 0),
         ("OpenAI", "gpt-6.2-sol", "none", "reasoning_effort", "low"),
+        ("OpenAI", "gpt-6.3-astra", "none", "reasoning_effort", "low"),
+        ("OpenAI", "gpt-6.3-astra", "minimal", "reasoning_effort", "low"),
+        ("OpenAI", "gpt-6.3-astra", "max", "reasoning_effort", "max"),
         # OpenRouter maps efforts itself, so they go out as given
         (
             "OpenRouter",
@@ -73,8 +76,10 @@ def test_claude_effort_becomes_one_the_model_accepts(provider, model, effort, ex
         ("Google", "gemini-4-hydrogen", "thinkingLevel", "high"),
         ("OpenAI", "gpt-6.2-sol", "reasoning_effort", "medium"),
         ("OpenAI", "gpt-6.2-sol-pro", "reasoning_mode", "pro"),
+        ("OpenAI", "gpt-6.3-astra", "reasoning_effort", "medium"),
         ("SpaceXAI", "grok-4.7", "reasoning_effort", "medium"),
         ("OpenRouter", "openai/gpt-6.2-sol", "reasoning_effort", "medium"),
+        ("OpenRouter", "openai/gpt-6.3-astra", "reasoning_effort", "medium"),
         ("QwenCloud", "qwen4-max", "reasoning_effort", "high"),
         ("Z.ai", "glm-5.4", "reasoning_effort", "high"),
         ("Meta Model", "muse-ember-1.1", "reasoning_effort", "medium"),
@@ -126,6 +131,8 @@ def test_glm54_keeps_thinking_enabled_even_when_effort_is_none():
         ("OpenAI", "gpt-6.1-sol", "flex", "flex"),
         ("OpenAI", "gpt-6.2-sol", "flex", None),
         ("OpenAI", "gpt-6.2-sol", "priority", "priority"),
+        ("OpenAI", "gpt-6.3-astra", "flex", None),
+        ("OpenAI", "gpt-6.3-astra", "priority", "priority"),
         ("OpenAI", "gpt-6.1-sol", "standard", None),
     ],
 )

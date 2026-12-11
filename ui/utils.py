@@ -999,7 +999,7 @@ def get_service_tier_config(
     else:
         info = (
             "Processing tier for OpenAI. 'priority' (Fast mode) is faster at 2x cost. "
-            "'flex' is unavailable on GPT-6.2."
+            "'flex' is unavailable on GPT-6.2+."
         )
 
     return True, list(tiers), "standard", info

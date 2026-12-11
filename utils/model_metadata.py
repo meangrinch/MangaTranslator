@@ -534,6 +534,13 @@ def is_gpt62_astra(model_name: str | None) -> bool:
     return "gpt-6.2-astra" in model_name.lower()
 
 
+def is_gpt63_astra(model_name: str | None) -> bool:
+    """Check if a model is GPT-6.3 Astra."""
+    if not model_name:
+        return False
+    return "gpt-6.3-astra" in model_name.lower()
+
+
 def is_gpt6_luna(model_name: str | None) -> bool:
     """Check if a model is GPT-6 Luna."""
     if not model_name:
@@ -544,7 +551,7 @@ def is_gpt6_luna(model_name: str | None) -> bool:
 
 def is_gpt6_pro(model_name: str | None) -> bool:
     """GPT-6 pro entries are not separate API slugs; UI uses *-pro entries mapped to reasoning.mode."""
-    if not model_name:
+    if not model_name or is_gpt63_astra(model_name):
         return False
     return is_gpt6_series(model_name) and model_name.lower().endswith("-pro")
 
@@ -624,6 +631,7 @@ def supports_gpt6_none_effort(model_name: str | None) -> bool:
         or is_gpt61_sol(model_name)
         or is_gpt62_sol(model_name)
         or is_gpt62_astra(model_name)
+        or is_gpt63_astra(model_name)
     )
 
 
@@ -1316,9 +1324,11 @@ def supports_gemini_service_tier(model_name: str | None) -> bool:
 def openai_service_tiers(model_name: str | None) -> tuple[str, ...]:
     """Service tiers accepted by an OpenAI model on /v1/responses.
 
-    OpenAI rejects service_tier='flex' on GPT-6.2 models with HTTP 400.
+    OpenAI rejects service_tier='flex' on GPT-6.2 and GPT-6.3 models with HTTP 400.
     """
-    if model_name and "gpt-6.2" in model_name.lower():
+    if model_name and any(
+        prefix in model_name.lower() for prefix in ("gpt-6.2", "gpt-6.3")
+    ):
         return ("standard", "priority")
     return ("standard", "flex", "priority")
 

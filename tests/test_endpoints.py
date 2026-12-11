@@ -115,11 +115,12 @@ def test_responses_api_message_items_stay_on_separate_lines(post):
 @pytest.mark.parametrize(
     ("ui_model", "api_model", "is_pro"),
     [
+        ("gpt-6.3-astra", "gpt-6.3-astra", False),
         ("gpt-6.2-sol", "gpt-6.2-sol", False),
         ("gpt-6.2-sol-pro", "gpt-6.2-sol", True),
     ],
 )
-def test_openai_gpt62_clamps_none_omits_sampling_and_sets_pro_mode(
+def test_openai_gpt6_clamps_none_omits_sampling_and_sets_pro_mode(
     post, ui_model, api_model, is_pro
 ):
     post.body = RESPONSES_BODY

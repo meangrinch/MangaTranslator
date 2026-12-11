@@ -40,6 +40,7 @@ PROVIDER_MODELS: dict[str, list[str]] = {
         "gemma-4-26b-a4b-it",
     ],
     "OpenAI": [
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6.1-sol",

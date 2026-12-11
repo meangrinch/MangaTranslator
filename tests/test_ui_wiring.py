@@ -471,13 +471,12 @@ def test_service_tier_radio_visibility_choices_and_fallback(app):
     assert gpt61_upd["choices"] == ["standard", "flex", "priority"]
     assert gpt61_upd["value"] == "flex"
 
-    # GPT-6.2 drops flex, so a prior flex selection falls back to standard
-    gpt62_upd = callbacks.handle_model_change(
-        "OpenAI", "gpt-6.2-sol", 0.1, True, "flex"
-    )[-1]
-    assert gpt62_upd["visible"] is True
-    assert gpt62_upd["choices"] == ["standard", "priority"]
-    assert gpt62_upd["value"] == "standard"
+    # GPT-6.2+ drops flex, so a prior flex selection falls back to standard
+    for model in ("gpt-6.2-sol", "gpt-6.3-astra"):
+        upd = callbacks.handle_model_change("OpenAI", model, 0.1, True, "flex")[-1]
+        assert upd["visible"] is True
+        assert upd["choices"] == ["standard", "priority"]
+        assert upd["value"] == "standard"
 
     anthropic_upd = ui_utils.get_service_tier_config("Anthropic", "claude-opus-5")
     assert anthropic_upd[0] is False
