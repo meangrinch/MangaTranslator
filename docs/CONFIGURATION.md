@@ -75,3 +75,26 @@ fonts/
 ```
 
 For font suggestions, see [Fonts](FONTS.md).
+
+## Watermark
+
+Open **Config → Watermark** and select **Enable watermark**. The default is off. Each single page, batch page, or extracted ZIP/CBZ page gets one watermark after rendering and final upscaling, just before saving. This also works in cleaning-only and upscaling-only modes. A split strip gets one watermark per saved section. A joined strip gets one across the entire image.
+
+| Control | Effect |
+| --- | --- |
+| Text | Enter up to 256 characters, choose a font file under `fonts/`, and choose a color. A size of 32 gives a 32 px font on a 1,000 px wide page and 64 px on a 2,000 px wide page. |
+| Image | Upload a PNG, JPEG or WebP logo. A transparent PNG retains its alpha. A width of 15% uses 150 px on a 1,000 px wide page, before rotation. |
+| Position | Choose one of nine anchors. The rotated layer lines up with the selected edges or center. |
+| X and Y | Positive values move right and down. Pixels are literal. Percentages use final width for X and final height for Y. At bottom-right, use −2% on both axes to inset the mark. Parts beyond the page are clipped. |
+| Rotation and opacity | Rotation is clockwise from 0° to 360°. Opacity ranges from 0% to 100% and multiplies the logo's own alpha. |
+
+### Preview
+
+**Upload** previews a page at its supplied resolution. Use a finished page for this comparison. **Last result** uses the last successfully saved page or section in this session, after processing and before watermarking. Changing settings draws on those clean pixels each time. The preview also reflects JPEG quality. Changes affect future outputs and leave previously saved files alone.
+
+### Presets and config
+
+- Enter a name and click **Save preset**. The browser stores that name, the settings and the embedded logo in localStorage. Saving the same name replaces it. Select a saved name to **Load preset** or **Delete preset**.
+- **Export JSON** downloads the watermark settings and any logo. Use it to move a preset between browsers or servers, or when browser storage is full. **Import JSON** validates the file before updating the controls. Click **Save preset** to keep it in this browser.
+- The JSON file is limited to 12 MiB. Logos are limited to 16 megapixels and 8 MiB after PNG conversion. A selected font must exist at the same relative path under `fonts/` on the destination.
+- **Save Config** stores the current watermark in the server's `config.json` under `watermark`. For manual configuration, use the [version 1 preset object](CLI.md#watermarks) as that field's value. Keep the rest of the config private because it can include credentials.
