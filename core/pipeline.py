@@ -64,6 +64,7 @@ from .image.sorting import sort_bubbles_by_reading_order
 from .image.strip_splitting import TARGET_RATIO as STRIP_TARGET_RATIO
 from .image.strip_splitting import find_cut_rows
 from .image.tilt_detection import compute_effective_tilt_angle
+from .image.watermark import render_watermark
 from .ml.model_manager import get_model_manager
 from .outside_text_processor import (
     finish_outside_text_work,
@@ -550,6 +551,29 @@ def _section_output_paths(output_path: Path, count: int) -> list[Path]:
     ]
 
 
+def _output_page(
+    clean: Image.Image, config: MangaTranslatorConfig, path: str | Path | None
+) -> Image.Image:
+    """Mark each finished file once and keep the clean pixels for live preview."""
+    output = config.output
+    image = render_watermark(clean, output.watermark, output.watermark_fonts_dir)
+    if path:
+        try:
+            save_image_with_compression(
+                image,
+                path,
+                jpeg_quality=output.jpeg_quality,
+                png_compression=output.png_compression,
+                verbose=config.verbose,
+            )
+        except ImageProcessingError as e:
+            log_message(f"Failed to save image: {e}", always_print=True)
+            raise
+        if output.on_page_saved is not None:
+            output.on_page_saved(clean, Path(path))
+    return image
+
+
 def _translate_strip(
     image_path: Path,
     strip: Image.Image,
@@ -575,7 +599,14 @@ def _translate_strip(
         always_print=True,
     )
 
-    section_config = config
+    section_config = replace(
+        config,
+        output=replace(
+            config.output,
+            watermark=replace(config.output.watermark, enabled=False),
+            on_page_saved=None,
+        ),
+    )
     if config.preprocessing.auto_scale:
         # Section heights vary, so scaling each by its own area would change font sizes
         # and kernels from one section to the next. All share a nominal section's scale.
@@ -628,6 +659,16 @@ def _translate_strip(
                 if ocr_texts_out is not None:
                     ocr_texts_out.extend(texts)
 
+    if output_path and config.output.split_long_strips:
+        output_path = Path(output_path)
+        section_paths = _section_output_paths(output_path, len(sections))
+        for index, (section, section_out_path) in enumerate(
+            zip(sections, section_paths, strict=True)
+        ):
+            sections[index] = _output_page(section, config, section_out_path)
+        if saved_paths_out is not None:
+            saved_paths_out.extend(section_paths)
+
     stitched = Image.new(
         target_mode, (sections[0].width, sum(section.height for section in sections))
     )
@@ -636,30 +677,10 @@ def _translate_strip(
         stitched.paste(section, (0, offset))
         offset += section.height
 
-    if output_path:
-        output_path = Path(output_path)
-        if config.output.split_long_strips:
-            section_paths = _section_output_paths(output_path, len(sections))
-            for section, section_out_path in zip(sections, section_paths, strict=True):
-                save_image_with_compression(
-                    section,
-                    section_out_path,
-                    jpeg_quality=config.output.jpeg_quality,
-                    png_compression=config.output.png_compression,
-                    verbose=config.verbose,
-                )
-            if saved_paths_out is not None:
-                saved_paths_out.extend(section_paths)
-        else:
-            save_image_with_compression(
-                stitched,
-                output_path,
-                jpeg_quality=config.output.jpeg_quality,
-                png_compression=config.output.png_compression,
-                verbose=config.verbose,
-            )
-            if saved_paths_out is not None:
-                saved_paths_out.append(output_path)
+    if not output_path or not config.output.split_long_strips:
+        stitched = _output_page(stitched, config, output_path)
+        if output_path and saved_paths_out is not None:
+            saved_paths_out.append(Path(output_path))
 
     log_message(
         f"Strip processing completed in {time.time() - start_time:.2f}s",
@@ -791,23 +812,15 @@ def _finish_page(
             verbose=verbose,
         )
 
-    if output_path:
-        if image.mode != target_mode:
-            log_message(f"Converting final image to {target_mode}", verbose=verbose)
-            image = image.convert(target_mode)
-        try:
-            save_image_with_compression(
-                image,
-                output_path,
-                jpeg_quality=config.output.jpeg_quality,
-                png_compression=config.output.png_compression,
-                verbose=verbose,
-            )
-        except ImageProcessingError as e:
-            log_message(f"Failed to save image: {e}", always_print=True)
-            raise
-        if saved_paths_out is not None:
-            saved_paths_out.append(Path(output_path))
+    if image.mode != target_mode and (
+        output_path
+        or (config.output.watermark.enabled and config.output.watermark.opacity > 0)
+    ):
+        log_message(f"Converting final image to {target_mode}", verbose=verbose)
+        image = image.convert(target_mode)
+    image = _output_page(image, config, output_path)
+    if output_path and saved_paths_out is not None:
+        saved_paths_out.append(Path(output_path))
 
     log_message(
         f"Processing completed in {time.time() - start_time:.2f}s", always_print=True
