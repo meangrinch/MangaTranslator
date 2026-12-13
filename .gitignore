@@ -25,6 +25,10 @@ Thumbs.db
 start-webui.bat
 start-webui.sh
 
+# Local settings and exported watermark presets
+/config.json
+/watermark.json
+
 # Output, logs, and scratch
 /output/
 /.scratch/
