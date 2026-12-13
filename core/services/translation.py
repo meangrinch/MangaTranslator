@@ -300,7 +300,7 @@ The items are image crops labeled `Crop 1:`, `Crop 2:`, and so on. Transcribe ea
     punctuation_rule = (
         f"- **Punctuation:** Follow natural {output_language} comic punctuation conventions, preserve the source's relative pause length and dashes, and use quotation marks only where the source has them."
         if cjk_output
-        else "- **Punctuation:** Translations are typeset in comic fonts inside narrow bubbles: write ellipses as periods (`...`, or `......` for a long pause) rather than `…`, keeping their relative length. Use an em-dash (`—`) for abrupt cut-offs, interruptions, or where the source has a dash (`―`, `──`, `—`); otherwise join clauses with a comma or period, or rephrase. Render drawn-out tildes (`～`/`〜`) as stretched vowels or an ASCII `~` only for sing-song or teasing speech. Cap stacked punctuation (`!`, `?!`/`!?`, or at most `!!`). Use quotation marks only where the source has them."
+        else "- **Punctuation:** Translations are typeset in comic fonts inside narrow bubbles: write ellipses as three periods (`...`) rather than `…`; keep longer ellipses (`......`) only in standalone ellipsis-only bubbles. Use an em-dash (`—`) for abrupt cut-offs, interruptions, or where the source has a dash (`―`, `──`, `—`); otherwise join clauses with a comma or period, or rephrase. Render drawn-out tildes (`～`/`〜`) as stretched vowels or an ASCII `~` only for sing-song or teasing speech. Cap stacked punctuation (`!`, `?!`/`!?`, or at most `!!`). Use quotation marks only where the source has them."
     )
     sections.append(
         f"""## TRANSLATION RULES
@@ -1187,18 +1187,33 @@ def _join_ocr_lines(text: str) -> str:
     return " ".join(text.split())
 
 
+_STANDALONE_ELLIPSIS_RE = re.compile(r"^(\*{0,3})(\.{2,})。?(\1)$")
+_LONG_ELLIPSIS_RE = re.compile(r"\.{4,}")
+
+
 def _normalize_translation_punctuation(text: str, output_language: str) -> str:
-    """Normalize CJK ellipsis and full-width tilde for non-CJK target fonts."""
+    """Normalize CJK ellipsis and full-width tilde for non-CJK target fonts.
+
+    Inline ellipses collapse to three periods; standalone silence bubbles keep
+    their multi-ellipsis length (snapped to multiples of three so a trailing
+    `。` from e.g. `……。` does not add a stray dot).
+    """
     if not text or text == "[OCR FAILED]" or text.startswith("["):
         return text
     if _is_no_space_language(output_language):
         return text
-    return (
+    normalized = (
         text.replace("…", "...")
         .replace("‥", "..")
         .replace("～", "~")
         .replace("〜", "~")
     )
+    standalone = _STANDALONE_ELLIPSIS_RE.match(normalized.strip())
+    if standalone:
+        marker, dots, _ = standalone.groups()
+        dot_count = (len(dots) // 3) * 3 if len(dots) >= 3 else len(dots)
+        return f"{marker}{'.' * dot_count}{marker}"
+    return _LONG_ELLIPSIS_RE.sub("...", normalized)
 
 
 def _format_ocr_results(

@@ -422,6 +422,44 @@ def test_translation_normalizes_unicode_ellipsis_and_fullwidth_tilde_for_non_cjk
     assert ja_result == ["……", "Hey～"]
 
 
+def test_normalize_translation_punctuation_splits_inline_and_standalone_ellipses():
+    from core.services.translation import _normalize_translation_punctuation
+
+    # Inline dialogue/thought ellipses collapse to three periods
+    assert _normalize_translation_punctuation("Mm......", "English") == "Mm..."
+    assert _normalize_translation_punctuation("Mm……", "English") == "Mm..."
+    assert (
+        _normalize_translation_punctuation(
+            "Mm-hm...... I was a little scared.", "English"
+        )
+        == "Mm-hm... I was a little scared."
+    )
+    assert _normalize_translation_punctuation("......Huh?", "English") == "...Huh?"
+    assert _normalize_translation_punctuation("*Mm......*", "English") == "*Mm...*"
+    assert _normalize_translation_punctuation("......?", "English") == "...?"
+    assert _normalize_translation_punctuation("Wait....", "English") == "Wait..."
+
+    # Standalone silence bubbles (including styled thoughts) keep multi-ellipsis length
+    assert _normalize_translation_punctuation("...", "English") == "..."
+    assert _normalize_translation_punctuation("......", "English") == "......"
+    assert _normalize_translation_punctuation("……", "English") == "......"
+    assert _normalize_translation_punctuation("………", "English") == "........."
+    assert _normalize_translation_punctuation("*......*", "English") == "*......*"
+    assert _normalize_translation_punctuation("*……*", "English") == "*......*"
+    assert _normalize_translation_punctuation("**......**", "English") == "**......**"
+
+    # Trailing Japanese period / stray dot on standalone bubbles snaps cleanly
+    assert _normalize_translation_punctuation("……。", "English") == "......"
+    assert _normalize_translation_punctuation("*……。*", "English") == "*......*"
+    assert _normalize_translation_punctuation(".......", "English") == "......"
+    assert _normalize_translation_punctuation("*.......*", "English") == "*......*"
+    assert _normalize_translation_punctuation("….", "English") == "..."
+
+    # CJK target languages stay untouched
+    assert _normalize_translation_punctuation("ん……", "Japanese") == "ん……"
+    assert _normalize_translation_punctuation("……。", "Chinese") == "……。"
+
+
 def test_system_prompts_gate_rules_and_include_manga_guidelines():
     from core.services.translation import (
         _build_system_prompt_ocr,
@@ -451,6 +489,15 @@ def test_system_prompts_gate_rules_and_include_manga_guidelines():
     assert "without macrons" in tr_en
     assert "sentence casing" in tr_en.lower() or "sentence case" in tr_en.lower()
     assert "signs" in tr_en.lower()
+    assert "standalone ellipsis-only bubbles" in tr_en
+    assert "keeping their relative length" not in tr_en
+
+    tr_ja = _build_system_prompt_translation(
+        "Japanese",
+        mode="two-step",
+        input_language="English",
+    )
+    assert "relative pause length" in tr_ja
 
     tr_no_mem = _build_system_prompt_translation(
         "English",
