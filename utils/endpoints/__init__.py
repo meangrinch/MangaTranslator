@@ -1,6 +1,7 @@
 from .anthropic import call_anthropic_endpoint
 from .deepseek import call_deepseek_endpoint
 from .google import call_gemini_endpoint
+from .image_edit import call_image_edit_endpoint
 from .meta_model import call_meta_model_endpoint
 from .mimo import call_mimo_endpoint
 from .moonshot import call_moonshot_endpoint
@@ -16,6 +17,7 @@ __all__ = [
     "call_anthropic_endpoint",
     "call_deepseek_endpoint",
     "call_gemini_endpoint",
+    "call_image_edit_endpoint",
     "call_meta_model_endpoint",
     "call_mimo_endpoint",
     "call_moonshot_endpoint",

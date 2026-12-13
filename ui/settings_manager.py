@@ -137,6 +137,24 @@ PROVIDER_MODELS: dict[str, list[str]] = {
     "OpenAI-Compatible": [],
 }
 
+API_INPAINTING_MODELS: dict[str, list[str]] = {
+    "Google": [
+        "gemini-nano-banana-3",
+        "gemini-nano-banana-2.1",
+        "gemini-3.1-flash-image",
+        "gemini-3.1-flash-lite-image",
+        "gemini-3-pro-image",
+    ],
+    "OpenAI": [
+        "gpt-image-2.6-sunburst",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-flare",
+        "gpt-image-2",
+    ],
+    "OpenRouter": [],
+}
+
 DEFAULT_PROVIDER = DEFAULT_LLM_PROVIDER
 DEFAULT_PROVIDER_SAMPLING = get_provider_sampling_defaults(DEFAULT_PROVIDER)
 
@@ -273,6 +291,13 @@ DEFAULT_SETTINGS = {
     "outside_text_enabled": True,
     "outside_text_seed": 1,
     "outside_text_inpainting_method": "lama_manga",
+    "outside_text_api_provider": "Google",
+    "outside_text_api_model": API_INPAINTING_MODELS["Google"][0],
+    "outside_text_api_provider_models": {
+        "Google": API_INPAINTING_MODELS["Google"][0],
+        "OpenAI": API_INPAINTING_MODELS["OpenAI"][0],
+        "OpenRouter": None,
+    },
     "outside_text_inpainting_backend": "sdnq",
     "outside_text_sdnq_low_vram": False,
     "outside_text_sdnq_quant": "4bit",
@@ -486,6 +511,9 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "outside_text_enabled",
     "outside_text_seed",
     "outside_text_inpainting_method",
+    "outside_text_api_provider",
+    "outside_text_api_model",
+    "outside_text_api_provider_models",
     "outside_text_inpainting_backend",
     "outside_text_sdnq_low_vram",
     "outside_text_sdnq_quant",
@@ -655,6 +683,7 @@ def save_config(incoming_settings: dict[str, Any]):
 
         known_keys = set(DEFAULT_SETTINGS.keys()) | set(DEFAULT_BATCH_SETTINGS.keys())
         known_keys.add("provider_models")
+        known_keys.add("outside_text_api_provider_models")
         known_keys.add("cleaning_only")
         known_keys.add("upscaling_only")
         all_defaults = {**DEFAULT_SETTINGS, **DEFAULT_BATCH_SETTINGS}
@@ -687,8 +716,30 @@ def save_config(incoming_settings: dict[str, Any]):
             changed_setting_keys.append("provider_models")
         config_to_write["provider_models"] = provider_models_to_save
 
+        raw_osb_api_pm = current_config_on_disk.get("outside_text_api_provider_models")
+        osb_api_provider_models_to_save = (
+            raw_osb_api_pm.copy()
+            if isinstance(raw_osb_api_pm, dict)
+            else DEFAULT_SETTINGS["outside_text_api_provider_models"].copy()
+        )
+        selected_osb_api_provider = incoming_settings.get("outside_text_api_provider")
+        selected_osb_api_model = incoming_settings.get("outside_text_api_model")
+        if selected_osb_api_provider and selected_osb_api_model:
+            osb_api_provider_models_to_save[selected_osb_api_provider] = (
+                selected_osb_api_model
+            )
+        old_osb_api_provider_models = current_config_on_disk.get(
+            "outside_text_api_provider_models", {}
+        )
+        if old_osb_api_provider_models != osb_api_provider_models_to_save:
+            changed_setting_keys.append("outside_text_api_provider_models")
+        config_to_write["outside_text_api_provider_models"] = (
+            osb_api_provider_models_to_save
+        )
+
         nullable_keys = {
             "model_name",
+            "outside_text_api_model",
             "max_tokens",
             "reasoning_effort",
             "font_pack",
@@ -698,7 +749,7 @@ def save_config(incoming_settings: dict[str, Any]):
         preserve_when_none_keys = {"effort", "verbosity", "service_tier"}
 
         for key in known_keys:
-            if key == "provider_models":
+            if key in {"provider_models", "outside_text_api_provider_models"}:
                 continue
             has_incoming = key in incoming_settings
             incoming_value = incoming_settings.get(key)
@@ -792,6 +843,19 @@ def get_saved_settings() -> dict[str, Any]:
                     always_print=True,
                 )
                 settings["provider_models"] = DEFAULT_SETTINGS["provider_models"].copy()
+
+            if "outside_text_api_provider_models" not in settings or not isinstance(
+                settings["outside_text_api_provider_models"], dict
+            ):
+                settings["outside_text_api_provider_models"] = DEFAULT_SETTINGS[
+                    "outside_text_api_provider_models"
+                ].copy()
+            else:
+                merged_osb_pm = DEFAULT_SETTINGS[
+                    "outside_text_api_provider_models"
+                ].copy()
+                merged_osb_pm.update(settings["outside_text_api_provider_models"])
+                settings["outside_text_api_provider_models"] = merged_osb_pm
 
             # Back-compat: migrate older configs
             try:
@@ -900,6 +964,27 @@ def get_saved_settings() -> dict[str, Any]:
                 else:
                     settings["model_name"] = None
 
+            loaded_osb_provider = settings.get(
+                "outside_text_api_provider",
+                DEFAULT_SETTINGS["outside_text_api_provider"],
+            )
+            osb_pm = settings.get(
+                "outside_text_api_provider_models",
+                DEFAULT_SETTINGS["outside_text_api_provider_models"],
+            )
+            saved_osb_model = osb_pm.get(loaded_osb_provider)
+            if saved_osb_model:
+                settings["outside_text_api_model"] = saved_osb_model
+            elif loaded_osb_provider == "OpenRouter":
+                if not settings.get("outside_text_api_model"):
+                    settings["outside_text_api_model"] = None
+            else:
+                valid_osb_models = API_INPAINTING_MODELS.get(loaded_osb_provider, [])
+                if not settings.get("outside_text_api_model"):
+                    settings["outside_text_api_model"] = (
+                        valid_osb_models[0] if valid_osb_models else None
+                    )
+
     except json.JSONDecodeError:
         log_message(
             f"Warning: Could not decode config file at {CONFIG_FILE}. Using defaults.",
@@ -1007,6 +1092,9 @@ def reset_to_defaults() -> dict[str, Any]:
 
     if "provider_models" not in settings:
         settings["provider_models"] = DEFAULT_SETTINGS["provider_models"].copy()
+    settings["outside_text_api_provider_models"] = DEFAULT_SETTINGS[
+        "outside_text_api_provider_models"
+    ].copy()
 
     preserved_provider = settings.get("provider", DEFAULT_SETTINGS["provider"])
     settings["model_name"] = settings["provider_models"].get(preserved_provider)

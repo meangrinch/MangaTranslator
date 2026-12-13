@@ -37,6 +37,14 @@ def env_api_key(provider: str) -> str:
     return next((value for name in env_names if (value := os.environ.get(name))), "")
 
 
+def get_provider_api_key(translation_cfg: "TranslationConfig", provider: str) -> str:
+    """Return the configured or environment API key for `provider`, or ""."""
+    entry = PROVIDER_API_KEYS.get(provider)
+    if not entry:
+        return ""
+    return getattr(translation_cfg, entry[0], "") or env_api_key(provider)
+
+
 @dataclass
 class DetectionConfig:
     """Configuration for speech bubble detection."""
@@ -170,8 +178,10 @@ class OutsideTextConfig:
     min_area_ignore_ratio: float = 0.0
     seed: int = 1  # -1 = random
     # flux_klein_9b, flux_klein_4b, flux_kontext, flux3_klein, fibo2_edit_turbo,
-    # qwen_image_2_1_turbo, lama_manga, opencv, none
+    # qwen_image_2_1_turbo, lama_manga, api, opencv, none
     inpainting_method: str = "lama_manga"
+    api_provider: str = "Google"  # Google, OpenAI, OpenRouter
+    api_model: str = "gemini-nano-banana-3"
     inpainting_backend: str = (
         "sdnq"  # "sdcpp", "sdnq", "nunchaku"; see FLUX_METHOD_BACKENDS
     )

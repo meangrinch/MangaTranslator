@@ -10,6 +10,7 @@ from PIL import Image
 from core.config import env_api_key
 from core.llm_defaults import get_provider_sampling_defaults
 from utils.endpoints import openrouter_is_reasoning_model
+from utils.endpoints.image_edit import register_openrouter_image_models
 from utils.endpoints.openai_compatible import build_openai_compatible_url
 from utils.logging import log_message
 from utils.model_metadata import (
@@ -80,7 +81,12 @@ from utils.model_metadata import (
     xai_reasoning_efforts,
 )
 
-from .settings_manager import DEFAULT_SETTINGS, PROVIDER_MODELS, get_saved_settings
+from .settings_manager import (
+    API_INPAINTING_MODELS,
+    DEFAULT_SETTINGS,
+    PROVIDER_MODELS,
+    get_saved_settings,
+)
 
 _FLUX_BACKEND_LABELS = {
     "sdcpp": "sd.cpp",
@@ -1524,6 +1530,151 @@ def switch_settings_view(
     return updates
 
 
+def _get_openrouter_raw_models(verbose: bool = False) -> list[dict[str, Any]] | None:
+    """Return cached OpenRouter `/api/v1/models` list, fetching once per session."""
+    raw_models = OPENROUTER_MODEL_CACHE.get("raw_response")
+    if raw_models is not None:
+        return raw_models
+    log_message("Fetching OpenRouter models from API...", verbose=verbose)
+    try:
+        response = requests.get("https://openrouter.ai/api/v1/models", timeout=15)
+        response.raise_for_status()
+        data = response.json()
+        raw_models = data.get("data", [])
+        OPENROUTER_MODEL_CACHE["raw_response"] = raw_models
+        log_message(
+            f"Fetched {len(raw_models)} models from OpenRouter API", verbose=verbose
+        )
+        return raw_models
+    except requests.exceptions.RequestException as e:
+        gr.Warning(f"Failed to fetch OpenRouter models: {e}")
+        return None
+    except Exception as e:  # Catch other potential errors like JSON parsing
+        gr.Warning(f"Unexpected error fetching OpenRouter models: {e}")
+        return None
+
+
+def _get_openrouter_raw_image_models(
+    verbose: bool = False,
+) -> list[dict[str, Any]] | None:
+    """Return cached OpenRouter `/api/v1/images/models` list, fetching once per session."""
+    raw_models = OPENROUTER_MODEL_CACHE.get("image_models")
+    if raw_models is not None:
+        return raw_models
+    log_message("Fetching OpenRouter image models from API...", verbose=verbose)
+    try:
+        response = requests.get(
+            "https://openrouter.ai/api/v1/images/models", timeout=15
+        )
+        response.raise_for_status()
+        data = response.json()
+        raw_models = data.get("data", [])
+        OPENROUTER_MODEL_CACHE["image_models"] = raw_models
+        register_openrouter_image_models(raw_models)
+        log_message(
+            f"Fetched {len(raw_models)} image models from OpenRouter API",
+            verbose=verbose,
+        )
+        return raw_models
+    except requests.exceptions.RequestException as e:
+        gr.Warning(f"Failed to fetch OpenRouter image models: {e}")
+        return None
+    except Exception as e:
+        gr.Warning(f"Unexpected error fetching OpenRouter image models: {e}")
+        return None
+
+
+def filter_openrouter_image_edit_models(raw_models: list[dict[str, Any]]) -> list[str]:
+    """Filter OpenRouter image models that support raster image-to-image editing."""
+    filtered_models = []
+    for model in raw_models:
+        model_id = str(model.get("id") or "")
+        if not model_id:
+            continue
+        if model_id.startswith("openrouter/") or model_id.endswith(":batch"):
+            continue
+        arch = model.get("architecture", {}) or {}
+        input_modalities = arch.get("input_modalities", []) or []
+        if not isinstance(input_modalities, list):
+            input_modalities = []
+        input_modalities_lc = [str(m).lower() for m in input_modalities]
+
+        output_modalities = arch.get("output_modalities", []) or []
+        if not isinstance(output_modalities, list):
+            output_modalities = []
+        output_modalities_lc = [str(m).lower() for m in output_modalities]
+
+        if "image" not in input_modalities_lc or "image" not in output_modalities_lc:
+            continue
+
+        supported_params = model.get("supported_parameters")
+        if isinstance(supported_params, dict):
+            input_refs = supported_params.get("input_references")
+            if not (isinstance(input_refs, dict) and (input_refs.get("max") or 0) > 0):
+                continue
+            out_fmt = supported_params.get("output_format")
+            if isinstance(out_fmt, dict):
+                fmt_vals = [str(v).lower() for v in (out_fmt.get("values") or [])]
+                if fmt_vals and all(v == "svg" for v in fmt_vals):
+                    continue
+
+        filtered_models.append(model_id)
+
+    filtered_models.sort()
+    return filtered_models
+
+
+def fetch_and_update_openrouter_image_models(current_model: str | None = None):
+    """Fetch OpenRouter image models and filter to image-editing capable models."""
+    saved_settings = get_saved_settings()
+    verbose = saved_settings.get("verbose", False)
+    provider_models_dict = saved_settings.get(
+        "outside_text_api_provider_models",
+        DEFAULT_SETTINGS["outside_text_api_provider_models"],
+    )
+    remembered_model = provider_models_dict.get("OpenRouter")
+
+    raw_models = _get_openrouter_raw_image_models(verbose=verbose)
+    if raw_models is None:
+        if remembered_model:
+            return gr.update(choices=[remembered_model], value=remembered_model)
+        return gr.update(choices=[], value=None)
+
+    filtered_models = filter_openrouter_image_edit_models(raw_models)
+    log_message(
+        f"Filtered to {len(filtered_models)} OpenRouter image-editing models",
+        verbose=verbose,
+    )
+
+    choices = list(filtered_models)
+    preferred_model = current_model if current_model in choices else None
+    if preferred_model is None and remembered_model:
+        preferred_model = remembered_model
+        if preferred_model not in choices:
+            choices.append(preferred_model)
+
+    selected_model = preferred_model or (choices[0] if choices else None)
+    return gr.update(choices=choices, value=selected_model)
+
+
+def update_osb_api_provider_ui(provider: str, current_model: str | None = None):
+    """Return a dropdown update for OSB API model selection when provider changes."""
+    if provider == "OpenRouter":
+        return fetch_and_update_openrouter_image_models(current_model=current_model)
+
+    choices = list(API_INPAINTING_MODELS.get(provider, []))
+    saved_settings = get_saved_settings()
+    provider_models_dict = saved_settings.get(
+        "outside_text_api_provider_models",
+        DEFAULT_SETTINGS["outside_text_api_provider_models"],
+    )
+    remembered_model = provider_models_dict.get(provider)
+    selected_model = remembered_model or (choices[0] if choices else None)
+    if selected_model and selected_model not in choices:
+        choices.append(selected_model)
+    return gr.update(choices=choices, value=selected_model)
+
+
 def fetch_and_update_openrouter_models(
     ocr_method: str = "LLM", current_model: str | None = None
 ):
@@ -1533,26 +1684,11 @@ def fetch_and_update_openrouter_models(
         ocr_method: "LLM" for vision-capable models, "manga-ocr"/"paddleocr-vl-1.6" for text-only models
     """
     verbose = get_saved_settings().get("verbose", False)
-
-    raw_models = OPENROUTER_MODEL_CACHE.get("raw_response")
+    was_cached = OPENROUTER_MODEL_CACHE.get("raw_response") is not None
+    raw_models = _get_openrouter_raw_models(verbose=verbose)
     if raw_models is None:
-        log_message("Fetching OpenRouter models from API...", verbose=verbose)
-        try:
-            response = requests.get("https://openrouter.ai/api/v1/models", timeout=15)
-            response.raise_for_status()
-            data = response.json()
-            raw_models = data.get("data", [])
-            OPENROUTER_MODEL_CACHE["raw_response"] = raw_models
-            log_message(
-                f"Fetched {len(raw_models)} models from OpenRouter API", verbose=verbose
-            )
-        except requests.exceptions.RequestException as e:
-            gr.Warning(f"Failed to fetch OpenRouter models: {e}")
-            return gr.update(choices=[])
-        except Exception as e:  # Catch other potential errors like JSON parsing
-            gr.Warning(f"Unexpected error fetching OpenRouter models: {e}")
-            return gr.update(choices=[])
-    else:
+        return gr.update(choices=[])
+    if was_cached:
         log_message(
             f"Using cached OpenRouter models (filtering for OCR method: {ocr_method})",
             verbose=verbose,

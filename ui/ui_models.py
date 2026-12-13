@@ -135,8 +135,10 @@ class UIOutsideTextSettings:
     min_area_ignore_ratio: float = 0.0
     seed: int = 1  # -1 = random
     # flux_klein_9b, flux_klein_4b, flux_kontext, flux3_klein, fibo2_edit_turbo,
-    # qwen_image_2_1_turbo, lama_manga, opencv, none
+    # qwen_image_2_1_turbo, lama_manga, api, opencv, none
     inpainting_method: str = "lama_manga"
+    api_provider: str = "Google"
+    api_model: str = "gemini-nano-banana-3"
     inpainting_backend: str = (
         "sdnq"  # "sdcpp", "sdnq", "nunchaku"; see FLUX_METHOD_BACKENDS
     )
@@ -321,6 +323,8 @@ class UIConfigState:
             "outside_text_enabled": self.outside_text.enabled,
             "outside_text_seed": self.outside_text.seed,
             "outside_text_inpainting_method": self.outside_text.inpainting_method,
+            "outside_text_api_provider": self.outside_text.api_provider,
+            "outside_text_api_model": self.outside_text.api_model,
             "outside_text_inpainting_backend": self.outside_text.inpainting_backend,
             "outside_text_sdnq_low_vram": self.outside_text.sdnq_low_vram,
             "outside_text_sdnq_quant": self.outside_text.sdnq_quant,
@@ -475,6 +479,14 @@ class UIConfigState:
                 inpainting_method=data.get(
                     "outside_text_inpainting_method",
                     defaults.get("outside_text_inpainting_method", "lama_manga"),
+                ),
+                api_provider=data.get(
+                    "outside_text_api_provider",
+                    defaults.get("outside_text_api_provider", "Google"),
+                ),
+                api_model=data.get(
+                    "outside_text_api_model",
+                    defaults.get("outside_text_api_model", "gemini-nano-banana-3"),
                 ),
                 inpainting_backend=data.get(
                     "outside_text_inpainting_backend",
@@ -955,6 +967,8 @@ def map_ui_to_backend_config(
         min_area_ignore_ratio=ui_state.outside_text.min_area_ignore_ratio,
         seed=ui_state.outside_text.seed,
         inpainting_method=ui_state.outside_text.inpainting_method,
+        api_provider=ui_state.outside_text.api_provider,
+        api_model=ui_state.outside_text.api_model,
         inpainting_backend=ui_state.outside_text.inpainting_backend,
         sdnq_low_vram=ui_state.outside_text.sdnq_low_vram,
         sdnq_quant=ui_state.outside_text.sdnq_quant,

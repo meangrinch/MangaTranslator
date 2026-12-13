@@ -1138,7 +1138,7 @@ def create_layout(
                                 choices=config_initial_models_choices,
                                 label="Model",
                                 value=config_initial_model_name,
-                                info="Select the specific model for the chosen provider.",
+                                info="Select the translation model for the chosen provider.",
                                 elem_id="config_model_name",
                                 allow_custom_value=True,
                             )
@@ -1855,6 +1855,7 @@ def create_layout(
                                         "lama_manga",
                                     ),
                                     choices=[
+                                        ("API", "api"),
                                         (
                                             "Fibo 2.0 Edit Turbo (8B)",
                                             "fibo2_edit_turbo",
@@ -1873,13 +1874,62 @@ def create_layout(
                                     ],
                                     label="Inpainting Method",
                                     info=(
-                                        "Klein models are newer, but may introduce minor color "
-                                        "shifts. Kontext does not shift colors, but is more dated. "
-                                        "LaMa is much faster and lighter, but rebuilds less detail."
+                                        "API uses a cloud image-editing model. "
+                                        "Klein models may introduce minor color shifts. "
+                                        "LaMa Manga is very lightweight, but rebuilds less detail."
                                     ),
                                 )
                                 _initial_method = saved_settings.get(
                                     "outside_text_inpainting_method", "lama_manga"
+                                )
+                                _is_api = _initial_method == "api"
+                                _api_providers = list(
+                                    settings_manager.API_INPAINTING_MODELS.keys()
+                                )
+                                _initial_api_provider = saved_settings.get(
+                                    "outside_text_api_provider", "Google"
+                                )
+                                if _initial_api_provider not in _api_providers:
+                                    _initial_api_provider = "Google"
+                                _initial_api_model_choices = list(
+                                    settings_manager.API_INPAINTING_MODELS.get(
+                                        _initial_api_provider, []
+                                    )
+                                )
+                                _initial_api_model = saved_settings.get(
+                                    "outside_text_api_model"
+                                ) or (
+                                    _initial_api_model_choices[0]
+                                    if _initial_api_model_choices
+                                    else None
+                                )
+                                if (
+                                    _initial_api_model
+                                    and _initial_api_model
+                                    not in _initial_api_model_choices
+                                ):
+                                    _initial_api_model_choices.append(
+                                        _initial_api_model
+                                    )
+                                outside_text_api_provider = gr.Radio(
+                                    choices=_api_providers,
+                                    value=_initial_api_provider,
+                                    label="API Provider",
+                                    info=(
+                                        "Provider for API inpainting. Reuses the API key "
+                                        "from Translation or environment variables."
+                                    ),
+                                    visible=_is_api,
+                                )
+                                outside_text_api_model = gr.Dropdown(
+                                    choices=_initial_api_model_choices,
+                                    value=_initial_api_model,
+                                    label="API Model",
+                                    info=(
+                                        "Select the image-editing model for the chosen provider."
+                                    ),
+                                    allow_custom_value=True,
+                                    visible=_is_api,
                                 )
                                 _initial_backends = flux_method_backends(
                                     _initial_method
@@ -2112,7 +2162,7 @@ def create_layout(
                                         "Scale small inpaint crops before inference for better cleanup "
                                         "(not Kontext or LaMa)."
                                     ),
-                                    visible=_uses_model,
+                                    visible=_uses_model and not _is_api,
                                     interactive=(
                                         _initial_method in KLEIN_PIPELINE_METHODS
                                     ),
@@ -2600,6 +2650,8 @@ def create_layout(
             outside_text_enabled,
             outside_text_seed,
             outside_text_inpainting_method,
+            outside_text_api_provider,
+            outside_text_api_model,
             outside_text_flux_backend_state,
             outside_text_flux_low_vram,
             outside_text_flux_sdnq_quant_state,
@@ -2743,6 +2795,8 @@ def create_layout(
             outside_text_enabled,
             outside_text_seed,
             outside_text_inpainting_method,
+            outside_text_api_provider,
+            outside_text_api_model,
             outside_text_flux_backend,
             outside_text_flux_backend_state,
             outside_text_flux_low_vram,
@@ -2884,6 +2938,8 @@ def create_layout(
             outside_text_enabled,
             outside_text_seed,
             outside_text_inpainting_method,
+            outside_text_api_provider,
+            outside_text_api_model,
             outside_text_flux_backend_state,
             outside_text_flux_low_vram,
             outside_text_flux_sdnq_quant_state,
@@ -3286,19 +3342,28 @@ def create_layout(
         )
 
         # Inpainting method change -> enable/disable controls and adjust steps range
-        def _preserve_art_interactive(method: str, text_segmentation: bool) -> bool:
+        def _preserve_art_interactive(
+            method: str,
+            text_segmentation: bool,
+        ) -> bool:
             """Edit models paste only the letters the text segmentation model finds."""
             return method not in ("opencv", "none", "lama_manga") and text_segmentation
 
-        def _forced_off_checkbox_update(setting: str, interactive: bool, **kwargs):
+        def _forced_off_checkbox_update(
+            setting: str, interactive: bool, default: bool = True, **kwargs
+        ):
             """Force the checkbox off while disabled and restore it from saved config
             when enabled, like Hyphenate Long Words."""
-            saved = settings_manager.get_saved_settings().get(setting, True)
+            saved = settings_manager.get_saved_settings().get(setting, default)
             return gr.update(
                 interactive=interactive, value=interactive and saved, **kwargs
             )
 
-        def _preserve_art_update(method: str, text_segmentation: bool, **kwargs):
+        def _preserve_art_update(
+            method: str,
+            text_segmentation: bool,
+            **kwargs,
+        ):
             if method == "lama_manga" and text_segmentation:
                 return gr.update(interactive=False, value=True, **kwargs)
             return _forced_off_checkbox_update(
@@ -3316,9 +3381,12 @@ def create_layout(
             current_steps: int,
             group_regions: bool,
             text_segmentation: bool,
+            api_provider: str = "Google",
+            current_api_model: str | None = None,
         ):
             """Update controls based on inpainting method selection."""
             uses_model = method not in ("opencv", "none")
+            is_api = method == "api"
             has_backend = bool(flux_method_backends(method))
             is_klein = method in KLEIN_PIPELINE_METHODS
             default_steps, max_steps = flux_steps_range(method)
@@ -3353,6 +3421,14 @@ def create_layout(
                     value=luminance_interactive,
                 )
 
+            if is_api and api_provider == "OpenRouter":
+                api_model_update = utils.fetch_and_update_openrouter_image_models(
+                    current_model=current_api_model
+                )
+                api_model_update["visible"] = True
+            else:
+                api_model_update = gr.update(visible=is_api)
+
             return (
                 gr.update(
                     visible=has_backend,
@@ -3383,9 +3459,13 @@ def create_layout(
                     value=default_steps,
                 ),
                 luminance_update,
-                gr.update(visible=uses_model, interactive=is_klein),
+                gr.update(visible=uses_model and not is_api, interactive=is_klein),
                 gr.update(visible=uses_model, interactive=uses_model),
-                _preserve_art_update(method, text_segmentation, visible=uses_model),
+                _preserve_art_update(
+                    method,
+                    text_segmentation,
+                    visible=uses_model,
+                ),
                 gr.update(
                     visible=residual_interactive,
                     interactive=residual_interactive,
@@ -3398,6 +3478,8 @@ def create_layout(
                     visible=uses_model,
                     interactive=uses_model,
                 ),
+                gr.update(visible=is_api),
+                api_model_update,
             )
 
         # The states hold the user's backend/quant choices, so a method that forces a
@@ -3413,6 +3495,8 @@ def create_layout(
                 outside_text_flux_num_inference_steps,
                 outside_text_flux_group_regions,
                 text_segmentation,
+                outside_text_api_provider,
+                outside_text_api_model,
             ],
             outputs=[
                 outside_text_flux_backend,
@@ -3429,7 +3513,16 @@ def create_layout(
                 outside_text_flux_residual_diff_threshold,
                 outside_text_seed,
                 inpaint_colored_bubbles,
+                outside_text_api_provider,
+                outside_text_api_model,
             ],
+            queue=False,
+        )
+
+        outside_text_api_provider.change(
+            fn=callbacks.handle_osb_api_provider_change,
+            inputs=[outside_text_api_provider, outside_text_api_model],
+            outputs=[outside_text_api_model],
             queue=False,
         )
 
@@ -3462,7 +3555,10 @@ def create_layout(
 
         text_segmentation.change(
             fn=_update_preserve_art_interactivity,
-            inputs=[text_segmentation, outside_text_inpainting_method],
+            inputs=[
+                text_segmentation,
+                outside_text_inpainting_method,
+            ],
             outputs=[outside_text_flux_preserve_art],
             queue=False,
         )
@@ -3856,8 +3952,10 @@ def create_layout(
                 opencode_tier,
                 opencode_api_key,
                 ocr_method_radio,
+                outside_text_inpainting_method,
+                outside_text_api_provider,
             ],
-            outputs=[config_model_name],
+            outputs=[config_model_name, outside_text_api_model],
             queue=False,
         )
 

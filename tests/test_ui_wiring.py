@@ -14,6 +14,7 @@ INPAINTING_METHODS = (
     "fibo2_edit_turbo",
     "qwen_image_2_1_turbo",
     "lama_manga",
+    "api",
     "opencv",
     "none",
 )
@@ -148,6 +149,52 @@ def test_a_forced_backend_does_not_replace_the_saved_choice(app):
     assert kontext[0]["value"] == "nunchaku"
     assert kontext[2]["visible"] is False
     assert kontext[4]["value"] == "Q6_K"
+
+
+def test_api_inpainting_method_toggles_api_controls(app):
+    handler = next(
+        dep.fn
+        for dep in app.fns.values()
+        if getattr(dep.fn, "__name__", "") == "_update_inpainting_controls"
+    )
+    api_upd = handler(
+        "api",
+        "sdnq",
+        "4bit",
+        "Q4_K_M",
+        "Q4_K_XL",
+        4,
+        False,
+        True,
+        "Google",
+        "gemini-nano-banana-3",
+    )
+    # Last 2 outputs: api_provider, api_model
+    assert all(upd["visible"] is True for upd in api_upd[-2:])
+    assert api_upd[0]["visible"] is False  # local Flux backend hidden
+    assert api_upd[8]["visible"] is False  # local ~1MP crop upscaler hidden for API
+    assert api_upd[10]["interactive"] is True  # preserve_art active
+
+    lama = handler(
+        "lama_manga",
+        "sdnq",
+        "4bit",
+        "Q4_K_M",
+        "Q4_K_XL",
+        4,
+        False,
+        True,
+        "Google",
+        "gemini-nano-banana-3",
+    )
+    assert all(upd["visible"] is False for upd in lama[-2:])
+
+    api_provider_block = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "API Provider"
+    )
+    assert isinstance(api_provider_block, gr.Radio)
 
 
 def test_backend_and_quant_radios_store_only_user_choices(app):

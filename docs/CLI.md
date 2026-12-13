@@ -5,10 +5,17 @@ Run `python main.py` for batch processing, scripts, and headless translation.
 ## Examples
 
 ```bash
-# Single image, Japanese -> English, Google provider, OSB text pipeline, custom OSB text font
+# Single image, Japanese -> English, Google provider, LaMa Manga OSB inpainting, custom OSB text fonts
 python main.py --input <image_path> \
   --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
-  --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka" --hf-token <...>
+  --osb-inpainting-method lama_manga \
+  --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka"
+
+# Single image, API OSB inpainting
+python main.py --input <image_path> \
+  --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
+  --osb-inpainting-method api --osb-api-provider Google \
+  --osb-api-model gemini-nano-banana-3
 
 # Batch folder, Korean -> Chinese (Simplified), OpenAI-Compatible provider (llama.cpp), OSB text pipeline, custom OSB text fonts
 python main.py --input <folder_path> --batch --font-dir "fonts/Noto Sans SC" \

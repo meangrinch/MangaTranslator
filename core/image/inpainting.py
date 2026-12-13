@@ -16,6 +16,12 @@ from core.ml.model_manager import (
 )
 from core.ml.sdcpp_server import pil_to_base64_png, run_image_job
 from utils.cancellation import is_cancelled, raise_if_cancelled
+from utils.endpoints.image_edit import (
+    call_image_edit_endpoint,
+    closest_aspect_ratio,
+    supported_aspect_ratio_bounds,
+    supported_aspect_ratios,
+)
 from utils.exceptions import ModelError
 from utils.logging import log_message
 from utils.model_metadata import (
@@ -116,12 +122,23 @@ def make_flux_inpainter(
     sdcpp_diffusion_quant: str,
     sdcpp_text_encoder_quant: str,
     sdnq_quant: str = "",
+    api_provider: str = "Google",
+    api_model: str = "",
+    api_key: str = "",
     verbose: bool = False,
 ):
     """Build the inpainter for an inpainting method key; Flux.1 Kontext otherwise."""
     if method == "lama_manga":
         return LamaInpainter(
             device=device, luminance_correction=luminance_correction, verbose=verbose
+        )
+    if method == "api":
+        return ApiInpainter(
+            provider=api_provider,
+            model_name=api_model,
+            api_key=api_key,
+            luminance_correction=luminance_correction,
+            verbose=verbose,
         )
     edit_model_kwargs = {
         "device": device,
@@ -2387,6 +2404,321 @@ class LamaInpainter(_CropInpainter):
         output = output[:, :, :height, :width]
         output_np = output[0].permute(1, 2, 0).clamp(0, 1).cpu().numpy()
         return Image.fromarray((output_np * 255).round().astype(np.uint8))
+
+
+API_ERASE_DEFAULT_PROMPT = (
+    "Erase all text, lettering, and sound effect characters in this manga/comic image "
+    "and seamlessly reconstruct the underlying artwork, screentones, lines, and background. "
+    "Do not add any new text. Keep all other artwork, lines, colors, and details identical."
+)
+
+
+def _expand_crop_to_aspect_ratio(
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    img_w: int,
+    img_h: int,
+    target_ar: float,
+) -> tuple[int, int, int, int]:
+    """Expand (x1, y1, x2, y2) within page bounds toward `target_ar` without shrinking."""
+    w = max(1, x2 - x1)
+    h = max(1, y2 - y1)
+    cur_ar = w / h
+    if cur_ar < target_ar:
+        desired_w = min(img_w, round(h * target_ar))
+        extra = max(0, desired_w - w)
+        x1 = max(0, x1 - extra // 2)
+        x2 = min(img_w, x1 + desired_w)
+        x1 = max(0, x2 - desired_w)
+    elif cur_ar > target_ar:
+        desired_h = min(img_h, round(w / target_ar))
+        extra = max(0, desired_h - h)
+        y1 = max(0, y1 - extra // 2)
+        y2 = min(img_h, y1 + desired_h)
+        y1 = max(0, y2 - desired_h)
+    return x1, y1, x2, y2
+
+
+def _pad_to_aspect_ratio(
+    image: Image.Image, target_ar: float
+) -> tuple[Image.Image, tuple[int, int, int, int]]:
+    """Edge-replicate pad `image` to exact `target_ar` when page edges clip expansion.
+
+    Returns (padded_image, (pad_left, pad_top, pad_right, pad_bottom)).
+    """
+    w, h = image.size
+    if w <= 0 or h <= 0:
+        return image, (0, 0, 0, 0)
+    cur_ar = w / h
+    if abs(cur_ar / target_ar - 1.0) <= 0.02:
+        return image, (0, 0, 0, 0)
+
+    pad_l = pad_r = pad_t = pad_b = 0
+    if cur_ar < target_ar:
+        desired_w = round(h * target_ar)
+        extra = max(0, desired_w - w)
+        pad_l = extra // 2
+        pad_r = extra - pad_l
+    else:
+        desired_h = round(w / target_ar)
+        extra = max(0, desired_h - h)
+        pad_t = extra // 2
+        pad_b = extra - pad_t
+
+    rgb = np.asarray(image.convert("RGB"))
+    padded = cv2.copyMakeBorder(rgb, pad_t, pad_b, pad_l, pad_r, cv2.BORDER_REPLICATE)
+    return Image.fromarray(padded), (pad_l, pad_t, pad_r, pad_b)
+
+
+class ApiInpainter:
+    """Inpainter backed by remote multimodal image-editing APIs."""
+
+    model_key = "api"
+    MIN_CROP_SIDE = 256
+    MAX_INPUT_SIDE = 2048
+    PADDING_MULTIPLIER = 1.5
+
+    def __init__(
+        self,
+        *,
+        provider: str,
+        model_name: str,
+        api_key: str,
+        luminance_correction: bool = True,
+        verbose: bool = False,
+    ):
+        self.provider = provider
+        self.api_model = model_name
+        self.api_key = api_key
+        self.luminance_correction = luminance_correction
+        self.verbose = verbose
+        self.backend = "api"
+        self.label = f"{provider} ({model_name})"
+        self.cache = get_cache()
+
+    def load_models(self):
+        return None
+
+    def unload_models(self):
+        return None
+
+    def compute_crop_bounds(
+        self,
+        mask_np: np.ndarray,
+    ) -> tuple[int, int, int, int, str | None, int, int]:
+        """Return (x1, y1, x2, y2, aspect_ratio_str, padding, blur_radius) for `mask_np`."""
+        img_h, img_w = mask_np.shape
+        ys, xs = np.where(mask_np)
+        x_min, x_max = int(xs.min()), int(xs.max())
+        y_min, y_max = int(ys.min()), int(ys.max())
+        bbox_width = x_max - x_min
+        bbox_height = y_max - y_min
+
+        blur_radius = int(max(bbox_width, bbox_height) * BLUR_SCALE_FACTOR)
+        blur_radius = max(MIN_BLUR_RADIUS, min(blur_radius, MAX_BLUR_RADIUS))
+
+        ratios = supported_aspect_ratios(self.provider, self.api_model)
+
+        padding_pixels = int(max(bbox_width, bbox_height) * CONTEXT_PADDING_RATIO)
+        padding = int(
+            min(padding_pixels, MAX_CONTEXT_PADDING) * self.PADDING_MULTIPLIER
+        )
+        x1 = max(0, x_min - padding)
+        y1 = max(0, y_min - padding)
+        x2 = min(img_w, x_max + 1 + padding)
+        y2 = min(img_h, y_max + 1 + padding)
+
+        target_min = min(self.MIN_CROP_SIDE, img_w)
+        if x2 - x1 < target_min:
+            extra = target_min - (x2 - x1)
+            x1 = max(0, x1 - extra // 2)
+            x2 = min(img_w, x1 + target_min)
+            x1 = max(0, x2 - target_min)
+
+        target_min_h = min(self.MIN_CROP_SIDE, img_h)
+        if y2 - y1 < target_min_h:
+            extra = target_min_h - (y2 - y1)
+            y1 = max(0, y1 - extra // 2)
+            y2 = min(img_h, y1 + target_min_h)
+            y1 = max(0, y2 - target_min_h)
+
+        aspect_ratio = closest_aspect_ratio(x2 - x1, y2 - y1, ratios)
+        if aspect_ratio:
+            rw, rh = aspect_ratio.split(":", 1)
+            target_ar = float(rw) / float(rh)
+            x1, y1, x2, y2 = _expand_crop_to_aspect_ratio(
+                x1, y1, x2, y2, img_w, img_h, target_ar
+            )
+        else:
+            ar_bounds = supported_aspect_ratio_bounds(self.provider, self.api_model)
+            if ar_bounds is not None:
+                min_ar, max_ar = ar_bounds
+                cur_ar = (x2 - x1) / max(1, y2 - y1)
+                if cur_ar < min_ar:
+                    x1, y1, x2, y2 = _expand_crop_to_aspect_ratio(
+                        x1, y1, x2, y2, img_w, img_h, min_ar
+                    )
+                elif cur_ar > max_ar:
+                    x1, y1, x2, y2 = _expand_crop_to_aspect_ratio(
+                        x1, y1, x2, y2, img_w, img_h, max_ar
+                    )
+
+        return x1, y1, x2, y2, aspect_ratio, padding, blur_radius
+
+    def inpaint_mask(
+        self,
+        image_pil: Image.Image,
+        mask_np: np.ndarray,
+        seed: int = 1,
+        verbose: bool = False,
+        strict_mask_clipping: bool = False,
+        composite_clip_bbox: tuple[int, int, int, int] | None = None,
+        ocr_params: dict | None = None,
+    ) -> Image.Image:
+        """Erase text in the masked region via the configured API and composite back."""
+        mask_np = np.asarray(mask_np)
+        if mask_np.dtype != bool:
+            mask_np = mask_np.astype(bool)
+
+        if not np.any(mask_np):
+            return image_pil
+
+        img_h, img_w = mask_np.shape
+        x1, y1, x2, y2, aspect_ratio, padding, blur_radius = self.compute_crop_bounds(
+            mask_np
+        )
+        width = x2 - x1
+        height = y2 - y1
+        if width <= 0 or height <= 0:
+            return image_pil
+
+        log_message(
+            f"  - {self.label} API inpaint at ({x1}, {y1}) size {width}x{height}"
+            + (f" (AR {aspect_ratio})" if aspect_ratio else ""),
+            verbose=verbose,
+        )
+
+        image_cropped_pil = image_pil.crop((x1, y1, x2, y2))
+        mask_crop_np = mask_np[y1:y2, x1:x2]
+
+        cache_params: dict = {
+            "bbox": (x1, y1, width, height),
+            "padding": padding,
+            "blur": blur_radius,
+            "model": self.model_key,
+            "api_provider": self.provider,
+            "api_model": self.api_model,
+            "lum_corr": self.luminance_correction,
+            "aspect_ratio": aspect_ratio,
+        }
+        if strict_mask_clipping:
+            cache_params["strict_clip"] = True
+        if composite_clip_bbox is not None:
+            cache_params["clip_bbox"] = tuple(composite_clip_bbox)
+        if ocr_params:
+            cache_params.update(ocr_params)
+
+        # Remote image-editing APIs do not take a seed and the UI hides Seed in API mode,
+        # so pin the cache seed so a leftover seed=-1 does not disable caching.
+        cache_seed = 1
+        cache_key, cached_patch = _lookup_inpaint_patch(
+            self.cache,
+            image_cropped_pil,
+            mask_crop_np,
+            cache_seed,
+            1,
+            0.0,
+            1.0,
+            API_ERASE_DEFAULT_PROMPT,
+            cache_params,
+        )
+
+        patch_pil = cached_patch
+
+        if patch_pil is None:
+            raise_if_cancelled()
+            send_image = image_cropped_pil.convert("RGB")
+            pad_l = pad_t = pad_r = pad_b = 0
+            pad_target_ar: float | None = None
+            if aspect_ratio:
+                rw, rh = aspect_ratio.split(":", 1)
+                pad_target_ar = float(rw) / float(rh)
+            else:
+                ar_bounds = supported_aspect_ratio_bounds(self.provider, self.api_model)
+                if ar_bounds is not None:
+                    min_ar, max_ar = ar_bounds
+                    cur_ar = send_image.width / max(1, send_image.height)
+                    if cur_ar < min_ar:
+                        pad_target_ar = min_ar
+                    elif cur_ar > max_ar:
+                        pad_target_ar = max_ar
+            if pad_target_ar is not None:
+                send_image, (pad_l, pad_t, pad_r, pad_b) = _pad_to_aspect_ratio(
+                    send_image, pad_target_ar
+                )
+            padded_w, padded_h = send_image.size
+
+            longest = max(padded_w, padded_h)
+            if longest > self.MAX_INPUT_SIDE:
+                scale = self.MAX_INPUT_SIDE / longest
+                send_image = send_image.resize(
+                    (max(1, round(padded_w * scale)), max(1, round(padded_h * scale))),
+                    Image.Resampling.LANCZOS,
+                )
+
+            edited_pil = call_image_edit_endpoint(
+                provider=self.provider,
+                api_key=self.api_key,
+                model_name=self.api_model,
+                image=send_image,
+                prompt=API_ERASE_DEFAULT_PROMPT,
+                aspect_ratio=aspect_ratio,
+                debug=verbose,
+            )
+            raise_if_cancelled()
+
+            if edited_pil.size != (padded_w, padded_h):
+                edited_pil = edited_pil.resize(
+                    (padded_w, padded_h), Image.Resampling.LANCZOS
+                )
+            if pad_l or pad_t or pad_r or pad_b:
+                edited_pil = edited_pil.crop(
+                    (pad_l, pad_t, pad_l + width, pad_t + height)
+                )
+            patch_pil = edited_pil
+
+            if self.luminance_correction:
+                patch_pil = _match_luminance(
+                    generated_pil=patch_pil,
+                    original_crop_pil=image_cropped_pil,
+                    mask_crop_np=mask_crop_np,
+                    verbose=verbose,
+                )
+
+        mask_for_composite = _feathered_crop_mask(mask_crop_np, blur_radius)
+        if strict_mask_clipping:
+            original_mask_crop = torch.from_numpy(mask_crop_np.astype(np.float32))
+            mask_for_composite = mask_for_composite * original_mask_crop
+        if composite_clip_bbox is not None:
+            mask_for_composite = _clip_composite_mask(
+                mask_for_composite,
+                composite_clip_bbox,
+                (img_w, img_h),
+                (x1, y1, width, height),
+            )
+
+        composited_pil = _paste_patch(image_pil, patch_pil, mask_for_composite, x1, y1)
+
+        if (
+            self.cache.should_use_inpaint_cache(cache_seed)
+            and cache_key is not None
+            and cached_patch is None
+        ):
+            self.cache.set_inpainted_image(cache_key, patch_pil)
+
+        return composited_pil
 
 
 _EDIT_MODEL_INPAINTERS = {

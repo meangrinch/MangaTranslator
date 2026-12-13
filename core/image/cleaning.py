@@ -715,6 +715,9 @@ def clean_speech_bubbles(
     request_coordinator: Any | None = None,
     preserve_art: bool = True,
     glyph_map: PageGlyphMap | None = None,
+    api_provider: str = "Google",
+    api_model: str = "",
+    api_key: str = "",
 ):
     """
     Clean speech bubbles using RF-DETR/SAM masks and optional inpainting for colored bubbles.
@@ -944,6 +947,9 @@ def clean_speech_bubbles(
                     sdcpp_cache_mode=sdcpp_cache_mode,
                     sdcpp_diffusion_quant=sdcpp_diffusion_quant,
                     sdcpp_text_encoder_quant=sdcpp_text_encoder_quant,
+                    api_provider=api_provider,
+                    api_model=api_model,
+                    api_key=api_key,
                     verbose=verbose,
                 )
                 if (

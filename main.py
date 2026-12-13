@@ -12,6 +12,7 @@ from pathlib import Path
 
 from utils.archive import ARCHIVE_SUFFIXES, safe_extract_zip
 from utils.model_metadata import (
+    API_INPAINTING_PROVIDERS,
     FLUX_SDCPP_DIFFUSION_QUANTS,
     FLUX_SDCPP_TEXT_ENCODER_QUANTS,
     FLUX_SDNQ_QUANTS,
@@ -39,6 +40,13 @@ CLI_DEFAULT_MODELS = {
     "OpenCode": "deepseek-v4.1-flash",
     "OpenRouter": "google/gemini-4-carbon",
     "OpenAI-Compatible": "default",
+}
+
+# Image-editing model used when --osb-api-model is not given
+CLI_DEFAULT_INPAINTING_MODELS = {
+    "Google": "gemini-nano-banana-3",
+    "OpenAI": "gpt-image-2.6-sunburst",
+    "OpenRouter": "",
 }
 
 
@@ -795,11 +803,33 @@ def main():
             "flux_klein_4b",
             "flux_kontext",
             "lama_manga",
+            "api",
             "opencv",
             "none",
         ],
         default="lama_manga",
         help="Inpainting method for outside text removal (default: lama_manga).",
+    )
+    parser.add_argument(
+        "--osb-api-provider",
+        type=str,
+        choices=list(API_INPAINTING_PROVIDERS),
+        default="Google",
+        help=(
+            "API provider for --osb-inpainting-method api (default: Google). "
+            "Reuses the provider's API key flag or environment variable."
+        ),
+    )
+    parser.add_argument(
+        "--osb-api-model",
+        type=str,
+        default=None,
+        help=(
+            "Image-editing API model for --osb-inpainting-method api "
+            "(e.g., gemini-nano-banana-3, gemini-nano-banana-2.1, gemini-3-pro-image, "
+            "gpt-image-2.6-sunburst, gpt-image-2.6-flare, "
+            "or an OpenRouter image model ID)."
+        ),
     )
     parser.add_argument(
         "--osb-inpainting-backend",
@@ -1114,6 +1144,15 @@ def main():
 
     osb_method = args.osb_inpainting_method
     osb_backends = flux_method_backends(osb_method)
+    if osb_method == "api":
+        if not args.osb_api_model:
+            args.osb_api_model = CLI_DEFAULT_INPAINTING_MODELS.get(
+                args.osb_api_provider, ""
+            )
+        if args.osb_enable and not args.upscaling_only and not args.osb_api_model:
+            parser.error(
+                f"--osb-api-model is required when --osb-api-provider is {args.osb_api_provider}."
+            )
     if args.osb_inpainting_backend is None:
         args.osb_inpainting_backend = flux_valid_backend(osb_method, "sdnq")
     elif osb_backends and args.osb_inpainting_backend not in osb_backends:
@@ -1199,6 +1238,22 @@ def main():
         args.openai_compatible_url if provider == "OpenAI-Compatible" else None
     )
 
+    extra_provider_keys: dict[str, str] = {key_field: api_key}
+    if args.osb_enable and osb_method == "api" and not args.upscaling_only:
+        osb_key_field, osb_key_env_vars = PROVIDER_API_KEYS[args.osb_api_provider]
+        osb_api_key = getattr(args, osb_key_field, None) or env_api_key(
+            args.osb_api_provider
+        )
+        extra_provider_keys[osb_key_field] = osb_api_key
+        if not osb_api_key:
+            osb_arg_name = "--" + osb_key_field.replace("_", "-")
+            osb_env_str = " or ".join(osb_key_env_vars)
+            log_message(
+                f"Warning: {args.osb_api_provider} API key not provided via {osb_arg_name} "
+                f"or {osb_env_str} environment variable. OSB API editing will likely fail.",
+                always_print=True,
+            )
+
     if (
         provider != "OpenAI-Compatible"
         and not api_key
@@ -1273,7 +1328,7 @@ def main():
         translation=TranslationConfig(
             provider=provider,
             # Keys for other providers come from the environment in __post_init__
-            **{key_field: api_key},
+            **extra_provider_keys,
             openai_compatible_url=compatible_url,
             opencode_tier=getattr(args, "opencode_tier", "zen"),
             model_name=model_name,
@@ -1358,6 +1413,9 @@ def main():
             enable_false_positive_filtering=args.osb_filter_false_positives,
             min_area_ignore_ratio=args.osb_min_area_ignore_ratio,
             inpainting_method=args.osb_inpainting_method,
+            api_provider=args.osb_api_provider,
+            api_model=args.osb_api_model
+            or CLI_DEFAULT_INPAINTING_MODELS.get(args.osb_api_provider, ""),
             inpainting_backend=args.osb_inpainting_backend,
             sdnq_low_vram=args.osb_sdnq_low_vram,
             sdnq_quant=args.osb_sdnq_quant or "",

@@ -4,7 +4,11 @@ from typing import Any
 from core.config import MangaTranslatorConfig, RenderingConfig, TranslationConfig
 from utils.archive import ARCHIVE_SUFFIXES
 from utils.exceptions import ValidationError
-from utils.model_metadata import flux_method_backends, flux_sdnq_quants
+from utils.model_metadata import (
+    API_INPAINTING_PROVIDERS,
+    flux_method_backends,
+    flux_sdnq_quants,
+)
 
 SETTING_CONSTRAINTS: dict[str, tuple[float, float]] = {
     "confidence": (0.1, 1.0),
@@ -292,6 +296,17 @@ def validate_config(config: MangaTranslatorConfig) -> None:
         config.cleaning_only, config.upscaling_only, config.test_mode
     )
     method = config.outside_text.inpainting_method
+    if config.outside_text.enabled and method == "api" and not config.upscaling_only:
+        if config.outside_text.api_provider not in API_INPAINTING_PROVIDERS:
+            raise ValidationError(
+                f"Unsupported OSB API provider '{config.outside_text.api_provider}'. "
+                f"Choose one of: {', '.join(API_INPAINTING_PROVIDERS)}."
+            )
+        if not (config.outside_text.api_model or "").strip():
+            raise ValidationError(
+                f"An OSB API model ID is required when using {config.outside_text.api_provider} "
+                "for API inpainting."
+            )
     backends = flux_method_backends(method)
     if backends and config.outside_text.inpainting_backend not in backends:
         raise ValidationError(

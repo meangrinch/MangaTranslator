@@ -5,10 +5,17 @@
 ## 示例
 
 ```bash
-# 单图处理，日译英，Google 服务商，对话框外文本管线，自定义对话框外文本字体
+# 单图处理，日译英，Google 服务商，LaMa Manga 对话框外修复，自定义对话框外文本字体
 python main.py --input <image_path> \
   --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
-  --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka" --hf-token <...>
+  --osb-inpainting-method lama_manga \
+  --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka"
+
+# 单图处理，API 对话框外修复
+python main.py --input <image_path> \
+  --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
+  --osb-inpainting-method api --osb-api-provider Google \
+  --osb-api-model gemini-nano-banana-3
 
 # 批量文件夹处理，韩译简体中文，OpenAI 兼容服务商 (llama.cpp)，对话框外文本管线，自定义对话框外文本字体
 python main.py --input <folder_path> --batch --font-dir "fonts/Noto Sans SC" \

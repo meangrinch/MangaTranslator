@@ -6,7 +6,7 @@ import gradio as gr
 import torch
 from PIL import Image
 
-from core.config import MangaTranslatorConfig
+from core.config import PROVIDER_API_KEYS, MangaTranslatorConfig, env_api_key
 from core.pipeline import natural_path_sort_key
 from core.terminology import load_terms
 from core.text.text_processing import text_layout_control_interactivity
@@ -168,6 +168,8 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         outside_text_enabled_val,
         outside_text_seed_val,
         outside_text_inpainting_method_val,
+        outside_text_api_provider_val,
+        outside_text_api_model_val,
         outside_text_flux_backend_val,
         outside_text_flux_low_vram_val,
         outside_text_flux_sdnq_quant_val,
@@ -265,6 +267,8 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             enabled=outside_text_enabled_val,
             seed=int(outside_text_seed_val),
             inpainting_method=outside_text_inpainting_method_val,
+            api_provider=outside_text_api_provider_val or "Google",
+            api_model=(outside_text_api_model_val or "").strip(),
             inpainting_backend=outside_text_flux_backend_val,
             sdnq_low_vram=outside_text_flux_low_vram_val,
             sdnq_quant=outside_text_flux_sdnq_quant_val,
@@ -490,6 +494,27 @@ def _validate_ui_state(ui_state: UIConfigState) -> None:
                 f"{ERROR_PREFIX}Invalid OpenAI-Compatible URL format. Must start with http:// or https://",
             )
 
+    if (
+        ui_state.outside_text.enabled
+        and ui_state.outside_text.inpainting_method == "api"
+        and not ui_state.general.upscaling_only
+    ):
+        osb_provider = ui_state.outside_text.api_provider
+        osb_model = (ui_state.outside_text.api_model or "").strip()
+        if not osb_model:
+            raise gr.Error(
+                f"{ERROR_PREFIX}API Model is required when using {osb_provider} for API inpainting."
+            )
+        key_entry = PROVIDER_API_KEYS.get(osb_provider)
+        osb_api_key = ""
+        if key_entry:
+            osb_api_key = getattr(ui_state.provider_settings, key_entry[0], "") or ""
+            if not osb_api_key:
+                osb_api_key = env_api_key(osb_provider)
+        api_valid, api_msg = utils.validate_api_key(osb_api_key, osb_provider)
+        if not api_valid:
+            raise gr.Error(f"{ERROR_PREFIX}OSB API ({osb_provider}): {api_msg}")
+
     if ui_state.outside_text.enabled or ui_state.detection.seg_model == "sam3":
         hf_valid, hf_msg = utils.validate_huggingface_token(
             ui_state.general.huggingface_token
@@ -570,9 +595,13 @@ def _format_single_success_message(
     )
 
     if backend_config.outside_text.enabled:
-        msg_parts.append(
-            f"• Inpainting Method: {backend_config.outside_text.inpainting_method}\n"
-        )
+        method_display = backend_config.outside_text.inpainting_method
+        if method_display == "api":
+            api_model = backend_config.outside_text.api_model
+            method_display = (
+                f"API ({backend_config.outside_text.api_provider} / {api_model})"
+            )
+        msg_parts.append(f"• Inpainting Method: {method_display}\n")
         if (
             not backend_config.outside_text.caption_boxes_only
             and backend_config.outside_text.sfx_font_dir
@@ -759,9 +788,13 @@ def _format_batch_success_message(
     )
 
     if backend_config.outside_text.enabled:
-        msg_parts.append(
-            f"• Inpainting Method: {backend_config.outside_text.inpainting_method}\n"
-        )
+        method_display = backend_config.outside_text.inpainting_method
+        if method_display == "api":
+            api_model = backend_config.outside_text.api_model
+            method_display = (
+                f"API ({backend_config.outside_text.api_provider} / {api_model})"
+            )
+        msg_parts.append(f"• Inpainting Method: {method_display}\n")
         if (
             not backend_config.outside_text.caption_boxes_only
             and backend_config.outside_text.sfx_font_dir
@@ -1215,6 +1248,8 @@ def handle_save_config_click(*args: Any) -> str:
         outside_text_enabled_val,
         outside_text_seed_val,
         outside_text_inpainting_method_val,
+        outside_text_api_provider_val,
+        outside_text_api_model_val,
         outside_text_flux_backend_val,
         outside_text_flux_low_vram_val,
         outside_text_flux_sdnq_quant_val,
@@ -1289,6 +1324,8 @@ def handle_save_config_click(*args: Any) -> str:
             enabled=outside_text_enabled_val,
             seed=int(outside_text_seed_val),
             inpainting_method=outside_text_inpainting_method_val,
+            api_provider=outside_text_api_provider_val or "Google",
+            api_model=(outside_text_api_model_val or "").strip(),
             inpainting_backend=outside_text_flux_backend_val,
             sdnq_low_vram=outside_text_flux_low_vram_val,
             sdnq_quant=outside_text_flux_sdnq_quant_val,
@@ -1786,6 +1823,20 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
         default_ui_state.outside_text.seed,
         gr.update(value=default_ui_state.outside_text.inpainting_method),
         gr.update(
+            choices=list(settings_manager.API_INPAINTING_MODELS.keys()),
+            value=default_ui_state.outside_text.api_provider,
+            visible=(default_ui_state.outside_text.inpainting_method == "api"),
+        ),
+        gr.update(
+            choices=list(
+                settings_manager.API_INPAINTING_MODELS.get(
+                    default_ui_state.outside_text.api_provider, []
+                )
+            ),
+            value=default_ui_state.outside_text.api_model,
+            visible=(default_ui_state.outside_text.inpainting_method == "api"),
+        ),
+        gr.update(
             value=default_ui_state.outside_text.inpainting_backend,
             choices=utils.flux_backend_choices(
                 default_ui_state.outside_text.inpainting_method
@@ -2020,6 +2071,14 @@ def handle_use_custom_sampling_change(
     )[:3]
 
 
+def handle_osb_api_provider_change(
+    provider: str,
+    current_model: str | None = None,
+):
+    """Handles changes in the OSB API inpainting provider selector."""
+    return utils.update_osb_api_provider_ui(provider, current_model=current_model)
+
+
 def handle_app_load(
     provider: str,
     url: str,
@@ -2027,9 +2086,11 @@ def handle_app_load(
     opencode_tier: str | None = None,
     opencode_key: str | None = None,
     ocr_method: str = "LLM",
+    osb_inpainting_method: str = "lama_manga",
+    osb_api_provider: str = "Google",
 ):
     """Callback for the app.load event to fetch dynamic models."""
-    return utils.initial_dynamic_fetch(
+    translation_model_update = utils.initial_dynamic_fetch(
         provider,
         url,
         key,
@@ -2037,6 +2098,12 @@ def handle_app_load(
         opencode_key=opencode_key,
         ocr_method=ocr_method,
     )
+    osb_api_model_update = (
+        utils.fetch_and_update_openrouter_image_models()
+        if osb_inpainting_method == "api" and osb_api_provider == "OpenRouter"
+        else gr.update()
+    )
+    return translation_model_update, osb_api_model_update
 
 
 def update_process_buttons(

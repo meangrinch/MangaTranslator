@@ -271,6 +271,9 @@ KLEIN_PIPELINE_METHODS = (
     "qwen_image_2_1_turbo",
 )
 
+# API image-editing providers supported for OSB inpainting
+API_INPAINTING_PROVIDERS = ("Google", "OpenAI", "OpenRouter")
+
 # Providers whose API has no built-in web search tool this app can use
 NO_WEB_SEARCH_PROVIDERS = ("OpenAI-Compatible", "Moonshot AI", "OpenCode")
 

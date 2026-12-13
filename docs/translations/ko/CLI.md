@@ -5,10 +5,17 @@
 ## 예시
 
 ```bash
-# 단일 이미지, 일본어 -> 영어, Google 제공자, 말풍선 외부 텍스트 파이프라인, 커스텀 말풍선 외부 폰트
+# 단일 이미지, 일본어 -> 영어, Google 제공자, LaMa Manga 말풍선 외부 인페인팅, 커스텀 말풍선 외부 폰트
 python main.py --input <image_path> \
   --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
-  --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka" --hf-token <...>
+  --osb-inpainting-method lama_manga \
+  --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka"
+
+# 단일 이미지, API 말풍선 외부 인페인팅
+python main.py --input <image_path> \
+  --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
+  --osb-inpainting-method api --osb-api-provider Google \
+  --osb-api-model gemini-nano-banana-3
 
 # 폴더 배치 처리, 한국어 -> 중국어(간체), OpenAI 호환 제공자 (llama.cpp), 말풍선 외부 텍스트 파이프라인, 커스텀 말풍선 외부 폰트
 python main.py --input <folder_path> --batch --font-dir "fonts/Noto Sans SC" \

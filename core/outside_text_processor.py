@@ -18,7 +18,7 @@ from core.batch_coordinator import (
     partition_non_overlapping_waves,
     paste_image_region,
 )
-from core.config import MangaTranslatorConfig
+from core.config import MangaTranslatorConfig, get_provider_api_key
 from core.image.glyph_mask import THRESHOLD as GLYPH_THRESHOLD
 from core.image.glyph_mask import (
     VERIFIED_LETTER_OVERLAP,
@@ -51,7 +51,10 @@ from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK
 from utils.cancellation import raise_if_cancelled
 from utils.exceptions import CancellationError, ImageProcessingError
 from utils.logging import log_message
-from utils.model_metadata import FLUX_SDNQ_QUANT_LABELS, flux_method_backends
+from utils.model_metadata import (
+    FLUX_SDNQ_QUANT_LABELS,
+    flux_method_backends,
+)
 
 OSB_EXPANSION_PIXEL_BUFFER = 5  # for bubbles, nearby OSB regions, panels
 OSB_SOLID_RATIO_THRESHOLD = (
@@ -1570,6 +1573,35 @@ def _create_osb_inpainter(config: MangaTranslatorConfig, verbose: bool):
                 backend_label = f"{backend_label} {quant_label}"
             label = f"{label} ({backend_label})"
         log_message(f"Using {label} for inpainting", verbose=verbose)
+        return inpainter
+    if inpainting_method == "api":
+        osb = config.outside_text
+        api_provider = osb.api_provider
+        api_model = (osb.api_model or "").strip()
+        api_key = get_provider_api_key(config.translation, api_provider)
+        inpainter = make_flux_inpainter(
+            inpainting_method,
+            device=config.device,
+            huggingface_token=config.huggingface_token,
+            num_inference_steps=osb.inpainting_steps,
+            backend=osb.inpainting_backend,
+            low_vram=osb.sdnq_low_vram,
+            sdnq_quant=osb.sdnq_quant,
+            residual_diff_threshold=osb.kontext_residual_diff_threshold,
+            luminance_correction=osb.luminance_correction,
+            upscale_small_crops=osb.upscale_small_crops,
+            sdcpp_cache_mode=osb.sdcpp_cache_mode,
+            sdcpp_diffusion_quant=osb.sdcpp_diffusion_quant,
+            sdcpp_text_encoder_quant=osb.sdcpp_text_encoder_quant,
+            api_provider=api_provider,
+            api_model=api_model,
+            api_key=api_key,
+            verbose=verbose,
+        )
+        log_message(
+            f"Using {api_provider} ({api_model}) API for OSB inpainting",
+            verbose=verbose,
+        )
         return inpainter
     if inpainting_method == "none":
         log_message(

@@ -5,10 +5,17 @@
 ## 使用例
 
 ```bash
-# 単一画像、日本語 -> 英語、Googleプロバイダー、吹き出し外テキストパイプライン、カスタム吹き出し外フォント
+# 単一画像、日本語 -> 英語、Googleプロバイダー、LaMa Manga吹き出し外インペインティング、カスタム吹き出し外フォント
 python main.py --input <image_path> \
   --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
-  --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka" --hf-token <...>
+  --osb-inpainting-method lama_manga \
+  --osb-sfx-font-dir "fonts/Comicka" --osb-narration-font-dir "fonts/Comicka"
+
+# 単一画像、API吹き出し外インペインティング
+python main.py --input <image_path> \
+  --font-dir "fonts/Komika Hand" --provider Google --google-api-key <...> \
+  --osb-inpainting-method api --osb-api-provider Google \
+  --osb-api-model gemini-nano-banana-3
 
 # フォルダ一括バッチ処理、韓国語 -> 簡体字中国語、OpenAI互換プロバイダー (llama.cpp)、吹き出し外テキストパイプライン、カスタム吹き出し外フォント
 python main.py --input <folder_path> --batch --font-dir "fonts/Noto Sans SC" \

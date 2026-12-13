@@ -26,6 +26,7 @@ from core.config import (
     MangaTranslatorConfig,
     PreprocessingConfig,
     RenderingConfig,
+    get_provider_api_key,
     resolve_osb_font_dir,
 )
 from core.scaling import scale_font_size, scale_length, scale_scalar
@@ -249,6 +250,11 @@ def _clean_speech_bubbles_for_page(
         request_coordinator=getattr(config, "request_coordinator", None),
         preserve_art=config.outside_text.preserve_art,
         glyph_map=glyph_map,
+        api_provider=config.outside_text.api_provider,
+        api_model=(config.outside_text.api_model or "").strip(),
+        api_key=get_provider_api_key(
+            config.translation, config.outside_text.api_provider
+        ),
     )
 
 
@@ -1812,8 +1818,8 @@ def translate_and_render(
     # Built on first use from the original page, then shared by OSB and bubble cleaning
     glyph_map = PageGlyphMap.for_page(page, config, verbose)
 
-    # Outside text is always detected here, but with overlap its inpainting (and bubble
-    # cleaning) is deferred to run alongside the LLM call
+    # Outside text is always detected here, but with overlap its inpainting runs in
+    # parallel with the LLM translation call
     overlap = _should_overlap_llm_with_inpaint(config)
     outside_work = None
     if overlap:

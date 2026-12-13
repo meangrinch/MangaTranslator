@@ -47,7 +47,7 @@ def api_error(error: Any, label: str) -> TranslationError:
 def post_with_retries(
     url: str,
     headers: dict[str, str],
-    payload: dict[str, Any],
+    payload: dict[str, Any] | None,
     parse: Callable[[dict[str, Any]], T],
     *,
     label: str,
@@ -56,6 +56,8 @@ def post_with_retries(
     max_retries: int = 3,
     base_delay: float = 1.0,
     status_hints: dict[int, str] | None = None,
+    data: dict[str, Any] | None = None,
+    files: Any = None,
 ) -> T:
     """
     POST `payload` and return `parse(response_json)`, retrying timeouts (408),
@@ -65,7 +67,7 @@ def post_with_retries(
     Args:
         url (str): Endpoint URL.
         headers (Dict[str, str]): Request headers.
-        payload (Dict[str, Any]): JSON request body.
+        payload (Optional[Dict[str, Any]]): JSON request body when `files` is None.
         parse (Callable): Turns the JSON response body into the endpoint's return value.
         label (str): Provider name used in log and error messages.
         debug (bool): Whether to print debugging information.
@@ -73,6 +75,8 @@ def post_with_retries(
         max_retries (int): Maximum number of retries for rate limiting and connection errors.
         base_delay (float): Initial delay for retries in seconds.
         status_hints (Optional[Dict[int, str]]): Advice appended to the error for a given HTTP status.
+        data (Optional[Dict[str, Any]]): Form fields for multipart requests when `files` is provided.
+        files (Any): Multipart file entries passed to `requests.post`.
 
     Raises:
         TranslationError: If the call fails after retries, returns a non-retryable HTTP error,
@@ -89,9 +93,14 @@ def post_with_retries(
             verbose=debug,
         )
         try:
-            response = requests.post(
-                url, headers=headers, json=payload, timeout=timeout
-            )
+            if files is not None:
+                response = requests.post(
+                    url, headers=headers, data=data, files=files, timeout=timeout
+                )
+            else:
+                response = requests.post(
+                    url, headers=headers, json=payload, timeout=timeout
+                )
             response.raise_for_status()
         except requests.exceptions.HTTPError as e:
             status_code = e.response.status_code
