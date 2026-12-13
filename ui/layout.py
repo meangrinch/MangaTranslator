@@ -506,11 +506,18 @@ def create_layout(
                             type="filepath",
                         )
                         input_zip = gr.File(
-                            label="Upload ZIP/CBZ Archive (preserves directory structure) or failed_paths.txt",
-                            file_count="single",
+                            label="Upload ZIP/CBZ Archive(s) (preserves directory structure) or failed_paths.txt",
+                            file_count="multiple",
                             file_types=[".zip", ".cbz", ".txt"],
                             type="filepath",
                         )
+                        batch_add_queue_button = gr.Button(
+                            "Add to Queue",
+                            variant="secondary",
+                            elem_id="batch_add_queue_button",
+                        )
+                        batch_queue_state = gr.State(value=[])
+                        batch_queue_selected_idx = gr.State(value=None)
                         batch_font_dropdown = gr.Dropdown(
                             choices=font_choices,
                             label="Text Font",
@@ -685,6 +692,49 @@ def create_layout(
                             buttons=["download", "download_all", "fullscreen"],
                             elem_id="batch_output_gallery",
                         )
+                        with gr.Column(
+                            visible=False, elem_id="batch_queue_group"
+                        ) as batch_queue_group:
+                            batch_queue_table = gr.Dataframe(
+                                value=None,
+                                headers=["#", "Input", "Output Folder", "Status"],
+                                datatype=["html", "str", "str", "html"],
+                                type="array",
+                                label="Processing Queue",
+                                interactive=False,
+                                max_height=280,
+                                wrap=True,
+                                buttons=[],
+                                column_widths=["9%", "39%", "32%", "20%"],
+                                elem_id="batch_queue_table",
+                            )
+                            with gr.Row(elem_id="batch_queue_actions"):
+                                batch_queue_up_button = gr.Button(
+                                    "Move Up",
+                                    size="sm",
+                                    min_width=0,
+                                    interactive=False,
+                                )
+                                batch_queue_down_button = gr.Button(
+                                    "Move Down",
+                                    size="sm",
+                                    min_width=0,
+                                    interactive=False,
+                                )
+                                batch_queue_remove_button = gr.Button(
+                                    "Remove",
+                                    size="sm",
+                                    min_width=0,
+                                    interactive=False,
+                                    elem_classes=["queue-danger-btn"],
+                                )
+                                batch_queue_clear_button = gr.Button(
+                                    "Clear Queue",
+                                    size="sm",
+                                    min_width=0,
+                                    interactive=False,
+                                    elem_classes=["queue-danger-btn"],
+                                )
                         batch_status_message = gr.Textbox(
                             label="Status",
                             interactive=False,
@@ -3003,7 +3053,12 @@ def create_layout(
         ]
 
         translate_inputs = [input_image, *shared_inputs]
-        batch_inputs = [input_files, input_zip, *shared_inputs]
+        batch_inputs = [
+            input_files,
+            input_zip,
+            batch_queue_state,
+            *shared_inputs,
+        ]
 
         output_components_for_switch = setting_groups + nav_buttons
         nav_button_detection.click(
@@ -3843,6 +3898,103 @@ def create_layout(
             outputs=[input_files, input_zip],
             queue=False,
         )
+        batch_add_queue_button.click(
+            fn=callbacks.handle_add_to_queue,
+            inputs=[
+                input_files,
+                input_zip,
+                batch_queue_state,
+                batch_queue_selected_idx,
+            ],
+            outputs=[
+                batch_queue_state,
+                batch_queue_selected_idx,
+                batch_queue_group,
+                batch_queue_table,
+                batch_queue_up_button,
+                batch_queue_down_button,
+                batch_queue_remove_button,
+                batch_queue_clear_button,
+                input_files,
+                input_zip,
+            ],
+            queue=False,
+        )
+        batch_queue_table.select(
+            fn=callbacks.handle_queue_select,
+            inputs=[batch_queue_state],
+            outputs=[
+                batch_queue_selected_idx,
+                batch_queue_table,
+                batch_queue_up_button,
+                batch_queue_down_button,
+                batch_queue_remove_button,
+            ],
+            queue=False,
+        )
+        batch_queue_up_button.click(
+            fn=functools.partial(callbacks.handle_queue_move, direction=-1),
+            inputs=[batch_queue_state, batch_queue_selected_idx],
+            outputs=[
+                batch_queue_state,
+                batch_queue_selected_idx,
+                batch_queue_table,
+                batch_queue_up_button,
+                batch_queue_down_button,
+                batch_queue_remove_button,
+            ],
+            queue=False,
+        )
+        batch_queue_down_button.click(
+            fn=functools.partial(callbacks.handle_queue_move, direction=1),
+            inputs=[batch_queue_state, batch_queue_selected_idx],
+            outputs=[
+                batch_queue_state,
+                batch_queue_selected_idx,
+                batch_queue_table,
+                batch_queue_up_button,
+                batch_queue_down_button,
+                batch_queue_remove_button,
+            ],
+            queue=False,
+        )
+        batch_queue_remove_button.click(
+            fn=callbacks.handle_queue_remove,
+            inputs=[batch_queue_state, batch_queue_selected_idx],
+            outputs=[
+                batch_queue_state,
+                batch_queue_selected_idx,
+                batch_queue_group,
+                batch_queue_table,
+                batch_queue_up_button,
+                batch_queue_down_button,
+                batch_queue_remove_button,
+                batch_queue_clear_button,
+            ],
+            queue=False,
+        )
+        batch_queue_clear_button.click(
+            fn=callbacks.handle_queue_clear,
+            outputs=[
+                batch_queue_state,
+                batch_queue_selected_idx,
+                batch_queue_group,
+                batch_queue_table,
+                batch_queue_up_button,
+                batch_queue_down_button,
+                batch_queue_remove_button,
+                batch_queue_clear_button,
+            ],
+            queue=False,
+        )
+
+        queue_action_buttons = [
+            batch_add_queue_button,
+            batch_queue_up_button,
+            batch_queue_down_button,
+            batch_queue_remove_button,
+            batch_queue_clear_button,
+        ]
         translate_event = translate_button.click(
             fn=functools.partial(
                 callbacks.update_process_buttons,
@@ -3850,6 +4002,7 @@ def create_layout(
                 button_text_processing="Translating...",
                 button_text_idle="Translate",
             ),
+            inputs=[batch_queue_state, batch_queue_selected_idx],
             outputs=[
                 translate_button,
                 clear_button,
@@ -3857,6 +4010,7 @@ def create_layout(
                 batch_process_button,
                 batch_clear_button,
                 batch_cancel_button,
+                *queue_action_buttons,
             ],
             queue=False,
         ).then(
@@ -3868,6 +4022,7 @@ def create_layout(
             ),
             inputs=translate_inputs,
             outputs=[output_image, output_gallery, status_message],
+            show_progress_on=[output_image, output_gallery],
         )
         translate_event.then(
             fn=functools.partial(
@@ -3876,6 +4031,7 @@ def create_layout(
                 button_text_processing="Translating...",
                 button_text_idle="Translate",
             ),
+            inputs=[batch_queue_state, batch_queue_selected_idx],
             outputs=[
                 translate_button,
                 clear_button,
@@ -3883,6 +4039,7 @@ def create_layout(
                 batch_process_button,
                 batch_clear_button,
                 batch_cancel_button,
+                *queue_action_buttons,
             ],
             queue=False,
         ).then(fn=None, js=js_reset_status_height, queue=False)
@@ -3900,6 +4057,7 @@ def create_layout(
                 button_text_processing="Processing...",
                 button_text_idle="Start Batch Translating",
             ),
+            inputs=[batch_queue_state, batch_queue_selected_idx],
             outputs=[
                 batch_process_button,
                 batch_clear_button,
@@ -3907,6 +4065,7 @@ def create_layout(
                 translate_button,
                 clear_button,
                 cancel_button,
+                *queue_action_buttons,
             ],
             queue=False,
         ).then(
@@ -3917,7 +4076,17 @@ def create_layout(
                 target_device=target_device,
             ),
             inputs=batch_inputs,
-            outputs=[batch_output_gallery, batch_status_message],
+            outputs=[
+                batch_output_gallery,
+                batch_status_message,
+                batch_queue_state,
+                batch_queue_selected_idx,
+                batch_queue_group,
+                batch_queue_table,
+                input_files,
+                input_zip,
+            ],
+            show_progress_on=batch_output_gallery,
         )
         batch_event.then(
             fn=functools.partial(
@@ -3926,6 +4095,7 @@ def create_layout(
                 button_text_processing="Processing...",
                 button_text_idle="Start Batch Translating",
             ),
+            inputs=[batch_queue_state, batch_queue_selected_idx],
             outputs=[
                 batch_process_button,
                 batch_clear_button,
@@ -3933,6 +4103,7 @@ def create_layout(
                 translate_button,
                 clear_button,
                 cancel_button,
+                *queue_action_buttons,
             ],
             queue=False,
         ).then(fn=None, js=js_reset_status_height, queue=False)

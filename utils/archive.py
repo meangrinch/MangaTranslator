@@ -1,3 +1,5 @@
+import re
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
@@ -6,6 +8,60 @@ from utils.logging import log_message
 
 # CBZ comic archives are plain ZIP files with a different extension.
 ARCHIVE_SUFFIXES = (".zip", ".cbz")
+
+_INVALID_DIRNAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+_EDGE_INVALID_DIRNAME_CHARS = re.compile(
+    r'^[<>:"/\\|?*\x00-\x1f]+|[<>:"/\\|?*\x00-\x1f]+$'
+)
+_WINDOWS_RESERVED_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+def sanitize_output_dirname(name: str) -> str:
+    """Turn an archive stem into a safe single directory name, or '' if empty."""
+    cleaned = name.strip().lstrip(".").rstrip(" .")
+    cleaned = _EDGE_INVALID_DIRNAME_CHARS.sub("", cleaned)
+    cleaned = _INVALID_DIRNAME_CHARS.sub("_", cleaned).strip().lstrip(".").rstrip(" .")
+    if not cleaned:
+        return ""
+    head, dot, tail = cleaned.partition(".")
+    if head.upper() in _WINDOWS_RESERVED_NAMES:
+        cleaned = f"{head}_{dot}{tail}"
+    return cleaned
+
+
+def resolve_batch_output_dir(
+    output_base_dir: Path,
+    name: str | None = None,
+    timestamp: str | None = None,
+) -> Path:
+    """Return a non-colliding output directory under *output_base_dir*.
+
+    Uses sanitized *name* when provided and non-empty, otherwise *timestamp*
+    (defaulting to current ``YYYYMMDD_HHMMSS``). Appends ``_2``, ``_3``, ...
+    when the target path already exists.
+    """
+    base_name = sanitize_output_dirname(name) if name else ""
+    if not base_name:
+        base_name = timestamp or time.strftime("%Y%m%d_%H%M%S")
+
+    candidate = output_base_dir / base_name
+    if not candidate.exists():
+        return candidate
+
+    suffix = 2
+    while True:
+        candidate = output_base_dir / f"{base_name}_{suffix}"
+        if not candidate.exists():
+            return candidate
+        suffix += 1
+
 
 # BCP 47 tags for the UI's target languages, keyed by lowercased display name.
 LANGUAGE_ISO_CODES = {

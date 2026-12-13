@@ -374,3 +374,119 @@ def test_interrupted_download_leaves_no_file_behind(monkeypatch, tmp_path):
     monkeypatch.setattr(urllib.request, "urlopen", lambda req: FakeResponse(b"abcdef"))
     download_file(target, "https://example.invalid/model.bin")
     assert target.read_bytes() == b"abcdef"
+
+
+def test_resolve_batch_output_dir_uses_archive_name_and_avoids_collisions(tmp_path):
+    from utils.archive import resolve_batch_output_dir, sanitize_output_dirname
+
+    assert sanitize_output_dirname("My Manga [Vol. 01]") == "My Manga [Vol. 01]"
+    assert sanitize_output_dirname("ch01: part 1?") == "ch01_ part 1"
+    assert sanitize_output_dirname(".glossary") == "glossary"
+    assert sanitize_output_dirname("...") == ""
+    assert sanitize_output_dirname("CON") == "CON_"
+
+    first = resolve_batch_output_dir(
+        tmp_path, "Chapter 01", timestamp="20261212_000001"
+    )
+    assert first == tmp_path / "Chapter 01"
+    first.mkdir()
+
+    second = resolve_batch_output_dir(
+        tmp_path, "Chapter 01", timestamp="20261212_000002"
+    )
+    assert second == tmp_path / "Chapter 01_2"
+    second.mkdir()
+
+    third = resolve_batch_output_dir(
+        tmp_path, "Chapter 01", timestamp="20261212_000003"
+    )
+    assert third == tmp_path / "Chapter 01_3"
+
+    fallback = resolve_batch_output_dir(tmp_path, None, timestamp="20261212_000004")
+    assert fallback == tmp_path / "20261212_000004"
+
+    empty_name = resolve_batch_output_dir(tmp_path, "...", timestamp="20261212_000005")
+    assert empty_name == tmp_path / "20261212_000005"
+
+
+def test_process_batch_logic_auto_names_output_for_archives_only(tmp_path, monkeypatch):
+    from ui import logic
+
+    archive = tmp_path / "Vol 01 - Ch 02.cbz"
+    img_bytes = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(img_bytes, format="PNG")
+    with ZipFile(archive, "w") as zf:
+        zf.writestr("001.png", img_bytes.getvalue())
+
+    loose_img = tmp_path / "page1.png"
+    loose_img.write_bytes(img_bytes.getvalue())
+
+    captured_dirs: list[Path] = []
+
+    def fake_batch_translate(input_dir, config, output_dir=None, **_):
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        captured_dirs.append(out)
+        return {"success_count": 1, "error_count": 0, "errors": {}}
+
+    monkeypatch.setattr(logic, "validate_core_inputs", lambda **_: tmp_path)
+    monkeypatch.setattr(logic, "batch_translate_images", fake_batch_translate)
+
+    out_base = tmp_path / "output"
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
+
+    res1 = logic.process_batch_logic(
+        str(archive), config, "Font", tmp_path, tmp_path, output_base_dir=out_base
+    )
+    assert res1["output_path"] == out_base / "Vol 01 - Ch 02"
+
+    # Second run of the same archive gets a collision suffix
+    res2 = logic.process_batch_logic(
+        str(archive), config, "Font", tmp_path, tmp_path, output_base_dir=out_base
+    )
+    assert res2["output_path"] == out_base / "Vol 01 - Ch 02_2"
+
+    # Loose image lists still use timestamp directories
+    res3 = logic.process_batch_logic(
+        [str(loose_img)], config, "Font", tmp_path, tmp_path, output_base_dir=out_base
+    )
+    assert res3["output_path"].parent == out_base
+    assert res3["output_path"].name != "page1"
+    assert len(res3["output_path"].name) == 15  # YYYYMMDD_HHMMSS
+    assert captured_dirs == [
+        res1["output_path"],
+        res2["output_path"],
+        res3["output_path"],
+    ]
+
+
+def test_cli_batch_archive_auto_names_output_dir(monkeypatch, tmp_path):
+    import sys
+
+    import main as cli_main
+    from utils import logging as log_mod
+
+    archive = tmp_path / "Series Ch05.cbz"
+    img_bytes = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(img_bytes, format="PNG")
+    with ZipFile(archive, "w") as zf:
+        zf.writestr("001.png", img_bytes.getvalue())
+
+    captured: list[Path | None] = []
+
+    def fake_batch(input_path, config, output_dir=None, **_):
+        captured.append(output_dir)
+        return {"success_count": 1, "error_count": 0, "errors": {}}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(pipeline, "batch_translate_images", fake_batch)
+    monkeypatch.setattr(log_mod, "log_message", lambda *_, **__: None)
+    monkeypatch.setattr(log_mod, "init_file_logging", lambda: None)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["main.py", "--batch", "--input", str(archive), "--test-mode"],
+    )
+
+    cli_main.main()
+    assert captured == [Path("output") / "Series Ch05"]

@@ -10,7 +10,11 @@ import time
 import zipfile
 from pathlib import Path
 
-from utils.archive import ARCHIVE_SUFFIXES, safe_extract_zip
+from utils.archive import (
+    ARCHIVE_SUFFIXES,
+    resolve_batch_output_dir,
+    safe_extract_zip,
+)
 from utils.model_metadata import (
     API_INPAINTING_PROVIDERS,
     FLUX_SDCPP_DIFFUSION_QUANTS,
@@ -1478,12 +1482,16 @@ def main():
         zip_temp_dir_obj = None
         path_list_temp_dir_obj = None
         path_list_run_dir = None
+        archive_output_dir = None
         glossary_path = None
         preserve_structure = False
         source_path_map = None
 
         if input_path.is_file() and suffix in ARCHIVE_SUFFIXES:
             log_message(f"Detected ZIP archive: {input_path.name}", always_print=True)
+            archive_output_dir = resolve_batch_output_dir(
+                Path("./output"), input_path.stem
+            )
             try:
                 temp_dir_obj = tempfile.TemporaryDirectory()
                 temp_dir_path = Path(temp_dir_obj.name)
@@ -1544,8 +1552,13 @@ def main():
             )
             sys.exit(1)
 
-        # A failed-paths list writes back into its original run unless --output is set
-        output_dir = Path(args.output) if args.output else path_list_run_dir
+        # A failed-paths list writes back into its original run unless --output is set;
+        # archives default to an auto-named directory under ./output/.
+        output_dir = (
+            Path(args.output)
+            if args.output
+            else path_list_run_dir or archive_output_dir
+        )
 
         if args.output:
             if not output_dir.exists():

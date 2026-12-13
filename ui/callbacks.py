@@ -1,3 +1,5 @@
+import copy
+import html
 import time
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,7 @@ from core.validation import (
     validate_zip_file,
 )
 from utils import cancellation
+from utils.archive import sanitize_output_dirname
 from utils.exceptions import CancellationError, ValidationError
 from utils.model_metadata import (
     FLUX_SDCPP_DIFFUSION_QUANTS,
@@ -30,7 +33,11 @@ from utils.model_metadata import (
     is_opencode_multimodal_model,
     is_zai_vision_model,
 )
-from utils.path_list import FAILED_DIRNAME, read_image_paths_from_txt
+from utils.path_list import (
+    FAILED_DIRNAME,
+    read_image_paths_from_txt,
+    read_path_list_headers,
+)
 
 from . import logic, settings_manager, utils
 from .ui_models import (
@@ -701,19 +708,12 @@ def _format_single_success_message(
     return "".join(msg_parts)
 
 
-def _format_batch_success_message(
-    results: dict[str, Any],
+def _format_batch_settings_lines(
     backend_config: MangaTranslatorConfig,
     font_dir_path: Path,
-) -> str:
-    """Formats the success message for batch processing."""
-    success_count = results["success_count"]
-    error_count = results["error_count"]
-    total_images = success_count + error_count
-    processing_time = results["processing_time"]
-    output_path = results["output_path"]
-    seconds_per_image = processing_time / success_count if success_count > 0 else 0
-
+    output_paths: list[Path] | None = None,
+) -> list[str]:
+    """Formats the shared settings lines used by single-batch and queue summaries."""
     provider = backend_config.translation.provider
     model_name = backend_config.translation.model_name
     thinking_status_str = utils.format_thinking_status(
@@ -743,6 +743,141 @@ def _format_batch_success_message(
         param_notes = " (Top-K N/A)"
     llm_params_str += param_notes
 
+    if backend_config.test_mode:
+        model_display = "<Test Mode>"
+    elif backend_config.cleaning_only:
+        model_display = "<Cleaning-only Mode>"
+    elif backend_config.upscaling_only:
+        model_display = "<Upscaling-only Mode>"
+    else:
+        model_display = f"{model_name}{thinking_status_str}"
+
+    lines: list[str] = []
+
+    if (
+        getattr(backend_config, "preprocessing", None)
+        and backend_config.preprocessing.upscale_initial_image
+    ):
+        lines.append(
+            f"• Initial Image Upscaling: {backend_config.preprocessing.upscale_factor}x\n"
+        )
+
+    lines.append(
+        f"• Outside Text Detection: {'Enabled' if backend_config.outside_text.enabled else 'Disabled'}\n"
+    )
+
+    if backend_config.outside_text.enabled:
+        method_display = backend_config.outside_text.inpainting_method
+        if method_display == "api":
+            api_model = backend_config.outside_text.api_model
+            method_display = (
+                f"API ({backend_config.outside_text.api_provider} / {api_model})"
+            )
+        lines.append(f"• Inpainting Method: {method_display}\n")
+        if (
+            not backend_config.outside_text.caption_boxes_only
+            and backend_config.outside_text.sfx_font_dir
+        ):
+            sfx_font_pack_name = Path(backend_config.outside_text.sfx_font_dir).name
+            lines.append(f"• SFX Font Pack: {sfx_font_pack_name}\n")
+        if backend_config.outside_text.narration_font_dir:
+            narration_font_pack_name = Path(
+                backend_config.outside_text.narration_font_dir
+            ).name
+            lines.append(f"• Narration Font Pack: {narration_font_pack_name}\n")
+
+    lines.extend(
+        [
+            f"• Provider: {provider}\n",
+            f"• Model: {model_display}\n",
+            f"• Source Language: {backend_config.translation.input_language}\n",
+            f"• Target Language: {backend_config.translation.output_language}\n",
+            f"• Reading Direction: {backend_config.translation.reading_direction.upper()}\n",
+            f"• Translation Mode: {backend_config.translation.translation_mode}\n",
+        ]
+    )
+
+    if (
+        not backend_config.cleaning_only
+        and not backend_config.upscaling_only
+        and backend_config.translation.translation_mode == "two-step"
+    ):
+        lines.append(
+            f"• OCR Correction: {'On' if backend_config.translation.ocr_correction else 'Off'}\n"
+        )
+
+    if not backend_config.cleaning_only and not backend_config.upscaling_only:
+        lines.append(
+            f"• Force Cache Translations: {'On' if backend_config.translation.force_cache_translations else 'Off'}\n"
+        )
+        lines.append(
+            f"• Full-Page Context: {'On' if backend_config.translation.send_full_page_context else 'Off'}\n"
+        )
+        previous_context_count = backend_config.translation.previous_context_image_count
+        if previous_context_count:
+            lines.append(f"• Previous Context Images: {previous_context_count}\n")
+
+    lines.append(
+        f"• Resize Method: {backend_config.translation.resize_method.title()}\n"
+    )
+
+    if not backend_config.cleaning_only and not backend_config.upscaling_only:
+        lines.append(f"{llm_params_str}\n")
+
+    lines.append(f"• Font Pack: {font_dir_path.name}\n")
+
+    if backend_config.output.upscale_final_image:
+        lines.append(
+            f"• Final Image Upscaling: {backend_config.output.image_upscale_factor}x\n"
+        )
+
+    if backend_config.output.output_format == "png":
+        lines.append("• Output Format: png\n")
+        lines.append(f"• PNG Compression: {backend_config.output.png_compression}\n")
+    elif backend_config.output.output_format == "jpeg":
+        lines.append("• Output Format: jpeg\n")
+        lines.append(f"• JPEG Quality: {backend_config.output.jpeg_quality}\n")
+    else:
+        lines.append("• Output Format: auto\n")
+        try:
+            exts: set[str] = set()
+            for out_dir in output_paths or []:
+                out_dir = Path(out_dir)
+                if out_dir.exists() and out_dir.is_dir():
+                    for p in out_dir.rglob("*.*"):
+                        if (
+                            p.is_file()
+                            and p.relative_to(out_dir).parts[0] != FAILED_DIRNAME
+                            and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+                        ):
+                            exts.add(p.suffix.lower())
+            only_jpeg = exts and all(e in {".jpg", ".jpeg"} for e in exts)
+            only_png = exts == {".png"}
+            if only_png:
+                lines.append(
+                    f"• PNG Compression: {backend_config.output.png_compression}\n"
+                )
+            elif only_jpeg:
+                lines.append(f"• JPEG Quality: {backend_config.output.jpeg_quality}\n")
+        except Exception:
+            pass
+
+    return lines
+
+
+def _format_batch_success_message(
+    results: dict[str, Any],
+    backend_config: MangaTranslatorConfig,
+    font_dir_path: Path,
+) -> str:
+    """Formats the success message for batch processing."""
+    success_count = results["success_count"]
+    error_count = results["error_count"]
+    total_images = success_count + error_count
+    processing_time = results["processing_time"]
+    output_path = results["output_path"]
+    seconds_per_image = processing_time / success_count if success_count > 0 else 0
+
     failure_details = ""
     if error_count > 0:
         failed_pages = results.get("errors", {})
@@ -762,123 +897,12 @@ def _format_batch_success_message(
     else:
         processing_mode_str = "Translation"
 
-    if backend_config.test_mode:
-        model_display = "<Test Mode>"
-    elif backend_config.cleaning_only:
-        model_display = "<Cleaning-only Mode>"
-    elif backend_config.upscaling_only:
-        model_display = "<Upscaling-only Mode>"
-    else:
-        model_display = f"{model_name}{thinking_status_str}"
-
     msg_parts = [
         f"{SUCCESS_PREFIX}Batch {processing_mode_str.lower()} completed!\n",
+        *_format_batch_settings_lines(
+            backend_config, font_dir_path, output_paths=[Path(output_path)]
+        ),
     ]
-
-    if (
-        getattr(backend_config, "preprocessing", None)
-        and backend_config.preprocessing.upscale_initial_image
-    ):
-        msg_parts.append(
-            f"• Initial Image Upscaling: {backend_config.preprocessing.upscale_factor}x\n"
-        )
-
-    msg_parts.append(
-        f"• Outside Text Detection: {'Enabled' if backend_config.outside_text.enabled else 'Disabled'}\n"
-    )
-
-    if backend_config.outside_text.enabled:
-        method_display = backend_config.outside_text.inpainting_method
-        if method_display == "api":
-            api_model = backend_config.outside_text.api_model
-            method_display = (
-                f"API ({backend_config.outside_text.api_provider} / {api_model})"
-            )
-        msg_parts.append(f"• Inpainting Method: {method_display}\n")
-        if (
-            not backend_config.outside_text.caption_boxes_only
-            and backend_config.outside_text.sfx_font_dir
-        ):
-            sfx_font_pack_name = Path(backend_config.outside_text.sfx_font_dir).name
-            msg_parts.append(f"• SFX Font Pack: {sfx_font_pack_name}\n")
-        if backend_config.outside_text.narration_font_dir:
-            narration_font_pack_name = Path(
-                backend_config.outside_text.narration_font_dir
-            ).name
-            msg_parts.append(f"• Narration Font Pack: {narration_font_pack_name}\n")
-
-    msg_parts.extend(
-        [
-            f"• Provider: {provider}\n",
-            f"• Model: {model_display}\n",
-            f"• Source Language: {backend_config.translation.input_language}\n",
-            f"• Target Language: {backend_config.translation.output_language}\n",
-            f"• Reading Direction: {backend_config.translation.reading_direction.upper()}\n",
-            f"• Translation Mode: {backend_config.translation.translation_mode}\n",
-        ]
-    )
-
-    if (
-        not backend_config.cleaning_only
-        and not backend_config.upscaling_only
-        and backend_config.translation.translation_mode == "two-step"
-    ):
-        msg_parts.append(
-            f"• OCR Correction: {'On' if backend_config.translation.ocr_correction else 'Off'}\n"
-        )
-
-    if not backend_config.cleaning_only and not backend_config.upscaling_only:
-        msg_parts.append(
-            f"• Force Cache Translations: {'On' if backend_config.translation.force_cache_translations else 'Off'}\n"
-        )
-        msg_parts.append(
-            f"• Full-Page Context: {'On' if backend_config.translation.send_full_page_context else 'Off'}\n"
-        )
-        previous_context_count = backend_config.translation.previous_context_image_count
-        if previous_context_count:
-            msg_parts.append(f"• Previous Context Images: {previous_context_count}\n")
-
-    msg_parts.append(
-        f"• Resize Method: {backend_config.translation.resize_method.title()}\n"
-    )
-
-    if not backend_config.cleaning_only and not backend_config.upscaling_only:
-        msg_parts.append(f"{llm_params_str}\n")
-
-    msg_parts.append(f"• Font Pack: {font_dir_path.name}\n")
-
-    if backend_config.output.upscale_final_image:
-        msg_parts.append(
-            f"• Final Image Upscaling: {backend_config.output.image_upscale_factor}x\n"
-        )
-
-    if backend_config.output.output_format == "png":
-        msg_parts.append("• Output Format: png\n")
-        msg_parts.append(
-            f"• PNG Compression: {backend_config.output.png_compression}\n"
-        )
-    elif backend_config.output.output_format == "jpeg":
-        msg_parts.append("• Output Format: jpeg\n")
-        msg_parts.append(f"• JPEG Quality: {backend_config.output.jpeg_quality}\n")
-    else:
-        msg_parts.append("• Output Format: auto\n")
-        try:
-            out_dir = Path(output_path)
-            if out_dir.exists() and out_dir.is_dir():
-                exts = {p.suffix.lower() for p in out_dir.glob("*.*") if p.is_file()}
-                only_jpeg = exts and all(e in {".jpg", ".jpeg"} for e in exts)
-                only_png = exts == {".png"}
-                if only_png:
-                    msg_parts.append(
-                        f"• PNG Compression: {backend_config.output.png_compression}\n"
-                    )
-                elif only_jpeg:
-                    msg_parts.append(
-                        f"• JPEG Quality: {backend_config.output.jpeg_quality}\n"
-                    )
-                # If mixed or unknown, omit specific settings to avoid showing both
-        except Exception:
-            pass
 
     msg_parts.append(f"\n• Successful Translations: {success_count}/{total_images}\n")
     msg_parts.append(failure_details)
@@ -997,21 +1021,454 @@ def handle_translate_click(
         return (*empty_output, _status_update(cleaned))
 
 
-def handle_zip_or_failed_paths_upload(
-    file_path: str | None,
-) -> tuple[Any, Any]:
-    """Reject a failed-paths .txt that lists no existing images.
+def _normalize_zip_inputs(input_zip: Any) -> list[str]:
+    if not input_zip:
+        return []
+    if isinstance(input_zip, (str, Path)):
+        return [str(input_zip)]
+    if isinstance(input_zip, list):
+        return [str(p) for p in input_zip if p]
+    raise ValidationError("Invalid archive input format.")
 
-    A valid .txt stays in its slot so the batch can read its run folder and
-    glossary headers; ZIPs are left as Gradio set them.
+
+def _format_queue_status_badge(item: dict[str, Any]) -> str:
+    state = item.get("state", "pending")
+    status_text = html.escape(str(item.get("status", "Pending")))
+    variant = state
+    if state == "done" and "failed" in status_text.lower():
+        variant = "warn"
+    return f'<span class="queue-status queue-status-{variant}">{status_text}</span>'
+
+
+def _format_queue_rows(
+    queue_items: list[dict[str, Any]], selected_idx: int | None
+) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for idx, item in enumerate(queue_items):
+        if idx == selected_idx:
+            idx_cell = f'<span class="queue-idx queue-idx-selected">▸ {idx + 1}</span>'
+        else:
+            idx_cell = f'<span class="queue-idx">{idx + 1}</span>'
+        rows.append(
+            [
+                idx_cell,
+                item["label"],
+                item["output_name"],
+                _format_queue_status_badge(item),
+            ]
+        )
+    return rows
+
+
+def _queue_button_updates(
+    queue_items: list[dict[str, Any]],
+    selected_idx: int | None,
+    processing: bool = False,
+) -> tuple[Any, Any, Any, Any]:
+    has_items = bool(queue_items)
+    valid_sel = selected_idx is not None and 0 <= selected_idx < len(queue_items)
+    return (
+        gr.update(interactive=not processing and valid_sel and selected_idx > 0),
+        gr.update(
+            interactive=not processing
+            and valid_sel
+            and selected_idx < len(queue_items) - 1
+        ),
+        gr.update(interactive=not processing and valid_sel),
+        gr.update(interactive=not processing and has_items),
+    )
+
+
+def _preview_path_list_output_name(txt_path: Path) -> str:
+    headers = read_path_list_headers(txt_path)
+    run_dir = headers.get("output_dir")
+    return Path(run_dir).name if run_dir else "(timestamp)"
+
+
+def _make_queue_job(
+    label: str,
+    input_value: str | list[str] | dict[str, Any],
+    output_name: str,
+) -> dict[str, Any]:
+    return {
+        "label": label,
+        "input": input_value,
+        "output_name": output_name,
+        "status": "Pending",
+        "state": "pending",
+    }
+
+
+def _build_batch_jobs(input_files: Any, input_zip: Any) -> list[dict[str, Any]]:
+    """Build normalized batch queue jobs from the Batch tab's upload slots."""
+    if input_files and not isinstance(input_files, list):
+        raise ValidationError("Invalid input format. Expected a list of files.")
+
+    files_list = [str(p) for p in input_files if p] if input_files else []
+    zip_entries = _normalize_zip_inputs(input_zip)
+
+    archive_paths: list[Path] = []
+    txt_paths: list[Path] = []
+    for raw_path in zip_entries:
+        p = Path(raw_path)
+        if p.suffix.lower() == ".txt":
+            txt_paths.append(p)
+        else:
+            archive_paths.append(validate_zip_file(raw_path))
+
+    archive_paths.sort(key=lambda p: natural_path_sort_key(Path(p.name)))
+    txt_paths.sort(key=lambda p: natural_path_sort_key(Path(p.name)))
+
+    jobs: list[dict[str, Any]] = []
+
+    # Preserve existing combined modes when a single archive or path list is
+    # uploaded alongside loose images.
+    if len(txt_paths) == 1 and not archive_paths and files_list:
+        expanded = [str(p) for p in read_image_paths_from_txt(txt_paths[0])]
+        if not expanded:
+            raise ValidationError(
+                "No existing image paths found in the path list file."
+            )
+        merged = files_list + expanded
+        label = f"{len(merged)} image" if len(merged) == 1 else f"{len(merged)} images"
+        return [_make_queue_job(label, merged, "(timestamp)")]
+
+    if len(archive_paths) == 1 and not txt_paths and files_list:
+        archive = archive_paths[0]
+        output_name = sanitize_output_dirname(archive.stem) or "(timestamp)"
+        img_word = "image" if len(files_list) == 1 else "images"
+        return [
+            _make_queue_job(
+                f"{archive.name} + {len(files_list)} {img_word}",
+                {"zip": str(archive), "files": files_list},
+                output_name,
+            )
+        ]
+
+    for archive in archive_paths:
+        output_name = sanitize_output_dirname(archive.stem) or "(timestamp)"
+        jobs.append(_make_queue_job(archive.name, str(archive), output_name))
+
+    for txt_path in txt_paths:
+        if not read_image_paths_from_txt(txt_path):
+            raise ValidationError(
+                f"No existing image paths found in '{txt_path.name}'."
+            )
+        jobs.append(
+            _make_queue_job(
+                txt_path.name,
+                str(txt_path),
+                _preview_path_list_output_name(txt_path),
+            )
+        )
+
+    if files_list:
+        label = (
+            f"{len(files_list)} image"
+            if len(files_list) == 1
+            else f"{len(files_list)} images"
+        )
+        jobs.append(_make_queue_job(label, files_list, "(timestamp)"))
+
+    return jobs
+
+
+def _collect_gallery_images(output_path: Path) -> list[str]:
+    if not output_path.exists():
+        return []
+    processed_files = list(output_path.rglob("*.*"))
+    image_extensions = [".jpg", ".jpeg", ".png", ".webp"]
+    processed_files = [
+        f
+        for f in processed_files
+        if f.is_file()
+        and f.suffix.lower() in image_extensions
+        # failed/ holds untranslated copies of the failed pages
+        and f.relative_to(output_path).parts[0] != FAILED_DIRNAME
+    ]
+    processed_files.sort(
+        key=lambda f: natural_path_sort_key(f.relative_to(output_path))
+    )
+    return [str(file_path) for file_path in processed_files]
+
+
+def _format_batch_queue_summary(
+    run_records: list[dict[str, Any]],
+    total_runnable: int,
+    backend_config: MangaTranslatorConfig,
+    font_dir_path: Path,
+    *,
+    cancelled: bool = False,
+    total_time: float = 0.0,
+) -> str:
+    done_records = [r for r in run_records if r["state"] == "done"]
+    failed_records = [r for r in run_records if r["state"] == "failed"]
+    total_success = sum(r.get("success_count", 0) for r in done_records)
+    total_errors = sum(r.get("error_count", 0) for r in done_records)
+    total_images = total_success + total_errors
+    seconds_per_image = total_time / total_success if total_success > 0 else 0.0
+
+    if backend_config.cleaning_only:
+        processing_mode_str = "cleaning only"
+    elif backend_config.upscaling_only:
+        processing_mode_str = "upscaling only"
+    else:
+        processing_mode_str = "translation"
+
+    if cancelled:
+        header = (
+            f"Batch queue {processing_mode_str} cancelled by user. "
+            f"({len(done_records)}/{total_runnable} batches completed)\n"
+        )
+    elif failed_records or total_errors > 0:
+        header = (
+            f"{SUCCESS_PREFIX}Batch queue {processing_mode_str} completed with warnings "
+            f"({len(done_records)}/{total_runnable} batches succeeded, "
+            f"{len(failed_records)} failed)\n"
+        )
+    else:
+        header = (
+            f"{SUCCESS_PREFIX}Batch queue {processing_mode_str} completed! "
+            f"({len(done_records)}/{total_runnable} batches)\n"
+        )
+
+    done_output_paths = [Path(r["output_path"]) for r in done_records]
+    msg_parts = [
+        header,
+        *_format_batch_settings_lines(
+            backend_config, font_dir_path, output_paths=done_output_paths
+        ),
+        "\nBatch Results:\n",
+    ]
+
+    for idx, rec in enumerate(run_records, start=1):
+        label = rec["label"]
+        state = rec["state"]
+        if state == "done":
+            ok = rec["success_count"]
+            err = rec["error_count"]
+            tot = ok + err
+            elapsed = rec["processing_time"]
+            out_path = rec["output_path"]
+            err_note = f", {err} failed" if err > 0 else ""
+            msg_parts.append(
+                f"• {idx}. {label} — {ok}/{tot} translated{err_note} "
+                f"({elapsed:.2f}s) → {out_path}\n"
+            )
+            results = rec.get("results") or {}
+            retry_attempted = results.get("retry_attempted_count")
+            if retry_attempted:
+                retry_ok = results.get("retry_success_count", 0)
+                retry_fail = results.get("retry_failed_count", 0)
+                msg_parts.append(
+                    f"    Retry pass: {retry_ok} recovered, {retry_fail} still failed "
+                    f"(of {retry_attempted} attempted)\n"
+                )
+            failed_pages = results.get("errors") or {}
+            for filename, error_msg in failed_pages.items():
+                msg_parts.append(f"    Failed page — {filename}: {error_msg}\n")
+            if rec.get("failed_paths_file"):
+                msg_parts.append(f"    Failed paths list: {rec['failed_paths_file']}\n")
+            if rec.get("glossary_path"):
+                has_terms = bool(load_terms(rec["glossary_path"]))
+                suffix = "" if has_terms else " (no terms found)"
+                msg_parts.append(f"    Glossary: {rec['glossary_path']}{suffix}\n")
+        elif state == "cancelled":
+            msg_parts.append(f"• {idx}. {label} — Cancelled\n")
+        else:
+            msg_parts.append(
+                f"• {idx}. {label} — Failed: {rec.get('error', 'Unknown error')}\n"
+            )
+
+    msg_parts.append(f"\n• Total Translations: {total_success}/{total_images}\n")
+    msg_parts.append(
+        f"• Total Processing Time: {total_time:.2f} seconds "
+        f"({seconds_per_image:.2f} seconds/image)"
+    )
+    return "".join(msg_parts)
+
+
+def handle_zip_or_failed_paths_upload(
+    file_paths: str | list[str] | None,
+) -> tuple[Any, Any]:
+    """Reject any failed-paths .txt that lists no existing images.
+
+    Valid .txt files stay in their slot so the batch can read their run folder
+    and glossary headers; ZIP/CBZ archives are left as Gradio set them.
     """
-    if not file_path or Path(file_path).suffix.lower() != ".txt":
+    if not file_paths:
         return gr.update(), gr.update()
 
-    if not read_image_paths_from_txt(file_path):
-        gr.Warning("No existing image paths found in the path list file.")
+    is_single = isinstance(file_paths, (str, Path))
+    entries = [str(file_paths)] if is_single else [str(p) for p in file_paths if p]
+    if not entries:
+        return gr.update(), gr.update()
+
+    kept: list[str] = []
+    rejected_any = False
+    for entry in entries:
+        if Path(entry).suffix.lower() == ".txt" and not read_image_paths_from_txt(
+            entry
+        ):
+            rejected_any = True
+            continue
+        kept.append(entry)
+
+    if not rejected_any:
+        return gr.update(), gr.update()
+
+    gr.Warning("No existing image paths found in the path list file.")
+    if is_single:
         return gr.update(), gr.update(value=None)
-    return gr.update(), gr.update()
+    return gr.update(), gr.update(value=kept or None)
+
+
+def handle_add_to_queue(
+    input_files: Any,
+    input_zip: Any,
+    queue_items: list[dict[str, Any]] | None,
+    selected_idx: int | None,
+):
+    """Append staged batch inputs to the processing queue and clear uploaders."""
+    existing = [dict(item) for item in (queue_items or [])]
+    try:
+        new_jobs = _build_batch_jobs(input_files, input_zip)
+    except (ValidationError, FileNotFoundError) as e:
+        gr.Warning(_clean_error_message(e))
+        up_upd, down_upd, remove_upd, clear_upd = _queue_button_updates(
+            existing, selected_idx
+        )
+        return (
+            existing,
+            selected_idx,
+            gr.update(visible=bool(existing)),
+            gr.update(value=_format_queue_rows(existing, selected_idx)),
+            up_upd,
+            down_upd,
+            remove_upd,
+            clear_upd,
+            gr.update(),
+            gr.update(),
+        )
+
+    if not new_jobs:
+        gr.Warning(
+            "Please upload images, a folder, a ZIP/CBZ archive, "
+            "or a failed-paths .txt file before adding to the queue."
+        )
+        up_upd, down_upd, remove_upd, clear_upd = _queue_button_updates(
+            existing, selected_idx
+        )
+        return (
+            existing,
+            selected_idx,
+            gr.update(visible=bool(existing)),
+            gr.update(value=_format_queue_rows(existing, selected_idx)),
+            up_upd,
+            down_upd,
+            remove_upd,
+            clear_upd,
+            gr.update(),
+            gr.update(),
+        )
+
+    updated = existing + new_jobs
+    up_upd, down_upd, remove_upd, clear_upd = _queue_button_updates(
+        updated, selected_idx
+    )
+    return (
+        updated,
+        selected_idx,
+        gr.update(visible=True),
+        gr.update(value=_format_queue_rows(updated, selected_idx)),
+        up_upd,
+        down_upd,
+        remove_upd,
+        clear_upd,
+        None,
+        None,
+    )
+
+
+def handle_queue_select(
+    queue_items: list[dict[str, Any]] | None,
+    evt: gr.SelectData,
+):
+    """Select a row in the processing queue table for reordering or removal."""
+    items = [dict(item) for item in (queue_items or [])]
+    idx = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
+    selected_idx = idx if isinstance(idx, int) and 0 <= idx < len(items) else None
+    up_upd, down_upd, remove_upd, _ = _queue_button_updates(items, selected_idx)
+    return (
+        selected_idx,
+        gr.update(value=_format_queue_rows(items, selected_idx)),
+        up_upd,
+        down_upd,
+        remove_upd,
+    )
+
+
+def handle_queue_move(
+    queue_items: list[dict[str, Any]] | None,
+    selected_idx: int | None,
+    direction: int,
+):
+    """Move the selected queued batch up (-1) or down (+1)."""
+    items = [dict(item) for item in (queue_items or [])]
+    if selected_idx is not None and 0 <= selected_idx < len(items):
+        target_idx = selected_idx + direction
+        if 0 <= target_idx < len(items):
+            items[selected_idx], items[target_idx] = (
+                items[target_idx],
+                items[selected_idx],
+            )
+            selected_idx = target_idx
+    up_upd, down_upd, remove_upd, _ = _queue_button_updates(items, selected_idx)
+    return (
+        items,
+        selected_idx,
+        gr.update(value=_format_queue_rows(items, selected_idx)),
+        up_upd,
+        down_upd,
+        remove_upd,
+    )
+
+
+def handle_queue_remove(
+    queue_items: list[dict[str, Any]] | None,
+    selected_idx: int | None,
+):
+    """Remove the selected item from the processing queue."""
+    items = [dict(item) for item in (queue_items or [])]
+    if selected_idx is not None and 0 <= selected_idx < len(items):
+        items.pop(selected_idx)
+        selected_idx = min(selected_idx, len(items) - 1) if items else None
+    up_upd, down_upd, remove_upd, clear_upd = _queue_button_updates(items, selected_idx)
+    return (
+        items,
+        selected_idx,
+        gr.update(visible=bool(items)),
+        gr.update(value=_format_queue_rows(items, selected_idx)),
+        up_upd,
+        down_upd,
+        remove_upd,
+        clear_upd,
+    )
+
+
+def handle_queue_clear():
+    """Clear all items from the processing queue and hide the queue panel."""
+    up_upd, down_upd, remove_upd, clear_upd = _queue_button_updates([], None)
+    return (
+        [],
+        None,
+        gr.update(visible=False),
+        gr.update(value=[]),
+        up_upd,
+        down_upd,
+        remove_upd,
+        clear_upd,
+    )
 
 
 def handle_batch_click(
@@ -1020,64 +1477,48 @@ def handle_batch_click(
     fonts_base_dir: Path,
     target_device: torch.device | None,
     progress=gr.Progress(track_tqdm=True),  # noqa: B008
-) -> tuple[list[str], str]:
-    """Callback for the 'Start Batch Translating' button click. Uses dataclasses."""
+):
+    """Callback for the 'Start Batch Translating' button click. Supports queued batches."""
     input_files = args[0]
     input_zip = args[1] if len(args) > 1 else None
+    raw_queue = args[2] if len(args) > 2 else []
+    queue_items = [dict(item) for item in (raw_queue or [])]
     progress(0, desc="Starting batch process...")
     cancellation_manager = cancellation.CancellationManager()
     cancellation.activate(cancellation_manager)
+
+    def _yield_state(
+        gallery: Any,
+        status_text: str,
+        *,
+        clear_uploads: bool = False,
+        show_queue: bool | None = None,
+    ):
+        visible = bool(queue_items) if show_queue is None else show_queue
+        return (
+            gallery,
+            _status_update(status_text),
+            [dict(item) for item in queue_items],
+            None,
+            gr.update(visible=visible),
+            gr.update(value=_format_queue_rows(queue_items, None)),
+            None if clear_uploads else gr.update(),
+            None if clear_uploads else gr.update(),
+        )
+
     try:
-        zip_file_path = None
-        path_list_file = None
-        if input_zip:
-            zip_path = Path(input_zip)
-            if zip_path.suffix.lower() == ".txt" and not input_files:
-                path_list_file = str(zip_path)
-            elif zip_path.suffix.lower() == ".txt":
-                # Merged with uploaded images, the list can't route results back
-                # into its original run, so its paths join the new batch instead.
-                expanded = [str(p) for p in read_image_paths_from_txt(zip_path)]
-                if not expanded:
-                    raise gr.Error(
-                        f"{ERROR_PREFIX}No existing image paths found in the path list file."
-                    )
-                if input_files and not isinstance(input_files, list):
-                    raise gr.Error(
-                        f"{ERROR_PREFIX}Invalid input format. Expected a list of files."
-                    )
-                input_files = list(input_files or []) + expanded
-            else:
-                try:
-                    zip_file_path = validate_zip_file(input_zip)
-                except (ValidationError, FileNotFoundError) as e:
-                    raise gr.Error(f"{ERROR_PREFIX}{e!s}") from e
+        try:
+            staged_jobs = _build_batch_jobs(input_files, input_zip)
+        except (ValidationError, FileNotFoundError) as e:
+            raise gr.Error(f"{ERROR_PREFIX}{e!s}") from e
 
-        if input_files and not isinstance(input_files, list):
-            raise gr.Error(
-                f"{ERROR_PREFIX}Invalid input format. Expected a list of files."
-            )
-
-        if not zip_file_path and not input_files and not path_list_file:
+        if not queue_items and not staged_jobs:
             raise gr.Error(
                 f"{ERROR_PREFIX}Please upload images, a folder, a ZIP/CBZ archive, "
                 "or a failed-paths .txt file."
             )
 
-        if path_list_file:
-            input_to_process = path_list_file
-        elif zip_file_path and input_files:
-            input_to_process = {
-                "zip": str(zip_file_path),
-                "files": input_files,
-            }
-        elif zip_file_path:
-            input_to_process = str(zip_file_path)
-        else:
-            input_to_process = input_files
-
-        ui_state = _build_ui_state_from_args(args[2:], is_batch=True)
-
+        ui_state = _build_ui_state_from_args(args[3:], is_batch=True)
         _validate_ui_state(ui_state)
 
         backend_config = map_ui_to_backend_config(
@@ -1087,62 +1528,226 @@ def handle_batch_click(
             is_batch=True,
         )
         selected_font_pack_name = ui_state.batch_font_pack
-
-        results = logic.process_batch_logic(
-            input_dir_or_files=input_to_process,
-            config=backend_config,
-            selected_font_pack_name=selected_font_pack_name,
-            models_dir=models_dir,
-            fonts_base_dir=fonts_base_dir,
-            gradio_progress=progress,
-            cancellation_manager=cancellation_manager,
-        )
-
-        output_path = results["output_path"]
-        gallery_images = []
-        if output_path.exists():
-            # Use rglob to recursively find all images when structure is preserved
-            processed_files = list(output_path.rglob("*.*"))
-            image_extensions = [".jpg", ".jpeg", ".png", ".webp"]
-            processed_files = [
-                f
-                for f in processed_files
-                if f.is_file()
-                and f.suffix.lower() in image_extensions
-                # failed/ holds untranslated copies of the failed pages
-                and f.relative_to(output_path).parts[0] != FAILED_DIRNAME
-            ]
-            processed_files.sort(
-                key=lambda f: natural_path_sort_key(f.relative_to(output_path))
-            )
-            gallery_images = [str(file_path) for file_path in processed_files]
-
-        # Re-get font path for success message (logic already validated it)
         font_dir_path = (
             fonts_base_dir / selected_font_pack_name
             if selected_font_pack_name
             else Path(".")
         )
 
-        status_msg = _format_batch_success_message(
-            results, backend_config, font_dir_path
+        # Single direct upload with an empty queue: keep original single-batch UX.
+        if not queue_items and len(staged_jobs) == 1:
+            results = logic.process_batch_logic(
+                input_dir_or_files=staged_jobs[0]["input"],
+                config=backend_config,
+                selected_font_pack_name=selected_font_pack_name,
+                models_dir=models_dir,
+                fonts_base_dir=fonts_base_dir,
+                gradio_progress=progress,
+                cancellation_manager=cancellation_manager,
+            )
+            gallery_images = _collect_gallery_images(results["output_path"])
+            status_msg = _format_batch_success_message(
+                results, backend_config, font_dir_path
+            )
+            progress(1.0, desc="Batch complete!")
+            yield _yield_state(gallery_images, status_msg, show_queue=False)
+            return
+
+        # Queue mode (existing queue items and/or multiple staged archives).
+        clear_uploads = bool(staged_jobs)
+        if staged_jobs:
+            queue_items.extend(staged_jobs)
+
+        runnable_indices = [
+            idx for idx, item in enumerate(queue_items) if item.get("state") != "done"
+        ]
+        if not runnable_indices:
+            raise gr.Error(
+                f"{ERROR_PREFIX}All queued batches have already finished. "
+                "Add new files or clear the queue."
+            )
+
+        total_runnable = len(runnable_indices)
+        queue_start_time = time.time()
+        run_records: list[dict[str, Any]] = []
+        last_gallery: list[str] | None = None
+        cancelled = False
+        cleared_once = False
+
+        for run_pos, queue_idx in enumerate(runnable_indices):
+            if cancellation_manager.is_cancelled():
+                cancelled = True
+                break
+
+            job = queue_items[queue_idx]
+            job["state"] = "running"
+            job["status"] = "Running"
+
+            live_lines = [
+                f"Running batch {run_pos + 1}/{total_runnable}: {job['label']}..."
+            ]
+            for prev in run_records:
+                if prev["state"] == "done":
+                    ok = prev["success_count"]
+                    tot = ok + prev["error_count"]
+                    live_lines.append(
+                        f"• {prev['label']}: Done ({ok}/{tot}) → {prev['output_path']}"
+                    )
+                elif prev["state"] == "failed":
+                    live_lines.append(f"• {prev['label']}: Failed ({prev['error']})")
+
+            yield _yield_state(
+                last_gallery,
+                "\n".join(live_lines),
+                clear_uploads=clear_uploads and not cleared_once,
+                show_queue=True,
+            )
+            cleared_once = True
+
+            if total_runnable > 1:
+
+                def _job_progress(
+                    val,
+                    desc="Processing...",
+                    _pos=run_pos,
+                ):
+                    clamped = max(0.0, min(1.0, float(val)))
+                    overall = (_pos + clamped) / total_runnable
+                    progress(
+                        overall,
+                        desc=f"[Batch {_pos + 1}/{total_runnable}] {desc}",
+                    )
+
+                job_progress = _job_progress
+            else:
+                job_progress = progress
+
+            try:
+                results = logic.process_batch_logic(
+                    input_dir_or_files=job["input"],
+                    config=copy.deepcopy(backend_config),
+                    selected_font_pack_name=selected_font_pack_name,
+                    models_dir=models_dir,
+                    fonts_base_dir=fonts_base_dir,
+                    gradio_progress=job_progress,
+                    cancellation_manager=cancellation_manager,
+                )
+            except CancellationError:
+                job["state"] = "cancelled"
+                job["status"] = "Cancelled"
+                run_records.append({"label": job["label"], "state": "cancelled"})
+                cancelled = True
+                break
+            except (
+                ValidationError,
+                FileNotFoundError,
+                ValueError,
+                logic.LogicError,
+            ) as e:
+                err_text = _clean_error_message(e).removeprefix(ERROR_PREFIX)
+                job["state"] = "failed"
+                job["status"] = "Failed"
+                run_records.append(
+                    {"label": job["label"], "state": "failed", "error": err_text}
+                )
+                continue
+            except Exception as e:
+                import traceback
+
+                traceback.print_exc()
+                err_text = f"An unexpected error occurred: {e!s}"
+                job["state"] = "failed"
+                job["status"] = "Failed"
+                run_records.append(
+                    {"label": job["label"], "state": "failed", "error": err_text}
+                )
+                continue
+
+            ok = results["success_count"]
+            err = results["error_count"]
+            tot = ok + err
+            output_path = results["output_path"]
+            job["output_name"] = output_path.name
+            job["state"] = "done"
+            job["status"] = (
+                f"Done ({ok}/{tot}, {err} failed)" if err > 0 else f"Done ({ok}/{tot})"
+            )
+
+            job_gallery = _collect_gallery_images(output_path)
+            if job_gallery or last_gallery is None:
+                last_gallery = job_gallery
+
+            run_records.append(
+                {
+                    "label": job["label"],
+                    "state": "done",
+                    "results": results,
+                    "success_count": ok,
+                    "error_count": err,
+                    "output_path": output_path,
+                    "processing_time": results["processing_time"],
+                    "failed_paths_file": results.get("failed_paths_file"),
+                    "glossary_path": results.get("glossary_path"),
+                }
+            )
+
+        total_time = time.time() - queue_start_time
+
+        if total_runnable == 1 and len(run_records) == 1:
+            rec = run_records[0]
+            if rec["state"] == "done":
+                status_msg = _format_batch_success_message(
+                    rec["results"], backend_config, font_dir_path
+                )
+                progress(1.0, desc="Batch complete!")
+            elif rec["state"] == "cancelled":
+                status_msg = "Batch process cancelled by user."
+                progress(1.0, desc="Cancelled")
+            else:
+                status_msg = _clean_error_message(rec["error"])
+                gr.Warning(status_msg)
+                progress(1.0, desc="Error occurred")
+        else:
+            status_msg = _format_batch_queue_summary(
+                run_records,
+                total_runnable,
+                backend_config,
+                font_dir_path,
+                cancelled=cancelled,
+                total_time=total_time,
+            )
+            failed_count = sum(1 for r in run_records if r["state"] == "failed")
+            if cancelled:
+                progress(1.0, desc="Cancelled")
+            elif failed_count:
+                gr.Warning(
+                    f"{failed_count} of {total_runnable} queued batch(es) failed. "
+                    "See Status for details."
+                )
+                progress(1.0, desc="Batch queue finished with errors")
+            else:
+                progress(1.0, desc="Batch queue complete!")
+
+        yield _yield_state(
+            last_gallery,
+            status_msg,
+            clear_uploads=clear_uploads and not cleared_once,
+            show_queue=True,
         )
-        progress(1.0, desc="Batch complete!")
-        return gallery_images, _status_update(status_msg)
 
     except gr.Error as e:
         progress(1.0, desc="Error occurred")
         cleaned = _clean_error_message(e)
         gr.Warning(cleaned)
-        return None, _status_update(cleaned)
+        yield _yield_state(None, cleaned)
     except CancellationError:
         progress(1.0, desc="Cancelled")
-        return None, _status_update("Batch process cancelled by user.")
+        yield _yield_state(None, "Batch process cancelled by user.")
     except (ValidationError, FileNotFoundError, ValueError, logic.LogicError) as e:
         progress(1.0, desc="Error occurred")
         cleaned = _clean_error_message(e)
         gr.Warning(cleaned)
-        return None, _status_update(cleaned)
+        yield _yield_state(None, cleaned)
     except Exception as e:
         progress(1.0, desc="Error occurred")
         import traceback
@@ -1152,7 +1757,7 @@ def handle_batch_click(
             f"An unexpected error occurred during batch processing: {e!s}"
         )
         gr.Warning(cleaned)
-        return None, _status_update(cleaned)
+        yield _yield_state(None, cleaned)
 
 
 def handle_save_config_click(*args: Any) -> str:
@@ -2107,9 +2712,17 @@ def handle_app_load(
 
 
 def update_process_buttons(
-    processing: bool, button_text_processing: str, button_text_idle: str
+    queue_items: list[dict[str, Any]] | None = None,
+    selected_idx: int | None = None,
+    *,
+    processing: bool,
+    button_text_processing: str,
+    button_text_idle: str,
 ):
-    """Toggle visibility and interactivity of processing buttons."""
+    """Toggle visibility and interactivity of processing and queue buttons."""
+    up_upd, down_upd, remove_upd, clear_upd = _queue_button_updates(
+        queue_items or [], selected_idx, processing=processing
+    )
     return (
         gr.update(
             interactive=not processing,
@@ -2121,6 +2734,11 @@ def update_process_buttons(
         gr.update(interactive=not processing),
         gr.update(visible=not processing),
         gr.update(visible=processing),
+        gr.update(interactive=not processing),  # Add to Queue button
+        up_upd,
+        down_upd,
+        remove_upd,
+        clear_upd,
     )
 
 

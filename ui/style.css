@@ -175,7 +175,241 @@
     overflow-y: auto !important;
 }
 
+#batch_output_gallery .progress-level-inner {
+    max-width: 90%;
+    padding: 0 12px;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
 ul.options {
     max-height: 400px !important;
     overflow-y: auto !important;
+}
+
+/* Batch Processing Queue card */
+#batch_queue_group {
+    background: var(--block-background-fill);
+    border: 1px solid var(--block-border-color);
+    border-radius: var(--block-radius);
+    padding: 10px 12px 12px;
+    gap: 10px;
+}
+
+#batch_queue_table {
+    border: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    overflow: visible !important;
+}
+
+#batch_queue_table .header-row {
+    margin-bottom: 6px;
+    padding: 0;
+    min-height: 0;
+}
+
+#batch_queue_table .header-row .label {
+    padding: 0;
+}
+
+#batch_queue_table .header-row .label p {
+    margin: 0;
+    font-size: var(--block-label-text-size);
+    font-weight: var(--block-label-text-weight);
+    color: var(--block-label-text-color);
+}
+
+#batch_queue_table .toolbar,
+#batch_queue_table .cell-menu-button,
+#batch_queue_table .selection-button {
+    display: none !important;
+}
+
+#batch_queue_table .body-cell.cell-selected,
+#batch_queue_table .body-cell:focus,
+#batch_queue_table .body-cell:focus-visible,
+#batch_queue_table .header-cell.focus,
+#batch_queue_table .header-cell:focus,
+#batch_queue_table .header-cell:focus-visible {
+    box-shadow: none !important;
+    outline: none !important;
+    animation: none !important;
+}
+
+#batch_queue_table .table-wrap > .upload-container {
+    border: 1px solid var(--border-color-primary);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--background-fill-primary);
+}
+
+#batch_queue_table .virtual-table-viewport {
+    overflow-x: hidden !important;
+}
+
+#batch_queue_table .header-table,
+#batch_queue_table .virtual-row {
+    font-family: var(--font) !important;
+}
+
+#batch_queue_table .header-table {
+    width: 100% !important;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+#batch_queue_table .header-table th,
+#batch_queue_table .header-table th.header-cell {
+    background: var(--background-fill-secondary) !important;
+    border-left: none !important;
+    border-right: none !important;
+    border-top: none !important;
+    border-bottom: 1px solid var(--border-color-primary) !important;
+    padding: 6px 10px !important;
+    font-size: 0.78rem !important;
+    font-weight: 600 !important;
+    color: var(--body-text-color-subdued) !important;
+}
+
+#batch_queue_table .header-table th .cell-wrap {
+    padding: 0 !important;
+}
+
+#batch_queue_table .virtual-row {
+    align-items: center !important;
+    border-bottom: 1px solid var(--border-color-primary);
+    transition: background-color 0.12s ease;
+    cursor: pointer;
+    user-select: none;
+}
+
+#batch_queue_table .virtual-row:last-child {
+    border-bottom: none;
+}
+
+#batch_queue_table .virtual-row [role="gridcell"] {
+    border: none !important;
+    padding: 4px 10px !important;
+    font-size: 0.875rem;
+    cursor: pointer !important;
+    box-shadow: none !important;
+    outline: none !important;
+}
+
+#batch_queue_table .virtual-row [role="gridcell"] *,
+#batch_queue_table .virtual-row [role="gridcell"] span {
+    cursor: pointer !important;
+}
+
+#batch_queue_table .virtual-row .cell-wrap {
+    padding: 0 !important;
+}
+
+#batch_queue_table .virtual-row:hover {
+    background: var(--background-fill-secondary-hover) !important;
+}
+
+#batch_queue_table .virtual-row:has(.queue-idx-selected) {
+    background: color-mix(in srgb, var(--color-accent) 12%, transparent) !important;
+    box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
+#batch_queue_table .virtual-row:has(.queue-idx-selected):hover {
+    background: color-mix(in srgb, var(--color-accent) 16%, transparent) !important;
+}
+
+#batch_queue_table .queue-idx {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--body-text-color-subdued);
+    white-space: nowrap;
+}
+
+#batch_queue_table .queue-idx-selected {
+    color: var(--color-accent);
+}
+
+#batch_queue_table .queue-status {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+#batch_queue_table .queue-status-pending {
+    background: var(--neutral-200);
+    color: var(--neutral-700);
+}
+
+.dark #batch_queue_table .queue-status-pending {
+    background: var(--neutral-700);
+    color: var(--neutral-200);
+}
+
+#batch_queue_table .queue-status-running {
+    background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+    color: var(--color-accent);
+}
+
+#batch_queue_table .queue-status-done {
+    background: rgba(22, 163, 74, 0.14);
+    color: #15803d;
+}
+
+.dark #batch_queue_table .queue-status-done {
+    background: rgba(34, 197, 94, 0.2);
+    color: #4ade80;
+}
+
+#batch_queue_table .queue-status-warn {
+    background: rgba(217, 119, 6, 0.15);
+    color: #b45309;
+}
+
+.dark #batch_queue_table .queue-status-warn {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fbbf24;
+}
+
+#batch_queue_table .queue-status-failed {
+    background: rgba(220, 38, 38, 0.14);
+    color: #b91c1c;
+}
+
+.dark #batch_queue_table .queue-status-failed {
+    background: rgba(239, 68, 68, 0.22);
+    color: #f87171;
+}
+
+#batch_queue_table .queue-status-cancelled {
+    background: rgba(100, 116, 139, 0.16);
+    color: #475569;
+}
+
+.dark #batch_queue_table .queue-status-cancelled {
+    background: rgba(148, 163, 184, 0.2);
+    color: #cbd5e1;
+}
+
+#batch_queue_actions {
+    gap: 8px !important;
+    flex-wrap: nowrap !important;
+}
+
+#batch_queue_actions button {
+    font-weight: 600;
+}
+
+#batch_queue_actions .queue-danger-btn:not(:disabled):hover {
+    color: #dc2626 !important;
+    border-color: rgba(220, 38, 38, 0.4) !important;
+}
+
+.dark #batch_queue_actions .queue-danger-btn:not(:disabled):hover {
+    color: #f87171 !important;
+    border-color: rgba(248, 113, 113, 0.4) !important;
 }

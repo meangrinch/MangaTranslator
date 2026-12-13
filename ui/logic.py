@@ -11,7 +11,11 @@ from PIL import Image
 from core.config import MangaTranslatorConfig, RenderingConfig
 from core.pipeline import batch_translate_images, translate_and_render
 from core.validation import validate_batch_input_path, validate_core_inputs
-from utils.archive import ARCHIVE_SUFFIXES, safe_extract_zip
+from utils.archive import (
+    ARCHIVE_SUFFIXES,
+    resolve_batch_output_dir,
+    safe_extract_zip,
+)
 from utils.exceptions import (
     CancellationError,
     CleaningError,
@@ -323,7 +327,7 @@ def process_batch_logic(
     config.rendering.font_dir = str(font_dir_path)
 
     timestamp = time.strftime("%Y%m%d_%H%M%S")
-    batch_output_path = output_base_dir / timestamp
+    batch_output_path = None
 
     def _batch_progress_callback(value, desc="Processing..."):
         if gradio_progress is not None:
@@ -360,6 +364,9 @@ def process_batch_logic(
             if not zip_path.exists():
                 raise FileNotFoundError(f"ZIP file '{zip_path_str}' does not exist.")
             glossary_name = zip_path.stem
+            batch_output_path = resolve_batch_output_dir(
+                output_base_dir, zip_path.stem, timestamp=timestamp
+            )
 
             extracted_path, zip_temp_dir_obj = extract_zip_to_temp(zip_path)
 
@@ -432,6 +439,9 @@ def process_batch_logic(
                 process_dir = extracted_path
                 preserve_structure = True
                 glossary_name = input_path.stem
+                batch_output_path = resolve_batch_output_dir(
+                    output_base_dir, input_path.stem, timestamp=timestamp
+                )
             elif input_path.is_file() and input_path.suffix.lower() == ".txt":
                 temp_dir_path_obj = tempfile.TemporaryDirectory()
                 temp_dir_path = Path(temp_dir_path_obj.name)
@@ -453,6 +463,11 @@ def process_batch_logic(
 
         if not process_dir:
             raise LogicError("Could not determine processing directory.")
+
+        if batch_output_path is None:
+            batch_output_path = resolve_batch_output_dir(
+                output_base_dir, timestamp=timestamp
+            )
 
         results = batch_translate_images(
             input_dir=process_dir,

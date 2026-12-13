@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import gradio as gr
 import pytest
@@ -48,7 +49,7 @@ def test_positional_ui_wiring_matches_the_callbacks(app, tmp_path):
 
     settings_count = _unpacked_count(callbacks._build_ui_state_from_args, (), False)
     assert len(events["handle_translate_click"].inputs) == 1 + settings_count
-    assert len(events["handle_batch_click"].inputs) == 2 + settings_count
+    assert len(events["handle_batch_click"].inputs) == 3 + settings_count
     assert len(events["handle_save_config_click"].inputs) == _unpacked_count(
         callbacks.handle_save_config_click
     )
@@ -237,7 +238,7 @@ def test_reading_direction_wired_independently_for_translate_and_batch(app):
     assert translator_rd is not batch_rd
     assert (
         events["handle_translate_click"].inputs[1:]
-        == events["handle_batch_click"].inputs[2:]
+        == events["handle_batch_click"].inputs[3:]
     )
 
     overrides = {translator_rd: "ltr", batch_rd: "rtl"}
@@ -572,3 +573,349 @@ def test_cli_service_tier_flag_wires_into_translation_config(monkeypatch, tmp_pa
         cli_main.main()
 
     assert captured == ["standard", "flex", "priority"]
+
+
+def test_batch_queue_add_reorder_remove_clear_and_natural_sort(tmp_path):
+    from types import SimpleNamespace
+    from zipfile import ZipFile
+
+    ch10 = tmp_path / "Ch10.cbz"
+    ch2 = tmp_path / "Ch2.cbz"
+    for p in (ch10, ch2):
+        with ZipFile(p, "w") as zf:
+            zf.writestr("001.png", b"x")
+
+    # Adding multiple archives sorts them naturally and clears uploaders
+    (
+        queue_state,
+        selected_idx,
+        group_upd,
+        table_upd,
+        up_upd,
+        down_upd,
+        remove_upd,
+        clear_upd,
+        files_upd,
+        zip_upd,
+    ) = callbacks.handle_add_to_queue(None, [str(ch10), str(ch2)], [], None)
+
+    assert [item["label"] for item in queue_state] == ["Ch2.cbz", "Ch10.cbz"]
+    assert [item["output_name"] for item in queue_state] == ["Ch2", "Ch10"]
+    assert selected_idx is None
+    assert group_upd["visible"] is True
+    assert len(table_upd["value"]) == 2
+    assert up_upd["interactive"] is False
+    assert down_upd["interactive"] is False
+    assert remove_upd["interactive"] is False
+    assert clear_upd["interactive"] is True
+    assert files_upd is None and zip_upd is None
+
+    # Select row 1 ("Ch10.cbz") and move it up to row 0
+    selected_idx, table_upd, up_upd, down_upd, remove_upd = (
+        callbacks.handle_queue_select(queue_state, SimpleNamespace(index=(1, 0)))
+    )
+    assert selected_idx == 1
+    assert up_upd["interactive"] is True
+    assert down_upd["interactive"] is False
+    assert remove_upd["interactive"] is True
+
+    queue_state, selected_idx, table_upd, up_upd, down_upd, remove_upd = (
+        callbacks.handle_queue_move(queue_state, selected_idx, -1)
+    )
+    assert [item["label"] for item in queue_state] == ["Ch10.cbz", "Ch2.cbz"]
+    assert selected_idx == 0
+    assert up_upd["interactive"] is False
+    assert down_upd["interactive"] is True
+
+    # Remove row 0
+    (
+        queue_state,
+        selected_idx,
+        group_upd,
+        table_upd,
+        up_upd,
+        down_upd,
+        remove_upd,
+        clear_upd,
+    ) = callbacks.handle_queue_remove(queue_state, selected_idx)
+    assert [item["label"] for item in queue_state] == ["Ch2.cbz"]
+    assert selected_idx == 0
+    assert group_upd["visible"] is True
+
+    # Clear hides queue
+    (
+        queue_state,
+        selected_idx,
+        group_upd,
+        table_upd,
+        up_upd,
+        down_upd,
+        remove_upd,
+        clear_upd,
+    ) = callbacks.handle_queue_clear()
+    assert queue_state == []
+    assert selected_idx is None
+    assert group_upd["visible"] is False
+
+
+def test_batch_queue_runs_sequentially_and_isolates_job_errors(
+    app, tmp_path, monkeypatch
+):
+    from zipfile import ZipFile
+
+    from ui import logic
+
+    ch1 = tmp_path / "Ch1.cbz"
+    ch2 = tmp_path / "Ch2.cbz"
+    ch3 = tmp_path / "Ch3.cbz"
+    for p in (ch1, ch2, ch3):
+        with ZipFile(p, "w") as zf:
+            zf.writestr("001.png", b"x")
+
+    events = _events_by_name(app)
+    shared_args = tuple(
+        getattr(c, "value", None) for c in events["handle_batch_click"].inputs[3:]
+    )
+
+    queue_state = callbacks.handle_add_to_queue(None, [str(ch1), str(ch2)], [], None)[0]
+
+    monkeypatch.setattr(callbacks, "_validate_ui_state", lambda _s: None)
+    monkeypatch.setattr(
+        callbacks, "validate_core_inputs", lambda **_: tmp_path, raising=False
+    )
+
+    seen: list[str] = []
+
+    def fake_process_batch(input_dir_or_files, **_):
+        name = Path(input_dir_or_files).stem
+        seen.append(name)
+        if name == "Ch2":
+            raise logic.LogicError("corrupt archive")
+        out_dir = tmp_path / "output" / name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_img = out_dir / "001.png"
+        out_img.write_bytes(b"img")
+        return {
+            "success_count": 1,
+            "error_count": 0,
+            "errors": {},
+            "output_path": out_dir,
+            "processing_time": 1.2,
+        }
+
+    monkeypatch.setattr(logic, "process_batch_logic", fake_process_batch)
+
+    # Also pass ch3 as an unstaged upload alongside the 2 queued jobs
+    progress_descs: list[str] = []
+
+    def fake_progress(val, desc=""):
+        progress_descs.append(desc)
+
+    def fake_process_batch_with_progress(input_dir_or_files, gradio_progress=None, **_):
+        if gradio_progress:
+            gradio_progress(0.5, desc="Processing image 1/1: page.jpg")
+        return fake_process_batch(input_dir_or_files)
+
+    monkeypatch.setattr(logic, "process_batch_logic", fake_process_batch_with_progress)
+
+    updates = list(
+        callbacks.handle_batch_click(
+            None,
+            [str(ch3)],
+            queue_state,
+            *shared_args,
+            models_dir=tmp_path,
+            fonts_base_dir=tmp_path,
+            target_device=torch.device("cpu"),
+            progress=fake_progress,
+        )
+    )
+    assert seen == ["Ch1", "Ch2", "Ch3"]
+    assert updates[0][6] is None and updates[0][7] is None
+    assert "[Batch 1/3] Processing image 1/1: page.jpg" in progress_descs
+    assert [
+        getattr(c, "elem_id", None)
+        for c in events["handle_batch_click"].show_progress_on
+    ] == ["batch_output_gallery"]
+    final = updates[-1]
+    gallery, status_upd, final_queue, _, group_upd, _, files_upd, zip_upd = final
+    assert gallery == [str(tmp_path / "output" / "Ch3" / "001.png")]
+    assert [item["state"] for item in final_queue] == ["done", "failed", "done"]
+    assert group_upd["visible"] is True
+    assert files_upd == gr.update() and zip_upd == gr.update()
+    status_text = status_upd["value"]
+    assert "Ch1.cbz" in status_text
+    assert "Ch2.cbz" in status_text
+    assert "corrupt archive" in status_text
+    assert "Ch3.cbz" in status_text
+    for expected_field in (
+        "• Outside Text Detection:",
+        "• Provider:",
+        "• Model:",
+        "• Source Language:",
+        "• Target Language:",
+        "• Reading Direction:",
+        "• Translation Mode:",
+        "• Resize Method:",
+        "• Font Pack:",
+        "• Output Format:",
+    ):
+        assert expected_field in status_text
+
+
+def test_batch_queue_cancellation_stops_remaining_jobs(app, tmp_path, monkeypatch):
+    from zipfile import ZipFile
+
+    from ui import logic
+    from utils.exceptions import CancellationError
+
+    ch1 = tmp_path / "Ch1.cbz"
+    ch2 = tmp_path / "Ch2.cbz"
+    ch3 = tmp_path / "Ch3.cbz"
+    for p in (ch1, ch2, ch3):
+        with ZipFile(p, "w") as zf:
+            zf.writestr("001.png", b"x")
+
+    events = _events_by_name(app)
+    shared_args = tuple(
+        getattr(c, "value", None) for c in events["handle_batch_click"].inputs[3:]
+    )
+    queue_state = callbacks.handle_add_to_queue(
+        None, [str(ch1), str(ch2), str(ch3)], [], None
+    )[0]
+
+    monkeypatch.setattr(callbacks, "_validate_ui_state", lambda _s: None)
+
+    seen: list[str] = []
+
+    def fake_process_batch(input_dir_or_files, **_):
+        name = Path(input_dir_or_files).stem
+        seen.append(name)
+        if name == "Ch2":
+            raise CancellationError("cancelled")
+        out_dir = tmp_path / "output" / name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return {
+            "success_count": 1,
+            "error_count": 0,
+            "errors": {},
+            "output_path": out_dir,
+            "processing_time": 0.5,
+        }
+
+    monkeypatch.setattr(logic, "process_batch_logic", fake_process_batch)
+
+    updates = list(
+        callbacks.handle_batch_click(
+            None,
+            None,
+            queue_state,
+            *shared_args,
+            models_dir=tmp_path,
+            fonts_base_dir=tmp_path,
+            target_device=torch.device("cpu"),
+            progress=lambda *a, **kw: None,
+        )
+    )
+    assert seen == ["Ch1", "Ch2"]
+    final_queue = updates[-1][2]
+    assert [item["state"] for item in final_queue] == ["done", "cancelled", "pending"]
+    assert "cancelled" in updates[-1][1]["value"].lower()
+
+    # Re-running the queue skips the already-done Ch1 and runs Ch2 + Ch3
+    seen.clear()
+
+    def fake_resume(input_dir_or_files, **_):
+        name = Path(input_dir_or_files).stem
+        seen.append(name)
+        out_dir = tmp_path / "output" / name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return {
+            "success_count": 1,
+            "error_count": 0,
+            "errors": {},
+            "output_path": out_dir,
+            "processing_time": 0.5,
+        }
+
+    monkeypatch.setattr(logic, "process_batch_logic", fake_resume)
+    resumed = list(
+        callbacks.handle_batch_click(
+            None,
+            None,
+            final_queue,
+            *shared_args,
+            models_dir=tmp_path,
+            fonts_base_dir=tmp_path,
+            target_device=torch.device("cpu"),
+            progress=lambda *a, **kw: None,
+        )
+    )
+    assert seen == ["Ch2", "Ch3"]
+    assert [item["state"] for item in resumed[-1][2]] == ["done", "done", "done"]
+
+
+def test_single_direct_batch_keeps_queue_hidden_and_keeps_upload_slot(
+    app, tmp_path, monkeypatch
+):
+    from zipfile import ZipFile
+
+    from ui import logic
+
+    ch1 = tmp_path / "Solo.cbz"
+    with ZipFile(ch1, "w") as zf:
+        zf.writestr("001.png", b"x")
+
+    events = _events_by_name(app)
+    shared_args = tuple(
+        getattr(c, "value", None) for c in events["handle_batch_click"].inputs[3:]
+    )
+    monkeypatch.setattr(callbacks, "_validate_ui_state", lambda _s: None)
+
+    out_dir = tmp_path / "output" / "Solo"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(
+        logic,
+        "process_batch_logic",
+        lambda **_: {
+            "success_count": 1,
+            "error_count": 0,
+            "errors": {},
+            "output_path": out_dir,
+            "processing_time": 0.4,
+        },
+    )
+
+    updates = list(
+        callbacks.handle_batch_click(
+            None,
+            [str(ch1)],
+            [],
+            *shared_args,
+            models_dir=tmp_path,
+            fonts_base_dir=tmp_path,
+            target_device=torch.device("cpu"),
+            progress=lambda *a, **kw: None,
+        )
+    )
+    assert len(updates) == 1
+    _, status_upd, final_queue, _, group_upd, _, files_upd, zip_upd = updates[0]
+    assert final_queue == []
+    assert group_upd["visible"] is False
+    assert files_upd == gr.update() and zip_upd == gr.update()
+    assert str(out_dir) in status_upd["value"]
+
+
+def test_zip_or_failed_paths_upload_keeps_archives_when_rejecting_empty_txt(tmp_path):
+    empty_txt = tmp_path / "empty.txt"
+    empty_txt.write_text("# header only\n", encoding="utf-8")
+    archive = tmp_path / "Ch1.cbz"
+    archive.write_bytes(b"PK")
+
+    _, zip_upd = callbacks.handle_zip_or_failed_paths_upload(
+        [str(archive), str(empty_txt)]
+    )
+    assert zip_upd["value"] == [str(archive)]
+
+    _, single_upd = callbacks.handle_zip_or_failed_paths_upload(str(empty_txt))
+    assert single_upd["value"] is None
