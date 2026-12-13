@@ -168,8 +168,8 @@ def test_join_ocr_lines_adds_spaces_only_outside_cjk(text, expected):
 @pytest.mark.parametrize(
     ("provider", "model", "expected"),
     [
-        ("Google", "gemini-4-argon", True),
-        ("OpenRouter", "google/gemini-4-argon", False),
+        ("Google", "gemini-4-carbon", True),
+        ("OpenRouter", "google/gemini-4-carbon", False),
     ],
 )
 def test_code_execution_only_reaches_gemini_on_google(provider, model, expected):

@@ -274,7 +274,7 @@ def test_nearest_effort_rejects_unrecognized_effort_string():
     ("model", "expected"),
     [
         ("gemini-4-neon", True),
-        ("gemini-4-argon", True),
+        ("gemini-4-carbon", True),
         ("gemini-3.8-flash", True),
         ("gemini-2.5-flash-lite", True),
         ("gemma-4-31b-it", False),
@@ -308,13 +308,13 @@ def test_openai_service_tiers(model, expected):
 @pytest.mark.parametrize(
     ("provider", "model", "expected"),
     [
-        ("Google", "gemini-4-argon", ("standard", "flex", "priority")),
+        ("Google", "gemini-4-carbon", ("standard", "flex", "priority")),
         ("Google", "gemma-4-31b-it", ()),
         ("OpenAI", "gpt-6.3-astra", ("standard", "priority")),
         ("OpenAI", "gpt-6.2-sol", ("standard", "priority")),
         ("OpenAI", "gpt-6.1-sol", ("standard", "flex", "priority")),
         ("Anthropic", "claude-opus-5", ()),
-        ("OpenRouter", "google/gemini-4-argon", ()),
+        ("OpenRouter", "google/gemini-4-carbon", ()),
     ],
 )
 def test_service_tiers_for_model(provider, model, expected):

@@ -260,7 +260,7 @@ def main():
         "--model-name",
         type=str,
         default=None,
-        help="Model name for the selected provider (e.g., 'gemini-4-argon'). "
+        help="Model name for the selected provider (e.g., 'gemini-4-carbon'). "
         "If not provided, a default will be attempted based on the provider.",
     )
     parser.add_argument(

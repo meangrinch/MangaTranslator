@@ -98,7 +98,7 @@ class TranslationConfig:
     openrouter_api_key: str = ""
     openai_compatible_url: str = "http://localhost:8080/v1"
     openai_compatible_api_key: str | None = ""
-    model_name: str = "gemini-4-argon"
+    model_name: str = "gemini-4-neon"
     temperature: float = float(_DEFAULT_SAMPLING["temperature"])
     top_p: float = float(_DEFAULT_SAMPLING["top_p"])
     top_k: int = int(_DEFAULT_SAMPLING["top_k"])

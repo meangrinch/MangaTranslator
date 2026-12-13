@@ -1282,7 +1282,7 @@ def is_gemma_model(model_name: str | None) -> bool:
 
 
 def is_gemini_4_model(model_name: str | None) -> bool:
-    """Check if a model is any Gemini 4 variant (e.g., gemini-4-argon, gemini-4-hydrogen, gemini-4-neon)."""
+    """Check if a model is any Gemini 4 variant (e.g., gemini-4-carbon, gemini-4-hydrogen, gemini-4-neon)."""
     if not model_name:
         return False
     return "gemini-4" in model_name.lower()

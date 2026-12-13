@@ -10,7 +10,7 @@ from core.services.translation import _build_generation_config
         # The CLI has no "auto", so any effort but "none" turns adaptive thinking on
         ("Anthropic", "claude-opus-4-6", "high", "thinking_type", "adaptive"),
         ("Anthropic", "claude-opus-4-6", "none", "thinking_type", None),
-        ("Google", "gemini-4-argon", "minimal", "thinkingLevel", "low"),
+        ("Google", "gemini-4-carbon", "minimal", "thinkingLevel", "low"),
         ("Google", "gemini-2.5-flash-lite", "none", "thinkingBudget", 0),
         ("OpenAI", "gpt-6.2-sol", "none", "reasoning_effort", "low"),
         ("OpenAI", "gpt-6.3-astra", "none", "reasoning_effort", "low"),
@@ -19,7 +19,7 @@ from core.services.translation import _build_generation_config
         # OpenRouter maps efforts itself, so they go out as given
         (
             "OpenRouter",
-            "google/gemini-4-argon",
+            "google/gemini-4-carbon",
             "minimal",
             "reasoning_effort",
             "minimal",
@@ -72,7 +72,7 @@ def test_claude_effort_becomes_one_the_model_accepts(provider, model, effort, ex
 @pytest.mark.parametrize(
     ("provider", "model", "key", "expected"),
     [
-        ("Google", "gemini-4-argon", "thinkingLevel", "medium"),
+        ("Google", "gemini-4-carbon", "thinkingLevel", "medium"),
         ("Google", "gemini-4-hydrogen", "thinkingLevel", "high"),
         ("OpenAI", "gpt-6.2-sol", "reasoning_effort", "medium"),
         ("OpenAI", "gpt-6.2-sol-pro", "reasoning_mode", "pro"),
@@ -124,9 +124,9 @@ def test_glm54_keeps_thinking_enabled_even_when_effort_is_none():
 @pytest.mark.parametrize(
     ("provider", "model", "service_tier", "expected_sent"),
     [
-        ("Google", "gemini-4-argon", "flex", "flex"),
-        ("Google", "gemini-4-argon", "priority", "priority"),
-        ("Google", "gemini-4-argon", "standard", None),
+        ("Google", "gemini-4-carbon", "flex", "flex"),
+        ("Google", "gemini-4-carbon", "priority", "priority"),
+        ("Google", "gemini-4-carbon", "standard", None),
         ("Google", "gemma-4-31b-it", "flex", None),
         ("OpenAI", "gpt-6.1-sol", "flex", "flex"),
         ("OpenAI", "gpt-6.2-sol", "flex", None),

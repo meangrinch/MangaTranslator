@@ -500,7 +500,7 @@ def test_service_tier_radio_visibility_choices_and_fallback(app):
     assert isinstance(service_tier_radio, gr.Radio)
 
     google_upd = callbacks.handle_model_change(
-        "Google", "gemini-4-argon", 0.1, True, "flex"
+        "Google", "gemini-4-carbon", 0.1, True, "flex"
     )[-1]
     assert google_upd["visible"] is True
     assert google_upd["choices"] == ["standard", "flex", "priority"]

@@ -384,7 +384,7 @@ def test_gemini_resumes_response_capped_per_request(post):
         hop("lo", finishReason="STOP"),
     ]
     text = call_gemini_endpoint(
-        "key", "gemini-4-argon", [{"text": "go"}], {"maxOutputTokens": 63488}
+        "key", "gemini-4-carbon", [{"text": "go"}], {"maxOutputTokens": 63488}
     )
     assert text == "1: Hello"
     assert post.queue == []
@@ -608,7 +608,7 @@ def test_gemini_thought_only_response_returns_empty_not_thoughts(post):
             }
         ]
     }
-    assert call_gemini_endpoint("key", "gemini-4-argon", [{"text": "go"}], {}) == ""
+    assert call_gemini_endpoint("key", "gemini-4-carbon", [{"text": "go"}], {}) == ""
 
 
 def test_mimo_and_zai_reject_images_for_non_vision_models(post):
@@ -681,7 +681,7 @@ def test_openrouter_caches_metadata_failure_and_keeps_explicit_reasoning_effort(
 
     call_openrouter_endpoint(
         "key",
-        "google/gemini-4-argon",
+        "google/gemini-4-carbon",
         [{"text": "go"}],
         {"reasoning_effort": "high"},
     )
@@ -691,7 +691,7 @@ def test_openrouter_caches_metadata_failure_and_keeps_explicit_reasoning_effort(
     # Second call should not stall retrying the failed metadata fetch
     call_openrouter_endpoint(
         "key",
-        "google/gemini-4-argon",
+        "google/gemini-4-carbon",
         [{"text": "go"}],
         {"reasoning_effort": "high"},
     )
@@ -713,7 +713,7 @@ def test_gemini_service_tier_payload_and_timeout(
     post.body = {"candidates": [{"content": {"parts": [{"text": "1: Hello"}]}}]}
     result = call_gemini_endpoint(
         "key",
-        "gemini-4-argon",
+        "gemini-4-carbon",
         [{"text": "go"}],
         {"maxOutputTokens": 4096},
         service_tier=service_tier,
@@ -728,7 +728,7 @@ def test_gemini_flex_honors_explicit_timeout(post):
     post.body = {"candidates": [{"content": {"parts": [{"text": "1: Hello"}]}}]}
     call_gemini_endpoint(
         "key",
-        "gemini-4-argon",
+        "gemini-4-carbon",
         [{"text": "go"}],
         {},
         timeout=120,
