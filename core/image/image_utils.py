@@ -53,6 +53,25 @@ def cv2_to_pil(cv2_image):
     return Image.fromarray(cv2_image)
 
 
+def encode_png(image: Image.Image, level: int) -> bytes:
+    """Encode both saved pages and previews with the same alpha optimization."""
+    buffer = io.BytesIO()
+    # oxipng recompresses the data anyway, so a slower Pillow level gains nothing
+    image.save(buffer, format="PNG", compress_level=1)
+    try:
+        return oxipng.optimize_from_memory(
+            buffer.getvalue(), level=level, optimize_alpha=True
+        )
+    except oxipng.PngError as e:
+        log_message(
+            f"oxipng optimization failed: {e}. Falling back to Pillow save.",
+            always_print=True,
+        )
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG", compress_level=level, optimize=True)
+        return buffer.getvalue()
+
+
 def save_image_with_compression(
     image, output_path, jpeg_quality=95, png_compression=2, verbose=False
 ):
@@ -135,29 +154,7 @@ def save_image_with_compression(
         os.makedirs(output_path.parent, exist_ok=True)
 
         if output_format == "PNG":
-            buffer = io.BytesIO()
-            # oxipng recompresses the data anyway, so a slower Pillow level gains nothing
-            image.save(buffer, format="PNG", compress_level=1)
-            png_data = buffer.getvalue()
-
-            try:
-                optimized_data = oxipng.optimize_from_memory(
-                    png_data, level=oxipng_level, optimize_alpha=True
-                )
-                with open(output_path, "wb") as f:
-                    f.write(optimized_data)
-            except oxipng.PngError as e:
-                log_message(
-                    f"oxipng optimization failed: {e}. Falling back to Pillow save.",
-                    verbose=verbose,
-                    always_print=True,
-                )
-                image.save(
-                    str(output_path),
-                    format="PNG",
-                    compress_level=max(0, min(png_compression, 6)),
-                    optimize=True,
-                )
+            output_path.write_bytes(encode_png(image, oxipng_level))
         else:
             image.save(str(output_path), format=output_format, **save_options)
         return True

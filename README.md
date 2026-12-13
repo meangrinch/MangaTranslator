@@ -71,6 +71,12 @@ One-click app that translates manga, manhwa, manhua, and comics using ML models.
 > [!TIP]
 > You can enable `Cleaning-only Mode` by navigating to Config → Other in the Web UI, or pass `--cleaning-only` in the CLI, to remove text without translating (e.g., for manual scanlation).
 
+### Optional watermark
+
+Open **Config → Watermark** and turn on **Enable watermark**. Choose text or a logo, then select **Upload** for a sample page or **Last result** for the most recent output. The live preview uses the same renderer as the saved file.
+
+Use **Save preset** to keep a named preset in this browser. **Export JSON** includes the logo and lets you reuse the preset in another browser or the [CLI](docs/CLI.md#watermarks). See [Watermark settings](docs/CONFIGURATION.md#watermark) for placement, scaling and storage.
+
 ---
 
 ## Features
@@ -83,6 +89,7 @@ One-click app that translates manga, manhwa, manhua, and comics using ML models.
 - **Translation**: OCR and translation supporting 60+ languages (cloud API or local LLM)
 - **Rendering**: Custom text rendering with alignment, word wrap, and custom font packs
 - **Upscaling**: Text region and full-page artwork upscaling (2x-AnimeSharpV4)
+- **Watermark**: Optional text or transparent logo applied after final upscaling
 - **Configuration**: Flexible controls to adapt to diverse page layouts and fine-tune output quality
 
 ---

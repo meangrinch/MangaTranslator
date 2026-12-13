@@ -1,10 +1,14 @@
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import torch
+from PIL import Image
 
 from core.device import get_best_device
+from core.image.watermark import WatermarkConfig
 from core.llm_defaults import DEFAULT_LLM_PROVIDER, get_provider_sampling_defaults
 
 # Each provider's TranslationConfig key field and the env vars it falls back to, in order
@@ -224,6 +228,9 @@ class OutputConfig:
     image_upscale_factor: float = 2.0
     image_upscale_model: str = "model_lite"  # "model" or "model_lite"
     split_long_strips: bool = True
+    watermark: WatermarkConfig = field(default_factory=WatermarkConfig)
+    watermark_fonts_dir: Path = Path("fonts")
+    on_page_saved: Callable[[Image.Image, Path], None] | None = None
 
 
 @dataclass

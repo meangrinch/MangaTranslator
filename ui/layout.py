@@ -27,7 +27,7 @@ from utils.model_metadata import (
     flux_valid_backend,
 )
 
-from . import callbacks, settings_manager, utils
+from . import callbacks, settings_manager, utils, watermark
 
 
 def _glossary_choices() -> list[tuple[str, str]]:
@@ -744,6 +744,10 @@ def create_layout(
                             "Output", elem_classes="nav-button"
                         )
                         nav_buttons.append(nav_button_output)
+                        nav_button_watermark = gr.Button(
+                            "Watermark", elem_classes="nav-button"
+                        )
+                        nav_buttons.append(nav_button_watermark)
                         nav_button_other = gr.Button("Other", elem_classes="nav-button")
                         nav_buttons.append(nav_button_other)
 
@@ -2461,6 +2465,24 @@ def create_layout(
 
                         with gr.Group(
                             visible=False, elem_classes="settings-group"
+                        ) as group_watermark:
+                            watermark_controls, last_page, watermark_font = (
+                                watermark.create_panel(
+                                    app,
+                                    saved_settings["watermark"],
+                                    fonts_base_dir,
+                                    output_format,
+                                    jpeg_quality,
+                                    png_compression,
+                                    nav_button_watermark,
+                                    status_message,
+                                    batch_status_message,
+                                )
+                            )
+                        setting_groups.append(group_watermark)
+
+                        with gr.Group(
+                            visible=False, elem_classes="settings-group"
                         ) as group_other:
                             gr.Markdown("### Other")
                             refresh_resources_button = gr.Button(
@@ -2652,6 +2674,7 @@ def create_layout(
             batch_previous_context_text_count,
             batch_terminology_memory,
             batch_glossary_file,
+            *watermark_controls,
         ]
 
         reset_outputs = [
@@ -2799,6 +2822,7 @@ def create_layout(
             batch_previous_context_text_count,
             batch_terminology_memory,
             batch_glossary_file,
+            *watermark_controls,
         ]
 
         shared_inputs = [
@@ -2944,6 +2968,8 @@ def create_layout(
             batch_previous_context_text_count,
             batch_terminology_memory,
             batch_glossary_file,
+            last_page,
+            *watermark_controls,
         ]
 
         translate_inputs = [input_image, *shared_inputs]
@@ -2992,8 +3018,15 @@ def create_layout(
             outputs=output_components_for_switch,
             queue=False,
         )
-        nav_button_other.click(
+        nav_button_watermark.click(
             fn=lambda idx=6: utils.switch_settings_view(
+                idx, setting_groups, nav_buttons
+            ),
+            outputs=output_components_for_switch,
+            queue=False,
+        )
+        nav_button_other.click(
+            fn=lambda idx=7: utils.switch_settings_view(
                 idx, setting_groups, nav_buttons
             ),
             outputs=output_components_for_switch,
@@ -3682,7 +3715,9 @@ def create_layout(
         )
 
         save_config_btn.click(
-            fn=callbacks.handle_save_config_click,
+            fn=functools.partial(
+                callbacks.handle_save_config_click, fonts_base_dir=fonts_base_dir
+            ),
             inputs=save_config_inputs,
             outputs=[config_status],
             queue=False,
@@ -3698,6 +3733,12 @@ def create_layout(
             queue=False,
         ).then(fn=None, inputs=None, outputs=None, js=js_status_fade, queue=False)
 
+        refresh_resources_button.click(
+            fn=functools.partial(watermark.refresh_font, fonts_base_dir),
+            inputs=watermark_font,
+            outputs=watermark_font,
+            queue=False,
+        )
         refresh_outputs = [
             font_dropdown,
             batch_font_dropdown,

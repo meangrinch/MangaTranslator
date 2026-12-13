@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 from utils.archive import ARCHIVE_SUFFIXES, safe_extract_zip
@@ -613,6 +614,50 @@ def main():
         help="Output image format (auto uses input format)",
     )
     parser.add_argument(
+        "--watermark",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable or disable the output watermark (default: off)",
+    )
+    parser.add_argument(
+        "--watermark-preset", help="Load watermark settings from a JSON file"
+    )
+    watermark_content = parser.add_mutually_exclusive_group()
+    watermark_content.add_argument(
+        "--watermark-text", help="Watermark text; enables the watermark"
+    )
+    watermark_content.add_argument(
+        "--watermark-image", help="Watermark image file; enables the watermark"
+    )
+    parser.add_argument("--watermark-font", help="Font file path relative to ./fonts")
+    parser.add_argument(
+        "--watermark-font-size",
+        type=int,
+        help="Font size in pixels at 1000px page width",
+    )
+    parser.add_argument("--watermark-color", help="Text color, e.g. #FFFFFF")
+    parser.add_argument(
+        "--watermark-scale", type=float, help="Logo width as a percentage of page width"
+    )
+    parser.add_argument(
+        "--watermark-position", help="Watermark anchor, e.g. top-left or center"
+    )
+    parser.add_argument(
+        "--watermark-offset-x",
+        type=float,
+        help="Horizontal offset (positive moves right)",
+    )
+    parser.add_argument(
+        "--watermark-offset-y", type=float, help="Vertical offset (positive moves down)"
+    )
+    parser.add_argument(
+        "--watermark-offset-unit", choices=["px", "%"], help="Offset unit"
+    )
+    parser.add_argument(
+        "--watermark-rotation", type=float, help="Clockwise rotation in degrees"
+    )
+    parser.add_argument("--watermark-opacity", type=float, help="Opacity percentage")
+    parser.add_argument(
         "--no-split-long-strips",
         action="store_false",
         dest="split_long_strips",
@@ -1108,6 +1153,51 @@ def main():
     )
 
     args = parser.parse_args()
+
+    from core.image.watermark import (
+        WatermarkConfig,
+        encode_logo,
+        load_preset,
+        validate_watermark,
+    )
+
+    try:
+        watermark = (
+            load_preset(args.watermark_preset)
+            if args.watermark_preset
+            else WatermarkConfig()
+        )
+        overrides = {
+            field: getattr(args, f"watermark_{field}")
+            for field in (
+                "font",
+                "font_size",
+                "color",
+                "scale",
+                "position",
+                "offset_x",
+                "offset_y",
+                "offset_unit",
+                "rotation",
+                "opacity",
+            )
+            if getattr(args, f"watermark_{field}") is not None
+        }
+        if args.watermark_text is not None:
+            overrides.update(kind="text", text=args.watermark_text, enabled=True)
+        elif args.watermark_image is not None:
+            overrides.update(
+                kind="image",
+                image_base64=encode_logo(args.watermark_image),
+                enabled=True,
+            )
+        if args.watermark is not None:
+            overrides["enabled"] = args.watermark
+        watermark = replace(watermark, **overrides)
+        validate_watermark(watermark)
+    except (ValueError, OSError) as exc:
+        parser.error(f"Invalid watermark: {exc}")
+
     from utils.logging import init_file_logging
 
     init_file_logging()
@@ -1345,6 +1435,7 @@ def main():
             vertical_font_size_mult=args.vertical_font_size_mult,
         ),
         output=OutputConfig(
+            watermark=watermark,
             output_format=args.output_format,
             jpeg_quality=args.jpeg_quality,
             png_compression=args.png_compression,

@@ -14,6 +14,12 @@ from core.config import (
     RenderingConfig,
     TranslationConfig,
 )
+from core.image.watermark import (
+    WatermarkConfig,
+    parse_preset,
+    preset_dict,
+    validate_watermark,
+)
 from utils.model_metadata import (
     flux_sdcpp_valid_diffusion_quant,
     flux_sdcpp_valid_text_encoder_quant,
@@ -124,6 +130,8 @@ class UIOutputSettings:
     image_upscale_factor: float = 2.0
     image_upscale_model: str = "model_lite"  # "model" or "model_lite"
     split_long_strips: bool = True
+    watermark: WatermarkConfig = field(default_factory=WatermarkConfig)
+    last_page: dict | None = None
 
 
 @dataclass
@@ -251,7 +259,7 @@ class UIConfigState:
     # Not saved: a remembered choice would feed one series' glossary into the next
     batch_glossary_file: str = ""
 
-    def to_save_dict(self) -> dict[str, Any]:
+    def to_save_dict(self, fonts_dir: Path = Path("fonts")) -> dict[str, Any]:
         """Converts the UI state into a dictionary suitable for saving to config.json."""
         data = {
             "confidence": self.detection.confidence,
@@ -372,6 +380,7 @@ class UIConfigState:
             "image_upscale_factor": self.output.image_upscale_factor,
             "image_upscale_model": self.output.image_upscale_model,
             "split_long_strips": self.output.split_long_strips,
+            "watermark": preset_dict(self.output.watermark, fonts_dir),
             "verbose": self.general.verbose,
             "cleaning_only": self.general.cleaning_only,
             "upscaling_only": self.general.upscaling_only,
@@ -407,7 +416,9 @@ class UIConfigState:
         return data
 
     @staticmethod
-    def from_dict(data: dict[str, Any]) -> "UIConfigState":
+    def from_dict(
+        data: dict[str, Any], fonts_dir: Path = Path("fonts")
+    ) -> "UIConfigState":
         """Creates a UIConfigState instance from a dictionary (e.g., loaded from config.json)."""
 
         from . import (  # Local import to avoid circular dependency issues
@@ -707,6 +718,9 @@ class UIConfigState:
                 split_long_strips=data.get(
                     "split_long_strips", defaults.get("split_long_strips", True)
                 ),
+                watermark=parse_preset(
+                    data.get("watermark", defaults["watermark"]), fonts_dir
+                ),
             ),
             general=UIGeneralSettings(
                 huggingface_token=data.get(
@@ -930,6 +944,9 @@ def map_ui_to_backend_config(
 
     upscale_mode = ui_state.output.image_upscale_mode
     upscale_factor = ui_state.output.image_upscale_factor
+    if ui_state.output.watermark.enabled:
+        validate_watermark(ui_state.output.watermark, fonts_base_dir)
+    last_page = ui_state.output.last_page
 
     output_cfg = OutputConfig(
         output_format=ui_state.output.output_format,
@@ -939,6 +956,13 @@ def map_ui_to_backend_config(
         image_upscale_factor=upscale_factor,
         image_upscale_model=ui_state.output.image_upscale_model,
         split_long_strips=ui_state.output.split_long_strips,
+        watermark=ui_state.output.watermark,
+        watermark_fonts_dir=fonts_base_dir,
+        on_page_saved=(
+            (lambda image, path: last_page.update(image=image, suffix=path.suffix))
+            if last_page is not None
+            else None
+        ),
     )
 
     # Determine OSB SFX and narration fonts (each falls back independently to main font)
