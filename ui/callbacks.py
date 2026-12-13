@@ -7,6 +7,7 @@ import torch
 from PIL import Image
 
 from core.config import MangaTranslatorConfig
+from core.image.watermark import WatermarkConfig
 from core.pipeline import natural_path_sort_key
 from core.terminology import load_terms
 from core.text.text_processing import text_layout_control_interactivity
@@ -32,7 +33,7 @@ from utils.model_metadata import (
 )
 from utils.path_list import FAILED_DIRNAME, read_image_paths_from_txt
 
-from . import logic, settings_manager, utils
+from . import logic, settings_manager, utils, watermark
 from .ui_models import (
     UICleaningSettings,
     UIConfigState,
@@ -228,6 +229,21 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         batch_previous_context_text_count_val,
         batch_terminology_memory_val,
         batch_glossary_file_val,
+        last_page,
+        wm_enabled,
+        wm_kind,
+        wm_text,
+        wm_font,
+        wm_size,
+        wm_color,
+        wm_logo,
+        wm_scale,
+        wm_position,
+        wm_x,
+        wm_y,
+        wm_unit,
+        wm_rotation,
+        wm_opacity,
     ) = args
 
     final_input_language = batch_input_language if is_batch else input_language
@@ -383,6 +399,25 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             image_upscale_factor=image_upscale_factor_val,
             image_upscale_model=image_upscale_model_val,
             split_long_strips=split_long_strips_val,
+            last_page=last_page,
+            watermark=watermark.from_controls(
+                wm_enabled,
+                wm_kind,
+                wm_text,
+                wm_font,
+                wm_size,
+                wm_color,
+                wm_logo,
+                wm_scale,
+                wm_position,
+                wm_x,
+                wm_y,
+                wm_unit,
+                wm_rotation,
+                wm_opacity,
+            )
+            if wm_enabled
+            else WatermarkConfig(),
         ),
         general=UIGeneralSettings(
             huggingface_token=outside_text_huggingface_token_val,
@@ -939,8 +974,15 @@ def handle_translate_click(
                 gr.update(value=[str(p) for p in saved_paths], visible=True),
                 _status_update(status_msg),
             )
+        # Serve the final file so Gradio cannot re-encode a watermarked page as WebP.
+        mark = backend_config.output.watermark
+        display = (
+            str(saved_paths[0])
+            if mark.enabled and mark.opacity > 0 and saved_paths
+            else result_image.copy()
+        )
         return (
-            gr.update(value=result_image.copy(), visible=True),
+            gr.update(value=display, visible=True),
             gr.update(value=None, visible=False),
             _status_update(status_msg),
         )
@@ -1122,7 +1164,7 @@ def handle_batch_click(
         return None, _status_update(cleaned)
 
 
-def handle_save_config_click(*args: Any) -> str:
+def handle_save_config_click(*args: Any, fonts_base_dir: Path = Path("fonts")) -> str:
     """Callback for the 'Save Config' button. Uses dataclasses."""
     (
         conf,
@@ -1267,7 +1309,40 @@ def handle_save_config_click(*args: Any) -> str:
         batch_previous_context_text_count_val,
         batch_terminology_memory_val,
         batch_glossary_file_val,
+        wm_enabled,
+        wm_kind,
+        wm_text,
+        wm_font,
+        wm_size,
+        wm_color,
+        wm_logo,
+        wm_scale,
+        wm_position,
+        wm_x,
+        wm_y,
+        wm_unit,
+        wm_rotation,
+        wm_opacity,
     ) = args
+    try:
+        mark = watermark.from_controls(
+            wm_enabled,
+            wm_kind,
+            wm_text,
+            wm_font,
+            wm_size,
+            wm_color,
+            wm_logo,
+            wm_scale,
+            wm_position,
+            wm_x,
+            wm_y,
+            wm_unit,
+            wm_rotation,
+            wm_opacity,
+        )
+    except (OSError, ValueError) as exc:
+        return f"Failed to save watermark settings. {exc}"
     ui_state = UIConfigState(
         detection=UIDetectionSettings(
             confidence=conf,
@@ -1407,6 +1482,7 @@ def handle_save_config_click(*args: Any) -> str:
             image_upscale_factor=image_upscale_factor_val,
             image_upscale_model=image_upscale_model_val,
             split_long_strips=split_long_strips_val,
+            watermark=mark,
         ),
         general=UIGeneralSettings(
             huggingface_token=outside_text_huggingface_token_val,
@@ -1447,7 +1523,10 @@ def handle_save_config_click(*args: Any) -> str:
         batch_glossary_file=str(batch_glossary_file_val or "").strip(),
     )
 
-    settings_dict = ui_state.to_save_dict()
+    try:
+        settings_dict = ui_state.to_save_dict(fonts_base_dir)
+    except ValueError as exc:
+        return f"Failed to save watermark settings. {exc}"
     # Persist send_full_page_context from the single UI value (used for both single and batch flows).
     settings_dict["send_full_page_context"] = bool(send_full_page_context_val)
     message = settings_manager.save_config(settings_dict)
@@ -1878,6 +1957,7 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
         default_ui_state.batch_previous_context_text_count,
         default_ui_state.batch_terminology_memory,
         default_ui_state.batch_glossary_file,
+        *watermark.control_values(default_ui_state.output.watermark),
     ]
 
 

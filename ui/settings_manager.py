@@ -5,6 +5,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+from core.image.watermark import WatermarkConfig, preset_dict
 from core.llm_defaults import DEFAULT_LLM_PROVIDER, get_provider_sampling_defaults
 from core.validation import clamp_settings
 from utils.logging import log_message
@@ -257,6 +258,7 @@ DEFAULT_SETTINGS = {
     "media_resolution_context": "auto",  # Gemini 3+ and SpaceXAI
     "auto_scale": True,
     "split_long_strips": True,
+    "watermark": preset_dict(WatermarkConfig()),
     "send_full_page_context": True,
     "whiteout_conjoined_bubbles": True,
     "special_instructions": "",
@@ -526,6 +528,7 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "jpeg_quality",
     "png_compression",
     "split_long_strips",
+    "watermark",
     "image_upscale_mode",
     "image_upscale_factor",
     "image_upscale_model",
