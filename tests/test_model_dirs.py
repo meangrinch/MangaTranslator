@@ -229,3 +229,106 @@ def test_load_upscale_propagates_hf_error_instead_of_silent_direct_download(
         assert not download_called
     finally:
         manager.set_models_dir(original_dir)
+
+
+def test_ensure_hf_file_check_updates_redownloads_only_when_remote_etag_differs(
+    tmp_path, monkeypatch
+):
+    import hashlib
+    from types import SimpleNamespace
+
+    import core.ml.model_manager as mm
+
+    manager = get_model_manager()
+    original_dir = manager.models_dir
+    original_use_hf_cache = manager.use_hf_cache
+    target = (
+        tmp_path
+        / "detection"
+        / "rfdetr"
+        / "rfdetr-seg-2xlarge-comic-layout.safetensors"
+    )
+    meta = (
+        target.parent
+        / ".cache"
+        / "huggingface"
+        / "download"
+        / "model.safetensors.metadata"
+    )
+    old_bytes = b"old-v1-weights"
+    new_bytes = b"new-v2-weights"
+    old_sha = hashlib.sha256(old_bytes).hexdigest()
+    new_sha = hashlib.sha256(new_bytes).hexdigest()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(old_bytes)
+    _write(meta, f"rev1\n{old_sha}\n12345.0\n")
+
+    remote_state = {"etag": old_sha, "fail": False}
+    download_calls = []
+
+    def fake_metadata(url, token=None, timeout=5):
+        if remote_state["fail"]:
+            raise OSError("offline")
+        return SimpleNamespace(etag=remote_state["etag"])
+
+    def fake_download(repo_id, filename, local_dir, token=None, force_download=False):
+        download_calls.append(force_download)
+        out = Path(local_dir) / filename
+        out.write_bytes(new_bytes)
+        _write(meta, f"rev2\n{new_sha}\n12346.0\n")
+        return str(out)
+
+    monkeypatch.setattr(mm, "get_hf_file_metadata", fake_metadata)
+    monkeypatch.setattr(mm, "hf_hub_download", fake_download)
+    try:
+        manager.set_models_dir(tmp_path)
+        manager.use_hf_cache = False
+
+        # 1. Matching ETag -> no download
+        res = manager._ensure_hf_file(
+            "meangrinch/rfdetr-seg-2xlarge-comic-layout",
+            "model.safetensors",
+            target,
+            check_updates=True,
+        )
+        assert res == target
+        assert download_calls == []
+        assert target.read_bytes() == old_bytes
+
+        # 2. Offline / network failure -> falls back cleanly to cached file
+        remote_state["fail"] = True
+        res = manager._ensure_hf_file(
+            "meangrinch/rfdetr-seg-2xlarge-comic-layout",
+            "model.safetensors",
+            target,
+            check_updates=True,
+        )
+        assert res == target
+        assert download_calls == []
+
+        # 3. Remote ETag updated -> forces re-download and replaces local weights
+        remote_state["fail"] = False
+        remote_state["etag"] = new_sha
+        res = manager._ensure_hf_file(
+            "meangrinch/rfdetr-seg-2xlarge-comic-layout",
+            "model.safetensors",
+            target,
+            check_updates=True,
+        )
+        assert res == target
+        assert download_calls == [True]
+        assert target.read_bytes() == new_bytes
+
+        # 4. Stale metadata but local SHA256 already matches -> skips download
+        _write(meta, f"rev1\n{old_sha}\n12345.0\n")
+        res = manager._ensure_hf_file(
+            "meangrinch/rfdetr-seg-2xlarge-comic-layout",
+            "model.safetensors",
+            target,
+            check_updates=True,
+        )
+        assert res == target
+        assert download_calls == [True]
+    finally:
+        manager.use_hf_cache = original_use_hf_cache
+        manager.set_models_dir(original_dir)

@@ -42,6 +42,7 @@ AXIS_DOMINANCE_RATIO = (
 CONJOINED_BOX_PAD_MIN_COVERAGE = (
     0.3  # Parent-mask share of a child box below which the whole box is added
 )
+MIN_PANEL_SIDE_PX = 16  # Drop thin page-edge sliver frame false positives
 
 
 def _box_intersection_area(box_a, box_b) -> float:
@@ -1320,7 +1321,7 @@ def _sam_masks_for_boxes(
 
 def detect_speech_bubbles(
     image_path: Path,
-    confidence: float = 0.35,
+    confidence: float = 0.42,
     verbose: bool = False,
     device=None,
     seg_model: str = "rfdetr",
@@ -1328,6 +1329,7 @@ def detect_speech_bubbles(
     conjoined_confidence: float = 0.65,
     image_override: Image.Image | None = None,
     hf_token: str = "",
+    narration_confidence: float | None = None,
 ):
     """Detect speech bubbles using RF-DETR-Seg 2XL and optional RT-DETR conjoined/fallback + SAM refinement.
 
@@ -1371,12 +1373,18 @@ def detect_speech_bubbles(
 
     model_manager = get_model_manager()
     cache = get_cache()
+    narr_conf = (
+        float(confidence)
+        if narration_confidence is None
+        else float(narration_confidence)
+    )
+    query_conf = min(float(confidence), narr_conf)
     try:
         layout = detect_comic_layout(
             image_pil,
             model_manager,
             cache,
-            confidence,
+            query_conf,
             token=hf_token or None,
             verbose=verbose,
         )
@@ -1387,7 +1395,7 @@ def detect_speech_bubbles(
         class_ids=(CLASS_SPEECH_BUBBLE,), min_confidence=confidence
     )
     narration_layout = layout.filter(
-        class_ids=(CLASS_NARRATION_BLOCK,), min_confidence=confidence
+        class_ids=(CLASS_NARRATION_BLOCK,), min_confidence=narr_conf
     )
     text_free_boxes = [box.tolist() for box in narration_layout.xyxy]
 
@@ -1685,10 +1693,21 @@ def detect_panels(
             return []
 
         frame_boxes = frames.xyxy
+        frame_confs = frames.confidence
+        valid_mask = (frame_boxes[:, 2] - frame_boxes[:, 0] >= MIN_PANEL_SIDE_PX) & (
+            frame_boxes[:, 3] - frame_boxes[:, 1] >= MIN_PANEL_SIDE_PX
+        )
+        if not valid_mask.all():
+            frame_boxes = frame_boxes[valid_mask]
+            frame_confs = frame_confs[valid_mask]
+            if len(frame_boxes) == 0:
+                log_message("No valid panels after size filtering", verbose=verbose)
+                return []
+
         if len(frame_boxes) > 1:
             deduped, _ = _deduplicate_primary_boxes(
                 torch.from_numpy(frame_boxes),
-                torch.from_numpy(frames.confidence),
+                torch.from_numpy(frame_confs),
                 IOU_DUPLICATE_THRESHOLD,
             )
             frame_boxes = deduped.numpy()

@@ -15,12 +15,13 @@ CONFIG_FILE = (
     / "config.json"
 )
 
-CURRENT_CONFIG_VERSION = 1
+CURRENT_CONFIG_VERSION = 2
 _DETECTION_CONFIDENCE_KEYS = (
     "confidence",
     "conjoined_confidence",
     "panel_confidence",
-    "outside_text_confidence",
+    "outside_text_sfx_confidence",
+    "outside_text_narration_confidence",
 )
 
 PROVIDER_MODELS: dict[str, list[str]] = {
@@ -217,7 +218,7 @@ DEFAULT_SETTINGS = {
     "reading_direction": "rtl",
     "translation_mode": "one-step",
     "ocr_method": "LLM",
-    "confidence": 0.35,
+    "confidence": 0.42,
     "conjoined_confidence": 0.65,
     "panel_confidence": 0.45,
     "seg_model": "rfdetr",  # "sam3", "sam2", or "rfdetr"
@@ -309,7 +310,8 @@ DEFAULT_SETTINGS = {
     "outside_text_group_inpainting_regions": False,
     "outside_text_preserve_art": True,
     "outside_text_kontext_residual_diff_threshold": 0.15,
-    "outside_text_confidence": 0.35,
+    "outside_text_sfx_confidence": 0.35,
+    "outside_text_narration_confidence": 0.48,
     "outside_text_caption_boxes_only": False,
     "outside_text_recover_missed_text": True,
     "outside_text_enable_false_positive_filtering": True,
@@ -525,7 +527,8 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "outside_text_group_inpainting_regions",
     "outside_text_preserve_art",
     "outside_text_kontext_residual_diff_threshold",
-    "outside_text_confidence",
+    "outside_text_sfx_confidence",
+    "outside_text_narration_confidence",
     "outside_text_caption_boxes_only",
     "outside_text_recover_missed_text",
     "outside_text_enable_false_positive_filtering",
@@ -620,7 +623,7 @@ def migrate_config() -> bool:
     if version >= CURRENT_CONFIG_VERSION:
         return False
 
-    if version < 1:
+    if version < 2:
         reset_any = False
         for key in ("confidence", "conjoined_confidence", "panel_confidence"):
             default_val = DEFAULT_SETTINGS[key]
@@ -629,14 +632,33 @@ def migrate_config() -> bool:
                     reset_any = True
                 data[key] = default_val
 
-        osb_default = DEFAULT_SETTINGS["outside_text_confidence"]
-        if "outside_text_confidence" in data or "outside_text_osb_confidence" in data:
-            prev_osb = data.get(
+        sfx_default = DEFAULT_SETTINGS["outside_text_sfx_confidence"]
+        narration_default = DEFAULT_SETTINGS["outside_text_narration_confidence"]
+        osb_keys_present = any(
+            k in data
+            for k in (
+                "outside_text_sfx_confidence",
+                "outside_text_narration_confidence",
+                "outside_text_confidence",
+                "outside_text_osb_confidence",
+            )
+        )
+        if osb_keys_present:
+            prev_legacy = data.get(
                 "outside_text_confidence", data.get("outside_text_osb_confidence")
             )
-            if prev_osb != osb_default:
+            prev_sfx = data.get("outside_text_sfx_confidence", prev_legacy)
+            prev_narr = data.get("outside_text_narration_confidence", prev_legacy)
+            if (
+                prev_sfx != sfx_default
+                or prev_narr != narration_default
+                or "outside_text_confidence" in data
+                or "outside_text_osb_confidence" in data
+            ):
                 reset_any = True
-            data["outside_text_confidence"] = osb_default
+            data["outside_text_sfx_confidence"] = sfx_default
+            data["outside_text_narration_confidence"] = narration_default
+            data.pop("outside_text_confidence", None)
             data.pop("outside_text_osb_confidence", None)
 
         if reset_any:
@@ -645,7 +667,7 @@ def migrate_config() -> bool:
                 f"(bubble={DEFAULT_SETTINGS['confidence']}, "
                 f"conjoined={DEFAULT_SETTINGS['conjoined_confidence']}, "
                 f"panel={DEFAULT_SETTINGS['panel_confidence']}, "
-                f"OSB={osb_default}).",
+                f"OSB SFX={sfx_default}, OSB narration={narration_default}).",
                 always_print=True,
             )
 
@@ -930,8 +952,8 @@ def get_saved_settings() -> dict[str, Any]:
                 if settings.get("seg_model") == "yolo":
                     settings["seg_model"] = "rfdetr"
 
-                # 7) One-time detection confidence threshold reset for pre-v1 configs
-                if _get_config_version(saved_config) < 1:
+                # 7) One-time detection confidence threshold reset for pre-v2 configs
+                if _get_config_version(saved_config) < CURRENT_CONFIG_VERSION:
                     for key in _DETECTION_CONFIDENCE_KEYS:
                         settings[key] = DEFAULT_SETTINGS[key]
             except Exception:

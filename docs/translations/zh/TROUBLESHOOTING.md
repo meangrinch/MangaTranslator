@@ -93,12 +93,12 @@
   - 尝试切换到 `sam3`（需要设置 `huggingface_token`）
 
 - **未检测到 OSB 文本：**
-  - 降低“OSB 文本检测置信度 (OSB Text Detection Confidence)”
+  - 降低“OSB 拟声词检测置信度 (OSB SFX Detection Confidence)”或“OSB 旁白检测置信度 (OSB Narration Detection Confidence)”
   - 如果有效的艺术字被过滤掉，可禁用“过滤误检 (Filter False Positives)”
 
 - **画面被擦除，或非文本内容被当作 OSB 文本翻译：**
   - 确保启用了“过滤误检 (Filter False Positives)”
-  - 提高“OSB 文本检测置信度 (OSB Text Detection Confidence)”
+  - 提高“OSB 拟声词检测置信度 (OSB SFX Detection Confidence)”或“OSB 旁白检测置信度 (OSB Narration Detection Confidence)”
   - 禁用“找回遗漏文本 (Recover Missed Text)”
 
 ### 翻译 (Translation)

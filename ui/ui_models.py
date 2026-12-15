@@ -26,7 +26,7 @@ from utils.model_metadata import (
 class UIDetectionSettings:
     """UI state for detection settings."""
 
-    confidence: float = 0.35
+    confidence: float = 0.42
     conjoined_confidence: float = 0.65
     panel_confidence: float = 0.45
     seg_model: str = "rfdetr"  # "sam3", "sam2", or "rfdetr"
@@ -153,7 +153,8 @@ class UIOutsideTextSettings:
     group_inpainting_regions: bool = False
     preserve_art: bool = True
     kontext_residual_diff_threshold: float = 0.15
-    confidence: float = 0.35
+    sfx_confidence: float = 0.35
+    narration_confidence: float = 0.48
     caption_boxes_only: bool = False
     recover_missed_text: bool = True
     sfx_font_dir: str = ""  # Empty = use main font
@@ -337,7 +338,8 @@ class UIConfigState:
             "outside_text_group_inpainting_regions": self.outside_text.group_inpainting_regions,
             "outside_text_preserve_art": self.outside_text.preserve_art,
             "outside_text_kontext_residual_diff_threshold": self.outside_text.kontext_residual_diff_threshold,
-            "outside_text_confidence": self.outside_text.confidence,
+            "outside_text_sfx_confidence": self.outside_text.sfx_confidence,
+            "outside_text_narration_confidence": self.outside_text.narration_confidence,
             "outside_text_caption_boxes_only": self.outside_text.caption_boxes_only,
             "outside_text_recover_missed_text": self.outside_text.recover_missed_text,
             "outside_text_enable_false_positive_filtering": self.outside_text.enable_false_positive_filtering,
@@ -521,7 +523,14 @@ class UIConfigState:
                 kontext_residual_diff_threshold=data.get(
                     "outside_text_kontext_residual_diff_threshold", 0.15
                 ),
-                confidence=data.get("outside_text_confidence", 0.35),
+                sfx_confidence=data.get(
+                    "outside_text_sfx_confidence",
+                    defaults.get("outside_text_sfx_confidence", 0.35),
+                ),
+                narration_confidence=data.get(
+                    "outside_text_narration_confidence",
+                    defaults.get("outside_text_narration_confidence", 0.48),
+                ),
                 caption_boxes_only=data.get("outside_text_caption_boxes_only", False),
                 recover_missed_text=data.get("outside_text_recover_missed_text", True),
                 sfx_font_dir=data.get(
@@ -981,7 +990,8 @@ def map_ui_to_backend_config(
         group_inpainting_regions=ui_state.outside_text.group_inpainting_regions,
         preserve_art=ui_state.outside_text.preserve_art,
         kontext_residual_diff_threshold=ui_state.outside_text.kontext_residual_diff_threshold,
-        confidence=ui_state.outside_text.confidence,
+        sfx_confidence=ui_state.outside_text.sfx_confidence,
+        narration_confidence=ui_state.outside_text.narration_confidence,
         caption_boxes_only=ui_state.outside_text.caption_boxes_only,
         recover_missed_text=ui_state.outside_text.recover_missed_text,
         sfx_font_dir=str(sfx_font_path) if sfx_font_path else None,

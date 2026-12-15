@@ -92,12 +92,12 @@
   - `sam3` 모델로 전환해 보세요 (`huggingface_token` 설정 필요).
 
 - **OSB 텍스트가 감지되지 않음:**
-  - "OSB 텍스트 감지 신뢰도 (OSB Text Detection Confidence)"를 낮춥니다.
+  - "OSB 효과음 감지 신뢰도 (OSB SFX Detection Confidence)" 또는 "OSB 내레이션 감지 신뢰도 (OSB Narration Detection Confidence)"를 낮춥니다.
   - 유효한 스타일 텍스트가 제외된다면 "오탐 필터링 (Filter False Positives)"을 끕니다.
 
 - **그림이 지워지거나 텍스트가 아닌 것이 OSB 텍스트로 번역됨:**
   - "오탐 필터링 (Filter False Positives)"이 켜져 있는지 확인하세요.
-  - "OSB 텍스트 감지 신뢰도 (OSB Text Detection Confidence)"를 높입니다.
+  - "OSB 효과음 감지 신뢰도 (OSB SFX Detection Confidence)" 또는 "OSB 내레이션 감지 신뢰도 (OSB Narration Detection Confidence)"를 높입니다.
   - "놓친 텍스트 복구 (Recover Missed Text)"를 끕니다.
 
 ### 번역 (Translation)

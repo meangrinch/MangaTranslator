@@ -618,3 +618,67 @@ def test_detect_speech_bubbles_propagates_secondary_rtdetr_and_sam_failures(
             conjoined_detection=False,
             image_override=page,
         )
+
+
+def test_detect_panels_drops_thin_edge_sliver_false_positives(monkeypatch):
+    import core.image.detection as det_mod
+
+    class FakeLayout:
+        def predict(self, image, threshold=0.45):
+            return RFDETRComicLayoutDetector._from_arrays(
+                xyxy=np.array(
+                    [
+                        [10.0, 10.0, 190.0, 180.0],
+                        [0.0, 198.0, 200.0, 200.0],  # 2 px tall bottom sliver
+                        [0.0, 0.0, 10.0, 200.0],  # 10 px wide side sliver
+                    ],
+                    dtype=np.float32,
+                ),
+                confidence=np.array([0.92, 0.65, 0.70], dtype=np.float32),
+                class_id=np.array(
+                    [CLASS_FRAME, CLASS_FRAME, CLASS_FRAME], dtype=np.int64
+                ),
+                masks=None,
+                orig_shape=(image.height, image.width),
+                min_confidence=threshold,
+            )
+
+    manager = SimpleNamespace(
+        model_paths={ModelType.RFDETR_COMIC_LAYOUT: "models/layout.safetensors"},
+        load_rfdetr_comic_layout=lambda token=None, verbose=False: FakeLayout(),
+    )
+    monkeypatch.setattr(det_mod, "get_model_manager", lambda: manager)
+    monkeypatch.setattr(det_mod, "get_cache", lambda: UnifiedCache())
+
+    panels = detect_panels(
+        image_path=det_mod.Path("page.png"),
+        confidence=0.45,
+        image_override=Image.new("RGB", (200, 200), "white"),
+    )
+
+    assert panels == [(10, 10, 190, 180)]
+
+
+def test_infer_positional_encoding_size_supports_v1_and_v2_checkpoints():
+    from core.ml.rfdetr_layout import (
+        _POSITION_EMBEDDINGS_KEY,
+        RFDETR_COMIC_LAYOUT_POSITIONAL_ENCODING_SIZE,
+        _infer_positional_encoding_size,
+    )
+
+    assert (
+        _infer_positional_encoding_size(
+            {_POSITION_EMBEDDINGS_KEY: torch.empty(1, 4097, 384)}
+        )
+        == 64
+    )
+    assert (
+        _infer_positional_encoding_size(
+            {_POSITION_EMBEDDINGS_KEY: torch.empty(1, 5185, 384)}
+        )
+        == 72
+    )
+    assert (
+        _infer_positional_encoding_size({})
+        == RFDETR_COMIC_LAYOUT_POSITIONAL_ENCODING_SIZE
+    )

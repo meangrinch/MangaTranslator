@@ -189,7 +189,8 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         outside_text_flux_group_regions_val,
         outside_text_flux_preserve_art_val,
         outside_text_flux_residual_diff_threshold_val,
-        outside_text_osb_confidence_val,
+        outside_text_sfx_confidence_val,
+        outside_text_narration_confidence_val,
         outside_text_osb_text_free_only_val,
         text_segmentation_val,
         outside_text_osb_recover_missed_text_val,
@@ -290,7 +291,8 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             kontext_residual_diff_threshold=float(
                 outside_text_flux_residual_diff_threshold_val
             ),
-            confidence=float(outside_text_osb_confidence_val),
+            sfx_confidence=float(outside_text_sfx_confidence_val),
+            narration_confidence=float(outside_text_narration_confidence_val),
             caption_boxes_only=bool(outside_text_osb_text_free_only_val),
             recover_missed_text=bool(outside_text_osb_recover_missed_text_val),
             min_area_ignore_ratio=float(outside_text_min_area_ignore_ratio_percent_val)
@@ -1867,7 +1869,8 @@ def handle_save_config_click(*args: Any) -> str:
         outside_text_flux_group_regions_val,
         outside_text_flux_preserve_art_val,
         outside_text_flux_residual_diff_threshold_val,
-        outside_text_osb_confidence_val,
+        outside_text_sfx_confidence_val,
+        outside_text_narration_confidence_val,
         outside_text_osb_text_free_only_val,
         text_segmentation_val,
         outside_text_osb_recover_missed_text_val,
@@ -1945,7 +1948,8 @@ def handle_save_config_click(*args: Any) -> str:
             kontext_residual_diff_threshold=float(
                 outside_text_flux_residual_diff_threshold_val
             ),
-            confidence=float(outside_text_osb_confidence_val),
+            sfx_confidence=float(outside_text_sfx_confidence_val),
+            narration_confidence=float(outside_text_narration_confidence_val),
             caption_boxes_only=bool(outside_text_osb_text_free_only_val),
             recover_missed_text=bool(outside_text_osb_recover_missed_text_val),
             min_area_ignore_ratio=float(outside_text_min_area_ignore_ratio_percent_val)
@@ -2485,7 +2489,11 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
         default_ui_state.outside_text.group_inpainting_regions,
         default_ui_state.outside_text.preserve_art,
         default_ui_state.outside_text.kontext_residual_diff_threshold,
-        default_ui_state.outside_text.confidence,
+        gr.update(
+            value=default_ui_state.outside_text.sfx_confidence,
+            interactive=not default_ui_state.outside_text.caption_boxes_only,
+        ),
+        default_ui_state.outside_text.narration_confidence,
         default_ui_state.outside_text.caption_boxes_only,
         default_ui_state.cleaning.text_segmentation,
         default_ui_state.outside_text.recover_missed_text,

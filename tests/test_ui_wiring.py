@@ -295,14 +295,22 @@ def test_caption_boxes_only_disables_sfx_font_dropdown(app):
         for block in app.blocks.values()
         if getattr(block, "label", None) == "SFX Font"
     )
+    sfx_slider = next(
+        block
+        for block in app.blocks.values()
+        if getattr(block, "label", None) == "OSB SFX Detection Confidence"
+    )
     dep = next(
         dep
         for dep in app.fns.values()
         if any(block_id == caption_only_cb._id for block_id, _ in dep.targets)
         and sfx_dropdown in dep.outputs
+        and sfx_slider in dep.outputs
     )
-    assert dep.fn(True)["interactive"] is False
-    assert dep.fn(False)["interactive"] is True
+    disabled_updates = dep.fn(True)
+    enabled_updates = dep.fn(False)
+    assert all(u["interactive"] is False for u in disabled_updates)
+    assert all(u["interactive"] is True for u in enabled_updates)
 
 
 def test_caption_boxes_only_keeps_recover_missed_text_interactive(app):

@@ -805,8 +805,8 @@ def create_layout(
                             confidence = gr.Slider(
                                 0.1,
                                 1.0,
-                                value=saved_settings.get("confidence", 0.35),
-                                step=0.05,
+                                value=saved_settings.get("confidence", 0.42),
+                                step=0.01,
                                 label="Bubble Confidence Threshold",
                                 info="Lower values detect more bubbles, but potentially include false positives.",
                             )
@@ -841,7 +841,7 @@ def create_layout(
                                 0.05,
                                 1.0,
                                 value=saved_settings.get("panel_confidence", 0.45),
-                                step=0.05,
+                                step=0.01,
                                 label="Panel Confidence Threshold",
                                 info="Increase to filter out false positives, but may miss some panels.",
                                 interactive=saved_settings.get(
@@ -1799,15 +1799,28 @@ def create_layout(
                                 visible=saved_settings.get("outside_text_enabled", True)
                             ) as outside_text_settings_wrapper:
                                 gr.Markdown("### Detection")
-                                outside_text_osb_confidence = gr.Slider(
+                                outside_text_sfx_confidence = gr.Slider(
                                     0.0,
                                     1.0,
                                     value=saved_settings.get(
-                                        "outside_text_confidence", 0.35
+                                        "outside_text_sfx_confidence", 0.35
                                     ),
-                                    step=0.05,
-                                    label="OSB Text Detection Confidence",
-                                    info="Lower values detect more text, but potentially include false positives.",
+                                    step=0.01,
+                                    label="OSB SFX Detection Confidence",
+                                    info="Confidence threshold for sound effects and floating text. Lower values detect more SFX, but may add false positives.",
+                                    interactive=not saved_settings.get(
+                                        "outside_text_caption_boxes_only", False
+                                    ),
+                                )
+                                outside_text_narration_confidence = gr.Slider(
+                                    0.0,
+                                    1.0,
+                                    value=saved_settings.get(
+                                        "outside_text_narration_confidence", 0.48
+                                    ),
+                                    step=0.01,
+                                    label="OSB Narration Detection Confidence",
+                                    info="Confidence threshold for narration and caption boxes. Higher values help filter out manhwa watermarks and ad banners.",
                                 )
                                 outside_text_osb_text_free_only = gr.Checkbox(
                                     value=saved_settings.get(
@@ -2714,7 +2727,8 @@ def create_layout(
             outside_text_flux_group_regions,
             outside_text_flux_preserve_art,
             outside_text_flux_residual_diff_threshold,
-            outside_text_osb_confidence,
+            outside_text_sfx_confidence,
+            outside_text_narration_confidence,
             outside_text_osb_text_free_only,
             text_segmentation,
             outside_text_osb_recover_missed_text,
@@ -2863,7 +2877,8 @@ def create_layout(
             outside_text_flux_group_regions,
             outside_text_flux_preserve_art,
             outside_text_flux_residual_diff_threshold,
-            outside_text_osb_confidence,
+            outside_text_sfx_confidence,
+            outside_text_narration_confidence,
             outside_text_osb_text_free_only,
             text_segmentation,
             outside_text_osb_recover_missed_text,
@@ -3002,7 +3017,8 @@ def create_layout(
             outside_text_flux_group_regions,
             outside_text_flux_preserve_art,
             outside_text_flux_residual_diff_threshold,
-            outside_text_osb_confidence,
+            outside_text_sfx_confidence,
+            outside_text_narration_confidence,
             outside_text_osb_text_free_only,
             text_segmentation,
             outside_text_osb_recover_missed_text,
@@ -3595,13 +3611,17 @@ def create_layout(
             queue=False,
         )
 
-        def _update_sfx_font_interactivity(text_free_only: bool):
-            return gr.update(interactive=not text_free_only)
+        def _update_sfx_controls_interactivity(text_free_only: bool):
+            interactive = not text_free_only
+            return (
+                gr.update(interactive=interactive),
+                gr.update(interactive=interactive),
+            )
 
         outside_text_osb_text_free_only.change(
-            fn=_update_sfx_font_interactivity,
+            fn=_update_sfx_controls_interactivity,
             inputs=[outside_text_osb_text_free_only],
-            outputs=[outside_text_sfx_font_pack],
+            outputs=[outside_text_sfx_confidence, outside_text_sfx_font_pack],
             queue=False,
         )
 

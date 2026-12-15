@@ -919,3 +919,29 @@ def test_merge_split_sfx_blocks_mismatched_chromatic_hue_on_color_page():
         (60.0, 100.0, 240.0, 260.0),
         (280.0, 140.0, 480.0, 230.0),
     }
+
+
+def test_detect_outside_text_applies_separate_sfx_and_narration_thresholds(monkeypatch):
+    model = _FakeLayoutCropModel(
+        [
+            ((10, 10, 100, 60), 0.38, CLASS_SFX_TEXT),
+            ((120, 10, 220, 60), 0.42, CLASS_NARRATION_BLOCK),
+            ((120, 100, 220, 150), 0.55, CLASS_NARRATION_BLOCK),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (300, 300), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.35,
+        narration_confidence=0.48,
+        image_override=page,
+        existing_bubbles=[],
+    )
+
+    kept = [(tuple(b.tolist()), cls_id) for b, _, cls_id in results]
+    assert kept == [
+        ((120.0, 100.0, 220.0, 150.0), CLASS_NARRATION_BLOCK),
+        ((10.0, 10.0, 100.0, 60.0), CLASS_SFX_TEXT),
+    ]

@@ -92,12 +92,12 @@
   - `sam3` に切り替えてみてください（`huggingface_token` が必要です）。
 
 - **OSB テキストが検出されない:**
-  - 「OSB テキスト検出の信頼度（OSB Text Detection Confidence）」を下げます。
+  - 「OSB 効果音検出の信頼度（OSB SFX Detection Confidence）」または「OSB ナレーション検出の信頼度（OSB Narration Detection Confidence）」を下げます。
   - 有効な装飾テキストが除外されている場合は、「誤検出をフィルタリング（Filter False Positives）」を無効にします。
 
 - **作画が消される、またはテキストでないものが OSB テキストとして翻訳される:**
   - 「誤検出をフィルタリング（Filter False Positives）」が有効になっていることを確認してください。
-  - 「OSB テキスト検出の信頼度（OSB Text Detection Confidence）」を上げます。
+  - 「OSB 効果音検出の信頼度（OSB SFX Detection Confidence）」または「OSB ナレーション検出の信頼度（OSB Narration Detection Confidence）」を上げます。
   - 「見逃したテキストを回収（Recover Missed Text）」を無効にします。
 
 ### 翻訳 (Translation)

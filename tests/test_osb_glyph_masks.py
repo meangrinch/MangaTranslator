@@ -718,16 +718,24 @@ class _FakeOsbDetector:
         self.near_confidences = []
 
     def detect_outside_text(
-        self, *args, confidence=0.5, caption_boxes_only=False, log_info=True, **kwargs
+        self,
+        *args,
+        confidence=0.5,
+        narration_confidence=None,
+        caption_boxes_only=False,
+        log_info=True,
+        **kwargs,
     ):
         from core.ml.rfdetr_layout import CLASS_NARRATION_BLOCK, CLASS_SFX_TEXT
 
-        self.page_confidences.append(confidence)
+        narr_conf = confidence if narration_confidence is None else narration_confidence
+        self.page_confidences.append((confidence, narr_conf))
         # Keep YOLO_BOX as narration when caption_boxes_only is enabled so baseline
         # page-level narration stays present in caption-only recovery tests.
         base_cls = CLASS_NARRATION_BLOCK if caption_boxes_only else CLASS_SFX_TEXT
+        eff_conf = narr_conf if caption_boxes_only else confidence
         found = [(np.array(YOLO_BOX, np.float32), 0.8, base_cls)]
-        if self.weak_detection is not None and confidence <= 0.6:
+        if self.weak_detection is not None and eff_conf <= 0.6:
             found.append((np.array(self.weak_detection, np.float32), 0.6, base_cls))
         if self.page_sfx is not None and not caption_boxes_only and confidence <= 0.5:
             found.append((np.array(self.page_sfx, np.float32), 0.5, CLASS_SFX_TEXT))
@@ -736,8 +744,8 @@ class _FakeOsbDetector:
     def get_text_masks(self, *args, **kwargs):
         return [], None
 
-    def detect_text_near(self, image_cv, boxes, confidence):
-        self.near_confidences.append(confidence)
+    def detect_text_near(self, image_cv, boxes, confidence, narration_confidence=None):
+        self.near_confidences.append((confidence, narration_confidence))
         self.near_calls += [tuple(box) for box in boxes]
         out = []
         for b in boxes:
@@ -886,7 +894,7 @@ def test_caption_boxes_only_excludes_page_level_sfx_from_recovery(recovery):
         **{"outside_text.caption_boxes_only": True},
     )
 
-    assert recovery.detector.page_confidences == [0.35, 0.35]
+    assert recovery.detector.page_confidences == [(0.35, 0.48), (0.35, 0.48)]
     assert near_calls == []
     assert boxes == [YOLO_BOX]
 
@@ -896,9 +904,9 @@ WEAK_TEXT = (50, 200, 94, 220)  # where MISSED_LETTERS are
 
 def test_text_a_raised_osb_confidence_drops_is_not_recovered(recovery):
     # The page model saw it and scored it 0.6, so the user's 0.8 rejected it
-    boxes, near_calls = recovery(weak=WEAK_TEXT, **{"outside_text.confidence": 0.8})
+    boxes, near_calls = recovery(weak=WEAK_TEXT, **{"outside_text.sfx_confidence": 0.8})
 
-    assert recovery.detector.page_confidences == [0.8, 0.35]
+    assert recovery.detector.page_confidences == [(0.8, 0.48), (0.35, 0.48)]
     assert near_calls == []
     assert boxes == [YOLO_BOX]
 
@@ -906,7 +914,7 @@ def test_text_a_raised_osb_confidence_drops_is_not_recovered(recovery):
 def test_default_osb_confidence_runs_one_page_pass(recovery):
     boxes, near_calls = recovery(weak=WEAK_TEXT)
 
-    assert recovery.detector.page_confidences == [0.35]
+    assert recovery.detector.page_confidences == [(0.35, 0.48)]
     assert near_calls == []  # the weak detection is kept, so nothing is left to recover
     assert boxes == [YOLO_BOX, WEAK_TEXT]
 
@@ -914,11 +922,18 @@ def test_default_osb_confidence_runs_one_page_pass(recovery):
 def test_text_the_page_model_never_saw_is_still_recovered_at_a_raised_confidence(
     recovery,
 ):
-    boxes, near_calls = recovery(**{"outside_text.confidence": 0.7})
+    boxes, near_calls = recovery(
+        **{
+            "outside_text.sfx_confidence": 0.7,
+            "outside_text.narration_confidence": 0.75,
+        }
+    )
 
     assert near_calls == [(50, 200, 94, 220)]
     assert len(recovery.detector.near_confidences) == 1
-    assert recovery.detector.near_confidences[0] > otp.OSB_RECOVERY_CONFIDENCE
+    sfx_near, narr_near = recovery.detector.near_confidences[0]
+    assert sfx_near > otp.OSB_RECOVERY_CONFIDENCE
+    assert narr_near > otp.OSB_RECOVERY_NARRATION_CONFIDENCE
     assert boxes == [YOLO_BOX, (50, 200, 94, 220)]
 
 
@@ -1000,7 +1015,9 @@ def test_zero_glyph_filter_drops_mid_conf_box_without_text_support(
                 (np.array([300.0, 100.0, 350.0, 150.0], dtype=np.float32), 0.80, 2),
             ]
 
-        def detect_text_near(self, image_cv, boxes, confidence):
+        def detect_text_near(
+            self, image_cv, boxes, confidence, narration_confidence=None
+        ):
             return [[] for _ in boxes]
 
         def get_text_masks(self, *args, existing_results=None, **kwargs):
@@ -1035,7 +1052,9 @@ def test_prepare_outside_text_work_runs_post_recovery_sfx_merge_and_cover_fallba
         def detect_outside_text(self, *args, **kwargs):
             return list(self._primary)
 
-        def detect_text_near(self, image_cv, boxes, confidence):
+        def detect_text_near(
+            self, image_cv, boxes, confidence, narration_confidence=None
+        ):
             return [
                 [((float(b[0]), float(b[1]), float(b[2]), float(b[3])), 0.85, 2)]
                 for b in boxes
@@ -1080,9 +1099,11 @@ def test_prepare_outside_text_work_runs_post_recovery_sfx_merge_and_cover_fallba
     # Case 2: zero-OSB single-panel cover triggers fallback when recovery finds nothing
     cover_box = [(np.array([35.0, 35.0, 185.0, 65.0], dtype=np.float32), 0.18, 1)]
     stub_cover = _StubDetector([], cover_box)
-    stub_cover.detect_text_near = lambda image_cv, boxes, confidence: [
-        [] for _ in boxes
-    ]
+    stub_cover.detect_text_near = (
+        lambda image_cv, boxes, confidence, narration_confidence=None: [
+            [] for _ in boxes
+        ]
+    )
     monkeypatch.setattr(otp, "OutsideTextDetector", lambda **kwargs: stub_cover)
     work2 = otp.prepare_outside_text_work(
         page, config, "page.png", "PNG", bubble_data=[], panels=[(0, 0, 400, 300)]

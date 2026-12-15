@@ -17,8 +17,9 @@ from utils.logging import log_message
 
 RFDETR_COMIC_LAYOUT_REPO_ID = "meangrinch/rfdetr-seg-2xlarge-comic-layout"
 RFDETR_COMIC_LAYOUT_WEIGHTS_FILENAME = "model.safetensors"
-RFDETR_COMIC_LAYOUT_RESOLUTION = 1056
-RFDETR_COMIC_LAYOUT_POSITIONAL_ENCODING_SIZE = 64
+RFDETR_COMIC_LAYOUT_RESOLUTION = 960
+RFDETR_COMIC_LAYOUT_POSITIONAL_ENCODING_SIZE = 72
+_POSITION_EMBEDDINGS_KEY = "backbone.0.encoder.encoder.embeddings.position_embeddings"
 RFDETR_COMIC_LAYOUT_CLASS_NAMES: tuple[str, ...] = (
     "speech_bubble",
     "narration_block",
@@ -262,6 +263,17 @@ class RFDETRComicLayoutDetector:
         return image, h, w
 
 
+def _infer_positional_encoding_size(state_dict: dict[str, torch.Tensor]) -> int:
+    """Infer DINOv2 patch-grid side length from `position_embeddings` (1 + side^2 tokens)."""
+    pos_embed = state_dict.get(_POSITION_EMBEDDINGS_KEY)
+    if pos_embed is not None and pos_embed.ndim >= 2 and pos_embed.shape[1] > 1:
+        tokens = int(pos_embed.shape[1]) - 1
+        side = round(tokens**0.5)
+        if side * side == tokens:
+            return side
+    return RFDETR_COMIC_LAYOUT_POSITIONAL_ENCODING_SIZE
+
+
 def build_rfdetr_comic_layout_predictor(
     weights_path: Path | str,
     device: torch.device | str,
@@ -279,6 +291,8 @@ def build_rfdetr_comic_layout_predictor(
 
     dev = torch.device(device)
     inference_dtype = resolve_rfdetr_inference_dtype(dev)
+    state_dict = load_file(str(weights_path), device="cpu")
+    pos_enc_size = _infer_positional_encoding_size(state_dict)
     # Suppress expected random-init warnings while constructing the empty architecture
     # immediately before loading our strict safetensors checkpoint.
     rfdetr_logger = logging.getLogger("rf-detr")
@@ -291,12 +305,11 @@ def build_rfdetr_comic_layout_predictor(
                 pretrain_weights=None,
                 num_classes=len(RFDETR_COMIC_LAYOUT_CLASS_NAMES),
                 resolution=RFDETR_COMIC_LAYOUT_RESOLUTION,
-                positional_encoding_size=RFDETR_COMIC_LAYOUT_POSITIONAL_ENCODING_SIZE,
+                positional_encoding_size=pos_enc_size,
                 device=str(dev),
             )
     finally:
         rfdetr_logger.setLevel(prev_log_level)
-    state_dict = load_file(str(weights_path), device="cpu")
     base.model.model.load_state_dict(state_dict, strict=True)
     base.model.class_names = list(RFDETR_COMIC_LAYOUT_CLASS_NAMES)
     predictor = base.inference(compile=False, batch_size=1, dtype=inference_dtype)

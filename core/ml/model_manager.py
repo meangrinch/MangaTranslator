@@ -1,5 +1,6 @@
 import contextlib
 import fnmatch
+import hashlib
 import logging
 import os
 import shutil
@@ -8,7 +9,12 @@ from enum import Enum
 from pathlib import Path
 
 import torch
-from huggingface_hub import hf_hub_download, snapshot_download
+from huggingface_hub import (
+    get_hf_file_metadata,
+    hf_hub_download,
+    hf_hub_url,
+    snapshot_download,
+)
 from spandrel import ModelLoader
 from transformers import (
     RTDetrImageProcessor,
@@ -775,6 +781,69 @@ class ModelManager:
         with self.flux_inference_lock:
             self.sdcpp_server_manager.shutdown_servers(verbose=verbose)
 
+    @staticmethod
+    def _read_hf_download_etag(target_dir: Path, filename: str) -> str | None:
+        """Read the ETag recorded by huggingface_hub in `<target_dir>/.cache/huggingface/download/`."""
+        meta_path = (
+            target_dir / ".cache" / "huggingface" / "download" / f"{filename}.metadata"
+        )
+        if not meta_path.is_file():
+            return None
+        try:
+            lines = meta_path.read_text(encoding="utf-8").splitlines()
+            if len(lines) >= 2:
+                return lines[1].strip().strip('"') or None
+        except OSError:
+            pass
+        return None
+
+    @staticmethod
+    def _sha256_file(path: Path) -> str:
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _has_newer_hf_file(
+        self,
+        repo_id: str,
+        filename: str,
+        target: Path,
+        token: str | None = None,
+        verbose: bool = False,
+    ) -> bool:
+        """Return True if the remote Hugging Face file differs from the local `target`."""
+        try:
+            url = hf_hub_url(repo_id=repo_id, filename=filename)
+            metadata = get_hf_file_metadata(url, token=token, timeout=5)
+            remote_etag = (getattr(metadata, "etag", None) or "").strip().strip('"')
+        except Exception as e:
+            log_message(
+                f"Could not check Hugging Face for updates to {target.name} ({e}); "
+                "using cached local weights.",
+                verbose=verbose,
+            )
+            return False
+
+        if not remote_etag:
+            return False
+
+        local_etag = self._read_hf_download_etag(target.parent, filename)
+        if local_etag and local_etag == remote_etag:
+            return False
+
+        # For LFS files (64-char SHA256 ETag), verify the file content itself so a
+        # manually replaced local file isn't re-downloaded when .metadata is stale.
+        if len(remote_etag) == 64:
+            try:
+                if self._sha256_file(target) == remote_etag.lower():
+                    return False
+            except OSError:
+                return True
+
+        return True
+
     def _ensure_hf_file(
         self,
         repo_id: str,
@@ -782,8 +851,9 @@ class ModelManager:
         target: Path,
         token: str | None = None,
         verbose: bool = False,
+        check_updates: bool = False,
     ) -> Path:
-        """Download file from Hugging Face if it doesn't exist.
+        """Download file from Hugging Face if it doesn't exist (or changed when `check_updates=True`).
 
         Args:
             repo_id: Hugging Face repository ID
@@ -791,29 +861,42 @@ class ModelManager:
             target: Path where file should be saved
             token: Optional Hugging Face token
             verbose: Whether to print verbose logging
+            check_updates: When True, compare local ETag/hash against Hugging Face and
+                automatically re-download if the repo file was updated in-place.
 
         Returns:
             Path to the file (inside the HF cache when use_hf_cache is set)
         """
+        effective_token = token or self.hf_token or os.environ.get("HF_TOKEN")
         if self.use_hf_cache:
             self._enable_hf_xet_high_performance()
             return Path(
                 hf_hub_download(
                     repo_id=repo_id,
                     filename=filename,
-                    token=token or self.hf_token or os.environ.get("HF_TOKEN"),
+                    token=effective_token,
                 )
             )
+        needs_update = False
         if target.exists():
             self._remove_empty_child_dirs(target.parent, verbose=verbose)
-            return target
+            if not check_updates or not self._has_newer_hf_file(
+                repo_id, filename, target, token=effective_token, verbose=verbose
+            ):
+                return target
+            needs_update = True
         target.parent.mkdir(parents=True, exist_ok=True)
         log_message(
-            f"Downloading {target.name} from Hugging Face ({repo_id})...",
+            (
+                f"Newer version of {target.name} available on Hugging Face ({repo_id}); "
+                "downloading update..."
+                if needs_update
+                else f"Downloading {target.name} from Hugging Face ({repo_id})..."
+            ),
+            always_print=needs_update,
             verbose=verbose,
         )
         self._enable_hf_xet_high_performance()
-        effective_token = token or self.hf_token or os.environ.get("HF_TOKEN")
         if effective_token:
             os.environ["HF_TOKEN"] = effective_token
         downloaded = hf_hub_download(
@@ -821,6 +904,7 @@ class ModelManager:
             filename=filename,
             local_dir=str(target.parent),
             token=effective_token,
+            force_download=needs_update,
         )
         downloaded_path = Path(downloaded)
         if downloaded_path != target:
@@ -1015,6 +1099,7 @@ class ModelManager:
                 path,
                 token=token,
                 verbose=verbose,
+                check_updates=True,
             )
 
             try:

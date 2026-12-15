@@ -688,7 +688,7 @@ def process_single_bubble(
 
 def clean_speech_bubbles(
     image_input: str | Path | Image.Image,
-    confidence: float = 0.35,
+    confidence: float = 0.42,
     pre_computed_detections=None,
     device=None,
     thresholding_value: int = 200,

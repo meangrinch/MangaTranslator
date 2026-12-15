@@ -605,6 +605,7 @@ class OutsideTextDetector:
         panels: list | None = None,
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
         log_info: bool = True,
+        narration_confidence: float | None = None,
     ):
         """Detect non-dialogue text (`narration_block` and `sfx_text`) from RF-DETR layout.
 
@@ -668,7 +669,11 @@ class OutsideTextDetector:
                 )
                 provided_bubble_boxes = None
 
-        target_classes = CAPTION_ONLY_CLASS_IDS if caption_boxes_only else OSB_CLASS_IDS
+        sfx_conf = float(confidence)
+        narr_conf = (
+            sfx_conf if narration_confidence is None else float(narration_confidence)
+        )
+        min_query_conf = narr_conf if caption_boxes_only else min(sfx_conf, narr_conf)
         if log_info:
             if caption_boxes_only:
                 log_message(
@@ -678,7 +683,7 @@ class OutsideTextDetector:
             else:
                 log_message("Running RF-DETR OSB text detection...", always_print=True)
 
-        floor_confidence = min(float(confidence), DEFAULT_LAYOUT_CACHE_FLOOR)
+        floor_confidence = min(min_query_conf, DEFAULT_LAYOUT_CACHE_FLOOR)
         layout_floor = detect_comic_layout(
             image_pil,
             self.manager,
@@ -687,7 +692,6 @@ class OutsideTextDetector:
             token=self.hf_token,
             verbose=verbose,
         )
-        layout = layout_floor.filter(min_confidence=float(confidence))
 
         if provided_bubble_boxes is not None:
             bubble_boxes_np = np.asarray(
@@ -697,24 +701,37 @@ class OutsideTextDetector:
             # speech bubbles, so do not exempt them via narration_block overlaps.
             exempt_narration_boxes = []
         else:
-            bubble_layout = layout.filter(
-                class_ids=(CLASS_SPEECH_BUBBLE,), min_confidence=confidence
+            bubble_layout = layout_floor.filter(
+                class_ids=(CLASS_SPEECH_BUBBLE,), min_confidence=min_query_conf
             )
             bubble_boxes_np = bubble_layout.xyxy
-            narration_layout = layout.filter(
-                class_ids=(CLASS_NARRATION_BLOCK,), min_confidence=confidence
+            narration_layout = layout_floor.filter(
+                class_ids=(CLASS_NARRATION_BLOCK,), min_confidence=narr_conf
             )
             exempt_narration_boxes = list(text_free_boxes) if text_free_boxes else []
             if len(narration_layout) > 0:
                 exempt_narration_boxes.extend(narration_layout.xyxy)
 
-        osb_layout = layout.filter(class_ids=target_classes, min_confidence=confidence)
+        narr_osb = layout_floor.filter(
+            class_ids=CAPTION_ONLY_CLASS_IDS, min_confidence=narr_conf
+        )
         base_results = [
             (box.copy(), float(conf), int(cls_id))
             for box, conf, cls_id in zip(
-                osb_layout.xyxy, osb_layout.confidence, osb_layout.class_id, strict=True
+                narr_osb.xyxy, narr_osb.confidence, narr_osb.class_id, strict=True
             )
         ]
+        if not caption_boxes_only:
+            sfx_osb = layout_floor.filter(
+                class_ids=(CLASS_SFX_TEXT,), min_confidence=sfx_conf
+            )
+            base_results.extend(
+                (box.copy(), float(conf), int(cls_id))
+                for box, conf, cls_id in zip(
+                    sfx_osb.xyxy, sfx_osb.confidence, sfx_osb.class_id, strict=True
+                )
+            )
+            base_results.sort(key=lambda item: item[1], reverse=True)
 
         final_results = list(base_results)
 
@@ -749,8 +766,8 @@ class OutsideTextDetector:
             effective_panels = (
                 panels
                 if panels is not None
-                else layout.filter(
-                    class_ids=(CLASS_FRAME,), min_confidence=confidence
+                else layout_floor.filter(
+                    class_ids=(CLASS_FRAME,), min_confidence=min_query_conf
                 ).xyxy.tolist()
             )
             span_floor = min(floor_confidence, SPLIT_SFX_SPAN_FLOOR)
@@ -888,7 +905,11 @@ class OutsideTextDetector:
         return rescued
 
     def detect_text_near(
-        self, image_cv: np.ndarray, boxes: list, confidence: float
+        self,
+        image_cv: np.ndarray,
+        boxes: list,
+        confidence: float,
+        narration_confidence: float | None = None,
     ) -> list[list[tuple[tuple[float, float, float, float], float, int]]]:
         """OSB text detections for each region, from padded crops around it using RF-DETR,
         as (page box, confidence, class_id) tuples.
@@ -897,6 +918,11 @@ class OutsideTextDetector:
         least two scales including the widest context crop so tight-crop art/clothing
         hallucinations are filtered out.
         """
+        sfx_conf = float(confidence)
+        narr_conf = (
+            sfx_conf if narration_confidence is None else float(narration_confidence)
+        )
+        query_conf = min(sfx_conf, narr_conf)
         detector = self.manager.load_rfdetr_comic_layout(token=self.hf_token)
         img_h, img_w = image_cv.shape[:2]
         regions = [tuple(int(c) for c in box) for box in boxes]
@@ -922,10 +948,12 @@ class OutsideTextDetector:
         found = [[] for _ in regions]
         hit_ordinals: list[set[int]] = [set() for _ in regions]
         for index, ordinal, origin, crop in crops:
-            result = detector.predict(crop, threshold=confidence).filter(
-                class_ids=OSB_CLASS_IDS, min_confidence=confidence
+            result = detector.predict(crop, threshold=query_conf).filter(
+                class_ids=OSB_CLASS_IDS, min_confidence=query_conf
             )
-            dets = self._near_detections(result, origin, regions[index], confidence)
+            dets = self._near_detections(
+                result, origin, regions[index], sfx_conf, narr_conf
+            )
             if dets:
                 hit_ordinals[index].add(ordinal)
                 found[index] += dets
@@ -940,27 +968,37 @@ class OutsideTextDetector:
                     found[index] = []
         return found
 
-    def _near_detections(self, result, origin, region, confidence):
+    def _near_detections(
+        self,
+        result,
+        origin,
+        region,
+        confidence: float,
+        narration_confidence: float | None = None,
+    ):
         if len(result) == 0:
             return []
         ox, oy = origin
+        narr_conf = confidence if narration_confidence is None else narration_confidence
         kept = []
         for det, conf, cls_id in zip(
             result.xyxy, result.confidence, result.class_id, strict=True
         ):
             conf = float(conf)
+            cls_id_int = int(cls_id)
+            min_conf = narr_conf if cls_id_int == CLASS_NARRATION_BLOCK else confidence
             det = (
                 float(det[0]) + ox,
                 float(det[1]) + oy,
                 float(det[2]) + ox,
                 float(det[3]) + oy,
             )
-            if conf < confidence or not (
+            if conf < min_conf or not (
                 self.box_ioa(region, det) > NEAR_REGION_IN_DETECTION
                 or self.box_ioa(det, region) > NEAR_DETECTION_IN_REGION
             ):
                 continue
-            kept.append((det, conf, int(cls_id)))
+            kept.append((det, conf, cls_id_int))
         return kept
 
     def get_text_masks(

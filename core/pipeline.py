@@ -542,6 +542,7 @@ def _detect_strip_text_rows(
         conjoined_confidence=config.detection.conjoined_confidence,
         image_override=crop,
         hf_token=config.huggingface_token,
+        narration_confidence=config.outside_text.narration_confidence,
     )
     boxes = [bubble["bbox"] for bubble in bubbles] + list(text_free_boxes)
     return [(int(box[1]), int(box[3])) for box in boxes]
@@ -836,6 +837,7 @@ def _detect_page_bubbles(
         conjoined_confidence=config.detection.conjoined_confidence,
         image_override=image,
         hf_token=config.huggingface_token,
+        narration_confidence=config.outside_text.narration_confidence,
     )
 
 

@@ -93,12 +93,12 @@
   - Try switching to `sam3` (requires `huggingface_token`)
 
 - **OSB text not detected:**
-  - Lower "OSB Text Detection Confidence"
+  - Lower "OSB SFX Detection Confidence" or "OSB Narration Detection Confidence"
   - Disable "Filter False Positives" if valid stylized text is being dropped
 
 - **Art erased or non-text translated as OSB text:**
   - Ensure "Filter False Positives" is enabled
-  - Raise "OSB Text Detection Confidence"
+  - Raise "OSB SFX Detection Confidence" or "OSB Narration Detection Confidence"
   - Disable "Recover Missed Text"
 
 ### Translation

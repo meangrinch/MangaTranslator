@@ -186,10 +186,11 @@ def test_pre_v1_config_resets_detection_confidence_thresholds_on_load(
 
     loaded = settings_manager.get_saved_settings()
 
-    assert loaded["confidence"] == 0.35
+    assert loaded["confidence"] == 0.42
     assert loaded["conjoined_confidence"] == 0.65
     assert loaded["panel_confidence"] == 0.45
-    assert loaded["outside_text_confidence"] == 0.35
+    assert loaded["outside_text_sfx_confidence"] == 0.35
+    assert loaded["outside_text_narration_confidence"] == 0.48
     assert loaded["outside_text_outline_ratio"] == 0.25
     # Read-only load does not rewrite the file on disk
     assert json.loads(config_file.read_text(encoding="utf-8")) == raw
@@ -223,10 +224,12 @@ def test_migrate_config_resets_thresholds_once_and_preserves_later_edits(
     assert settings_manager.migrate_config() is True
     on_disk = json.loads(config_file.read_text(encoding="utf-8"))
     assert on_disk["config_version"] == settings_manager.CURRENT_CONFIG_VERSION
-    assert on_disk["confidence"] == 0.35
+    assert on_disk["confidence"] == 0.42
     assert on_disk["conjoined_confidence"] == 0.65
     assert on_disk["panel_confidence"] == 0.45
-    assert on_disk["outside_text_confidence"] == 0.35
+    assert on_disk["outside_text_sfx_confidence"] == 0.35
+    assert on_disk["outside_text_narration_confidence"] == 0.48
+    assert "outside_text_confidence" not in on_disk
     assert "outside_text_osb_confidence" not in on_disk
     assert on_disk["last_seen_version"] == "1.29.0"
     assert len(logged) == 1
@@ -242,7 +245,8 @@ def test_migrate_config_resets_thresholds_once_and_preserves_later_edits(
             "confidence": 0.6,
             "conjoined_confidence": 0.5,
             "panel_confidence": 0.3,
-            "outside_text_confidence": 0.55,
+            "outside_text_sfx_confidence": 0.4,
+            "outside_text_narration_confidence": 0.55,
         }
     )
     assert "config_version" not in save_msg
@@ -254,7 +258,33 @@ def test_migrate_config_resets_thresholds_once_and_preserves_later_edits(
     assert reloaded["confidence"] == 0.6
     assert reloaded["conjoined_confidence"] == 0.5
     assert reloaded["panel_confidence"] == 0.3
-    assert reloaded["outside_text_confidence"] == 0.55
+    assert reloaded["outside_text_sfx_confidence"] == 0.4
+    assert reloaded["outside_text_narration_confidence"] == 0.55
+
+
+def test_v1_config_migrates_single_osb_confidence_to_v2_split(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "config_version": 1,
+                "confidence": 0.35,
+                "conjoined_confidence": 0.65,
+                "panel_confidence": 0.45,
+                "outside_text_confidence": 0.35,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_manager, "CONFIG_FILE", config_file)
+
+    assert settings_manager.migrate_config() is True
+    on_disk = json.loads(config_file.read_text(encoding="utf-8"))
+    assert on_disk["config_version"] == 2
+    assert on_disk["confidence"] == 0.42
+    assert on_disk["outside_text_sfx_confidence"] == 0.35
+    assert on_disk["outside_text_narration_confidence"] == 0.48
+    assert "outside_text_confidence" not in on_disk
 
 
 def test_migrate_config_handles_missing_and_minimal_configs_quietly(

@@ -76,8 +76,10 @@ OSB_GLYPH_HUE_MIN_SHARE = 0.6
 OSB_GLYPH_HUE_MIN_BG_LAB_DIST = 55.0
 # OSB model confidence on crops that confirms a text region the page-level pass missed
 OSB_RECOVERY_CONFIDENCE = 0.35
-# The page-level OSB confidence (the default) that OSB_RECOVERY_CONFIDENCE was tuned at
+# The page-level SFX OSB confidence (the default) that OSB_RECOVERY_CONFIDENCE was tuned at
 OSB_RECOVERY_REFERENCE_CONFIDENCE = 0.35
+OSB_RECOVERY_NARRATION_CONFIDENCE = 0.48
+OSB_RECOVERY_NARRATION_REFERENCE_CONFIDENCE = 0.48
 # Drop mid/low-confidence OSB detections where SAM-TS-L sees no text at all
 OSB_ZERO_GLYPH_MAX_CONF = 0.60
 OSB_ZERO_GLYPH_MAX_PROB = 0.30
@@ -827,17 +829,20 @@ def _recovers_missed_text(config: MangaTranslatorConfig) -> bool:
     )
 
 
-def _recovery_confidence(osb_confidence: float) -> float:
+def _recovery_confidence(
+    osb_confidence: float,
+    *,
+    base: float = OSB_RECOVERY_CONFIDENCE,
+    reference: float = OSB_RECOVERY_REFERENCE_CONFIDENCE,
+) -> float:
     """Crop confidence that confirms recovered text for a page-level `osb_confidence`.
 
     Above the reference it keeps the same share of the distance to 1.0, so raising OSB
     confidence also tightens recovery; below it, lower crop scores would mostly add art.
     """
-    raised = max(0.0, osb_confidence - OSB_RECOVERY_REFERENCE_CONFIDENCE)
-    headroom = (1.0 - OSB_RECOVERY_CONFIDENCE) / (
-        1.0 - OSB_RECOVERY_REFERENCE_CONFIDENCE
-    )
-    return min(1.0, OSB_RECOVERY_CONFIDENCE + raised * headroom)
+    raised = max(0.0, osb_confidence - reference)
+    headroom = (1.0 - base) / (1.0 - reference)
+    return min(1.0, base + raised * headroom)
 
 
 def _recover_missed_osb_text(
@@ -850,6 +855,7 @@ def _recover_missed_osb_text(
     confidence: float = OSB_RECOVERY_CONFIDENCE,
     rejected_results: list | None = None,
     caption_boxes_only: bool = False,
+    narration_confidence: float | None = None,
 ) -> list:
     """OSB results for text the OSB model missed: glyph-map letters outside every
     bubble and OSB box, kept where the OSB model finds text on crops around them at
@@ -890,8 +896,13 @@ def _recover_missed_osb_text(
         return []
     image_cv = cv2.cvtColor(np.array(pil_image.convert("RGB")), cv2.COLOR_RGB2BGR)
     words = []
+    near_kwargs = (
+        {"narration_confidence": narration_confidence}
+        if narration_confidence is not None
+        else {}
+    )
     near = detector.detect_text_near(
-        image_cv, [group.box for group in groups], confidence
+        image_cv, [group.box for group in groups], confidence, **near_kwargs
     )
     for group, detections in zip(groups, near, strict=True):
         if not detections:
@@ -1194,8 +1205,14 @@ def prepare_outside_text_work(
         panels=panels,
         get_glyph_prob=glyph_map.get,
     )
-    osb_confidence = config.outside_text.confidence
-    outside_text_results = list(detect(confidence=osb_confidence))
+    sfx_confidence = config.outside_text.sfx_confidence
+    narration_confidence = config.outside_text.narration_confidence
+    outside_text_results = list(
+        detect(
+            confidence=sfx_confidence,
+            narration_confidence=narration_confidence,
+        )
+    )
 
     glyph_prob = glyph_map.get() if config.cleaning.text_segmentation else None
     if glyph_prob is not None and outside_text_results:
@@ -1216,16 +1233,28 @@ def prepare_outside_text_work(
                 # caption-only mode — stays out of missed-text recovery
                 rejected = []
                 caption_only = config.outside_text.caption_boxes_only
-                if osb_confidence > OSB_RECOVERY_REFERENCE_CONFIDENCE or caption_only:
-                    ref_conf = min(osb_confidence, OSB_RECOVERY_REFERENCE_CONFIDENCE)
+                sfx_raised = (
+                    not caption_only
+                    and sfx_confidence > OSB_RECOVERY_REFERENCE_CONFIDENCE
+                )
+                narr_raised = (
+                    narration_confidence > OSB_RECOVERY_NARRATION_REFERENCE_CONFIDENCE
+                )
+                if sfx_raised or narr_raised or caption_only:
+                    ref_sfx = min(sfx_confidence, OSB_RECOVERY_REFERENCE_CONFIDENCE)
+                    ref_narr = min(
+                        narration_confidence,
+                        OSB_RECOVERY_NARRATION_REFERENCE_CONFIDENCE,
+                    )
                     log_message(
                         f"Checking reference OSB detections at "
-                        f"{ref_conf} confidence to "
+                        f"sfx={ref_sfx}, narration={ref_narr} confidence to "
                         f"exclude from missed-text recovery...",
                         verbose=verbose,
                     )
                     rejected = detect(
-                        confidence=ref_conf,
+                        confidence=ref_sfx,
+                        narration_confidence=ref_narr,
                         caption_boxes_only=False,
                         log_info=False,
                     )
@@ -1236,7 +1265,12 @@ def prepare_outside_text_work(
                     glyph_prob,
                     outside_detector,
                     verbose,
-                    confidence=_recovery_confidence(osb_confidence),
+                    confidence=_recovery_confidence(sfx_confidence),
+                    narration_confidence=_recovery_confidence(
+                        narration_confidence,
+                        base=OSB_RECOVERY_NARRATION_CONFIDENCE,
+                        reference=OSB_RECOVERY_NARRATION_REFERENCE_CONFIDENCE,
+                    ),
                     rejected_results=rejected,
                     caption_boxes_only=caption_only,
                 )

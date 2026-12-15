@@ -291,7 +291,7 @@ def main():
     parser.add_argument(
         "--confidence",
         type=float,
-        default=0.35,
+        default=0.42,
         help="Confidence threshold for speech bubble detection (0.0-1.0)",
     )
     parser.add_argument(
@@ -1062,10 +1062,16 @@ def main():
         help="Proximity ratio for grouping nearby text boxes (as fraction of image dimension)",
     )
     parser.add_argument(
-        "--osb-confidence",
+        "--osb-sfx-confidence",
         type=float,
         default=0.35,
-        help="Confidence threshold for OSB text detection (0.0-1.0)",
+        help="Confidence threshold for OSB SFX text detection (0.0-1.0)",
+    )
+    parser.add_argument(
+        "--osb-narration-confidence",
+        type=float,
+        default=0.48,
+        help="Confidence threshold for OSB narration/caption box detection (0.0-1.0)",
     )
     parser.add_argument(
         "--osb-caption-boxes-only",
@@ -1432,7 +1438,8 @@ def main():
             group_inpainting_regions=args.osb_group_inpainting_regions,
             preserve_art=args.osb_preserve_art,
             kontext_residual_diff_threshold=args.osb_kontext_residual_threshold,
-            confidence=args.osb_confidence,
+            sfx_confidence=args.osb_sfx_confidence,
+            narration_confidence=args.osb_narration_confidence,
             caption_boxes_only=args.osb_caption_boxes_only,
             recover_missed_text=args.osb_recover_missed_text,
             seed=args.osb_seed,
