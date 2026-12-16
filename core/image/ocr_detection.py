@@ -375,6 +375,44 @@ class OutsideTextDetector:
                 return None
         return hue_lab
 
+    def _filter_nested_after_merge(
+        self,
+        results: list,
+        merged_members: dict[int, np.ndarray],
+    ) -> list:
+        """Drop boxes nested inside kept detections without letting a diagonal merge
+        union's empty corners swallow unrelated boxes outside its merged members."""
+        if len(results) <= 1:
+            return results
+
+        indexed = sorted(
+            enumerate(results),
+            key=lambda item: self.box_area(item[1][0]),
+            reverse=True,
+        )
+        kept: list[tuple[int, object]] = []
+        for orig_idx, current_result in indexed:
+            current_bbox = current_result[0]
+            current_area = self.box_area(current_bbox)
+            is_nested = False
+            for kept_idx, kept_result in kept:
+                if not self.box_is_inside(current_bbox, kept_result[0]):
+                    continue
+                members = merged_members.get(kept_idx)
+                if members is not None:
+                    member_overlap = sum(
+                        self.box_intersection_area(current_bbox, m) for m in members
+                    )
+                    if current_area <= 0.0 or member_overlap < 0.5 * current_area:
+                        continue
+                is_nested = True
+                break
+            if is_nested:
+                continue
+            kept.append((orig_idx, current_result))
+
+        return [res for _, res in kept]
+
     def _merge_split_sfx_once(
         self,
         results: list,
@@ -384,6 +422,7 @@ class OutsideTextDetector:
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
         allow_glyph_overlap: bool = True,
         image_rgb: np.ndarray | None = None,
+        pass2_min_pair_index: int | None = None,
     ) -> list:
         sfx_indices = [
             i for i, (_, _, cls_id) in enumerate(results) if cls_id == CLASS_SFX_TEXT
@@ -469,6 +508,11 @@ class OutsideTextDetector:
                 for a_pos, i in enumerate(sfx_indices)
                 for j in sfx_indices[a_pos + 1 :]
                 if find(i) != find(j)
+                and (
+                    pass2_min_pair_index is None
+                    or i >= pass2_min_pair_index
+                    or j >= pass2_min_pair_index
+                )
                 and same_panel(i, j)
                 and self.boxes_overlap(results[i][0], results[j][0])
             ]
@@ -492,7 +536,7 @@ class OutsideTextDetector:
                     (glyph_prob > GLYPH_THRESHOLD) & ~bubble_covered
                 )
                 for i, j in overlapping_pairs:
-                    if find(i) == find(j):
+                    if find(i) == find(j) or not hues_compatible(i, j):
                         continue
                     box_i, box_j = results[i][0], results[j][0]
                     for group in glyph_groups:
@@ -520,6 +564,7 @@ class OutsideTextDetector:
             return results
 
         merged_results = []
+        merged_members: dict[int, np.ndarray] = {}
         emitted_roots: set[int] = set()
         for i, res in enumerate(results):
             if i not in parent:
@@ -546,9 +591,10 @@ class OutsideTextDetector:
                 dtype=np.float32,
             )
             merged_conf = max(float(results[m][1]) for m in members)
+            merged_members[len(merged_results)] = member_boxes
             merged_results.append((union_box, merged_conf, CLASS_SFX_TEXT))
 
-        return self.filter_nested_detections(merged_results)
+        return self._filter_nested_after_merge(merged_results, merged_members)
 
     def merge_split_sfx_detections(
         self,
@@ -559,6 +605,7 @@ class OutsideTextDetector:
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
         verbose: bool = False,
         image_pil: Image.Image | None = None,
+        pass2_min_pair_index: int | None = None,
     ) -> list:
         """Merge `sfx_text` detections that split a single SFX across multiple queries.
 
@@ -579,6 +626,7 @@ class OutsideTextDetector:
                 get_glyph_prob=get_glyph_prob,
                 allow_glyph_overlap=round_idx == 0,
                 image_rgb=image_rgb,
+                pass2_min_pair_index=(pass2_min_pair_index if round_idx == 0 else None),
             )
             if len(merged) == len(current):
                 break
@@ -823,6 +871,7 @@ class OutsideTextDetector:
         bubble_boxes: np.ndarray | None = None,
         get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
         verbose: bool = False,
+        recovered_start_index: int | None = None,
     ) -> list:
         """Re-run split-SFX merging after missed-text recovery appends new SFX boxes."""
         if sum(1 for _, _, cls_id in results if cls_id == CLASS_SFX_TEXT) < 2:
@@ -855,6 +904,7 @@ class OutsideTextDetector:
             get_glyph_prob=get_glyph_prob,
             verbose=verbose,
             image_pil=image_rgb,
+            pass2_min_pair_index=recovered_start_index,
         )
 
     def detect_cover_fallback_text(

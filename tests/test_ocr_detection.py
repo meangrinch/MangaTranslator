@@ -945,3 +945,108 @@ def test_detect_outside_text_applies_separate_sfx_and_narration_thresholds(monke
         ((120.0, 100.0, 220.0, 150.0), CLASS_NARRATION_BLOCK),
         ((10.0, 10.0, 100.0, 60.0), CLASS_SFX_TEXT),
     ]
+
+
+def test_merge_split_sfx_diagonal_union_does_not_drop_unrelated_corner_sfx():
+    # Two diagonal SFX pieces merge into a bounding box whose empty top-right corner
+    # encloses an unrelated SFX (like "THUD" next to diagonal "ON AAAH!"); post-merge
+    # nested filtering must not drop a box that does not overlap the merged members.
+    detector = _detector()
+    top_left = (np.array([100, 100, 225, 205], dtype=np.float32), 0.51, CLASS_SFX_TEXT)
+    bot_right = (np.array([210, 195, 340, 340], dtype=np.float32), 0.44, CLASS_SFX_TEXT)
+    corner_thud = (
+        np.array([260, 105, 342, 160], dtype=np.float32),
+        0.70,
+        CLASS_SFX_TEXT,
+    )
+    glyph_prob = np.zeros((400, 400), dtype=np.float32)
+    glyph_prob[110:195, 110:215] = 1.0
+    glyph_prob[205:330, 220:330] = 1.0
+
+    merged = detector.merge_split_sfx_detections(
+        [top_left, bot_right, corner_thud],
+        np.empty((0, 4), dtype=np.float32),
+        panels=[(0, 0, 400, 400)],
+        get_glyph_prob=lambda: glyph_prob,
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in merged}
+    assert boxes == {
+        (100.0, 100.0, 340.0, 340.0),
+        (260.0, 105.0, 342.0, 160.0),
+    }
+
+
+def test_merge_split_sfx_pass2_blocks_mismatched_chromatic_hue():
+    # Pass 2 (overlapping boxes sharing a SAM-TS-L glyph group) must respect the same
+    # chromatic hue guard as Pass 1 so a blue shout cannot absorb an overlapping B&W SFX.
+    detector = _detector()
+    rgb = np.full((400, 400, 3), (180, 175, 170), dtype=np.uint8)
+    glyph_prob = np.zeros((400, 400), dtype=np.float32)
+    # Blue SFX in right box (150..320, 100..260)
+    rgb[110:250, 180:310] = (0, 50, 250)
+    glyph_prob[110:250, 180:310] = 1.0
+    # Achromatic SFX in left box (40..170, 160..280) overlapping by 20 px
+    rgb[170:270, 50:145] = (20, 20, 20)
+    glyph_prob[170:270, 50:145] = 1.0
+
+    blue_box = (np.array([150, 100, 320, 260], dtype=np.float32), 0.51, CLASS_SFX_TEXT)
+    bw_box = (np.array([40, 160, 170, 280], dtype=np.float32), 0.46, CLASS_SFX_TEXT)
+
+    merged = detector.merge_split_sfx_detections(
+        [blue_box, bw_box],
+        np.empty((0, 4), dtype=np.float32),
+        panels=[(0, 0, 400, 400)],
+        get_glyph_prob=lambda: glyph_prob,
+        image_pil=Image.fromarray(rgb),
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in merged}
+    assert boxes == {
+        (150.0, 100.0, 320.0, 260.0),
+        (40.0, 160.0, 170.0, 280.0),
+    }
+
+
+def test_merge_post_recovery_sfx_does_not_pass2_merge_pre_recovery_pair(monkeypatch):
+    # Pre-recovery boxes already passed round-0 Pass 2; an inflated diagonal union box
+    # overlapping a pre-recovery neighbor must not absorb it when merge_post_recovery_sfx
+    # runs after recovering an unrelated region elsewhere on the page.
+    model = _FakeLayoutCropModel([])
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (400, 500), "white")
+    glyph_prob = np.zeros((500, 400), dtype=np.float32)
+    glyph_prob[110:250, 180:310] = 1.0
+    glyph_prob[170:270, 50:145] = 1.0
+    glyph_prob[360:440, 50:140] = 1.0
+
+    inflated_pre = (
+        np.array([150, 100, 320, 260], dtype=np.float32),
+        0.51,
+        CLASS_SFX_TEXT,
+    )
+    neighbor_pre = (
+        np.array([40, 160, 170, 280], dtype=np.float32),
+        0.46,
+        CLASS_SFX_TEXT,
+    )
+    recovered_elsewhere = (
+        np.array([45, 355, 145, 445], dtype=np.float32),
+        0.70,
+        CLASS_SFX_TEXT,
+    )
+
+    merged = detector.merge_post_recovery_sfx(
+        [inflated_pre, neighbor_pre, recovered_elsewhere],
+        page,
+        panels=[(0, 0, 400, 500)],
+        get_glyph_prob=lambda: glyph_prob,
+        recovered_start_index=2,
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in merged}
+    assert boxes == {
+        (150.0, 100.0, 320.0, 260.0),
+        (40.0, 160.0, 170.0, 280.0),
+        (45.0, 355.0, 145.0, 445.0),
+    }

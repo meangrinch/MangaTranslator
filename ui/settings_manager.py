@@ -218,7 +218,7 @@ DEFAULT_SETTINGS = {
     "reading_direction": "rtl",
     "translation_mode": "one-step",
     "ocr_method": "LLM",
-    "confidence": 0.42,
+    "confidence": 0.40,
     "conjoined_confidence": 0.65,
     "panel_confidence": 0.45,
     "seg_model": "rfdetr",  # "sam3", "sam2", or "rfdetr"
@@ -311,7 +311,7 @@ DEFAULT_SETTINGS = {
     "outside_text_preserve_art": True,
     "outside_text_kontext_residual_diff_threshold": 0.15,
     "outside_text_sfx_confidence": 0.35,
-    "outside_text_narration_confidence": 0.48,
+    "outside_text_narration_confidence": 0.45,
     "outside_text_caption_boxes_only": False,
     "outside_text_recover_missed_text": True,
     "outside_text_enable_false_positive_filtering": True,

@@ -78,8 +78,8 @@ OSB_GLYPH_HUE_MIN_BG_LAB_DIST = 55.0
 OSB_RECOVERY_CONFIDENCE = 0.35
 # The page-level SFX OSB confidence (the default) that OSB_RECOVERY_CONFIDENCE was tuned at
 OSB_RECOVERY_REFERENCE_CONFIDENCE = 0.35
-OSB_RECOVERY_NARRATION_CONFIDENCE = 0.48
-OSB_RECOVERY_NARRATION_REFERENCE_CONFIDENCE = 0.48
+OSB_RECOVERY_NARRATION_CONFIDENCE = 0.45
+OSB_RECOVERY_NARRATION_REFERENCE_CONFIDENCE = 0.45
 # Drop mid/low-confidence OSB detections where SAM-TS-L sees no text at all
 OSB_ZERO_GLYPH_MAX_CONF = 0.60
 OSB_ZERO_GLYPH_MAX_PROB = 0.30
@@ -1274,6 +1274,7 @@ def prepare_outside_text_work(
                     rejected_results=rejected,
                     caption_boxes_only=caption_only,
                 )
+                pre_recovery_count = len(outside_text_results)
                 outside_text_results = list(outside_text_results) + list(recovered)
                 if (
                     recovered
@@ -1296,6 +1297,7 @@ def prepare_outside_text_work(
                         bubble_boxes=bubble_boxes_np,
                         get_glyph_prob=glyph_map.get,
                         verbose=verbose,
+                        recovered_start_index=pre_recovery_count,
                     )
             except CancellationError:
                 raise

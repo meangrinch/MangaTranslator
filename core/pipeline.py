@@ -50,10 +50,12 @@ from .component_order_debug import (
 )
 from .image.cleaning import clean_speech_bubbles, retry_cleaning_with_otsu
 from .image.detection import detect_panels, detect_speech_bubbles
+from .image.glyph_mask import THRESHOLD as GLYPH_THRESHOLD
 from .image.image_utils import (
     convert_image_to_target_mode,
     cv2_to_pil,
     estimate_glyph_size,
+    estimate_glyph_size_from_glyph_mask,
     pil_to_cv2,
     resize_to_max_side,
     save_image_with_compression,
@@ -99,6 +101,9 @@ AUTO_FONT_TYPICAL_CAP_HEIGHT = 13.0
 # Ink parts at which one bubble's measurement is fully trusted. Bubbles with fewer count for
 # less, and a page that cannot reach it in total (e.g. a lone "..." bubble) is unmeasurable.
 AUTO_FONT_TRUSTED_INK_PARTS = 10
+# Minimum ink parts required to trust a single narration box's own glyph measurement
+# (filters out ellipsis-only "..." boxes while allowing short captions like "LATER").
+AUTO_FONT_NARRATION_MIN_PARTS = 4
 # Translation errors that fail the page instead of leaving error text in its bubbles.
 # utils/endpoints/_http.py words its errors to match these.
 CRITICAL_TRANSLATION_ERRORS = (
@@ -188,6 +193,81 @@ def _resolve_main_max_font(
     auto_max = max(min_font, min(max_font, auto_max))
     log_message(f"Auto font size: {auto_max}", verbose=verbose)
     return auto_max
+
+
+def _resolve_narration_max_fonts(
+    config: MangaTranslatorConfig,
+    page_image: np.ndarray,
+    sorted_bubble_data: list[dict[str, Any]],
+    min_font: int,
+    max_font: int,
+    glyph_prob: np.ndarray | None,
+    verbose: bool,
+) -> None:
+    """Attach per-box `max_font_size` ceilings to narration OSB entries when auto font size is on.
+
+    Measures each narration box independently so quiet bordered captions stay near their
+    original lettering size while dramatic titles/banners keep their larger size and SFX
+    entries remain uncapped.
+    """
+    if not config.rendering.auto_font_size:
+        return
+
+    narration_entries = [
+        b
+        for b in sorted_bubble_data
+        if b.get("is_outside_text") and b.get("osb_type") == "narration"
+    ]
+    if not narration_entries:
+        return
+
+    gray = (
+        page_image
+        if page_image.ndim == 2
+        else cv2.cvtColor(page_image, cv2.COLOR_BGR2GRAY)
+    )
+    cjk_source = config.translation.input_language.lower().startswith(
+        AUTO_FONT_CJK_LANGUAGE_PREFIXES
+    )
+    glyph_mask = glyph_prob > GLYPH_THRESHOLD if glyph_prob is not None else None
+    cap_ratio_cache: dict[str, float] = {}
+
+    for entry in narration_entries:
+        bbox = entry.get("original_bbox") or entry.get("bbox")
+        if not bbox or len(bbox) < 4:
+            continue
+
+        if glyph_mask is not None:
+            measured = estimate_glyph_size_from_glyph_mask(
+                gray, bbox, glyph_mask, cjk_source
+            )
+        else:
+            x1, y1, x2, y2 = (max(0, round(v)) for v in bbox[:4])
+            box_mask = np.zeros_like(gray)
+            box_mask[y1:y2, x1:x2] = 255
+            measured = estimate_glyph_size(gray, bbox, box_mask, cjk_source)
+
+        if measured is None:
+            continue
+        glyph_size, parts = measured
+        if parts < AUTO_FONT_NARRATION_MIN_PARTS:
+            continue
+
+        font_dir = resolve_osb_font_dir(entry, config)
+        cap_ratio = cap_ratio_cache.get(font_dir)
+        if cap_ratio is None:
+            regular_font_path = find_font_variants(font_dir, verbose=verbose)["regular"]
+            cap_ratio = get_cap_height_ratio(str(regular_font_path))
+            cap_ratio_cache[font_dir] = cap_ratio
+
+        cap_height = glyph_size * (AUTO_FONT_CJK_GLYPH_RATIO if cjk_source else 1.0)
+        auto_max = round(cap_height * config.rendering.auto_font_size_scale / cap_ratio)
+        auto_max = max(min_font, min(max_font, auto_max))
+        entry["max_font_size"] = auto_max
+        log_message(
+            f"Narration auto font size for {tuple(round(v) for v in bbox[:4])}: {auto_max}",
+            verbose=verbose,
+        )
 
 
 def _should_overlap_llm_with_inpaint(config: MangaTranslatorConfig) -> bool:
@@ -1184,7 +1264,10 @@ def _paste_original_crop(image: Image.Image, bubble: dict[str, Any]) -> Image.Im
 
 
 def _text_render_config(
-    config: MangaTranslatorConfig, sizes: _RenderSizes, is_outside_text: bool
+    config: MangaTranslatorConfig,
+    sizes: _RenderSizes,
+    is_outside_text: bool,
+    max_font_size_override: int | None = None,
 ) -> RenderingConfig:
     rendering = config.rendering
     osb = config.outside_text
@@ -1194,9 +1277,14 @@ def _text_render_config(
         rendering.hyphenate_before_scaling
         and supports_long_word_breaking(config.translation.output_language)
     )
+    resolved_max_font = (
+        max_font_size_override
+        if max_font_size_override is not None
+        else (sizes.osb_max_font if is_outside_text else sizes.main_max_font)
+    )
     return RenderingConfig(
         min_font_size=sizes.osb_min_font if is_outside_text else sizes.main_min_font,
-        max_font_size=sizes.osb_max_font if is_outside_text else sizes.main_max_font,
+        max_font_size=resolved_max_font,
         line_spacing_mult=(
             osb.line_spacing_mult if is_outside_text else rendering.line_spacing_mult
         ),
@@ -1320,7 +1408,12 @@ def _render_osb_attempt(
         # Outside text was inpainted, no mask needed
         cleaned_mask=None,
         bubble_color_bgr=(50, 50, 50) if is_dark_text else (255, 255, 255),
-        config=_text_render_config(config, sizes, is_outside_text=True),
+        config=_text_render_config(
+            config,
+            sizes,
+            is_outside_text=True,
+            max_font_size_override=bubble.get("max_font_size"),
+        ),
         verbose=config.verbose,
         bubble_id=bubble_id,
         rotation_deg=rotation_deg,
@@ -1971,6 +2064,15 @@ def translate_and_render(
                 verbose,
             )
         )
+        _resolve_narration_max_fonts(
+            config,
+            page_cv if overlap else pil_to_cv2(full_page_context_source),
+            sorted_bubble_data,
+            sizes.osb_min_font,
+            sizes.osb_max_font,
+            glyph_map.get() if config.cleaning.text_segmentation else None,
+            verbose,
+        )
         translated_texts = generate_test_placeholders(
             sorted_bubble_data=sorted_bubble_data,
             processed_bubbles_info=processed_bubbles_info,
@@ -2018,7 +2120,7 @@ def translate_and_render(
     if current_ocr_texts:
         _attach_ocr_texts(sorted_bubble_data, current_ocr_texts, verbose)
 
-    # The test-mode branch above already resolved the auto font size
+    # The test-mode branch above already resolved the auto font sizes
     if not (config.test_mode and bubble_images_b64):
         sizes = sizes._replace(
             main_max_font=_resolve_main_max_font(
@@ -2031,6 +2133,15 @@ def translate_and_render(
                 strip_glyph_size,
                 verbose,
             )
+        )
+        _resolve_narration_max_fonts(
+            config,
+            page_cv if overlap else pil_to_cv2(full_page_context_source),
+            sorted_bubble_data,
+            sizes.osb_min_font,
+            sizes.osb_max_font,
+            glyph_map.get() if config.cleaning.text_segmentation else None,
+            verbose,
         )
     cleaned = _render_translations(
         cleaned,

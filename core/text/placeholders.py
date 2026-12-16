@@ -66,7 +66,11 @@ def generate_test_placeholders(
             cleaned_mask = probe_info.get("mask")
 
         min_font = osb_min_font if is_outside_text else main_min_font
-        max_font = osb_max_font if is_outside_text else main_max_font
+        max_font = (
+            bubble.get("max_font_size", osb_max_font)
+            if is_outside_text
+            else main_max_font
+        )
         line_spacing = (
             config.outside_text.line_spacing_mult
             if is_outside_text

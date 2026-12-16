@@ -291,7 +291,7 @@ def main():
     parser.add_argument(
         "--confidence",
         type=float,
-        default=0.42,
+        default=0.40,
         help="Confidence threshold for speech bubble detection (0.0-1.0)",
     )
     parser.add_argument(
@@ -1070,7 +1070,7 @@ def main():
     parser.add_argument(
         "--osb-narration-confidence",
         type=float,
-        default=0.48,
+        default=0.45,
         help="Confidence threshold for OSB narration/caption box detection (0.0-1.0)",
     )
     parser.add_argument(

@@ -1321,7 +1321,7 @@ def _sam_masks_for_boxes(
 
 def detect_speech_bubbles(
     image_path: Path,
-    confidence: float = 0.42,
+    confidence: float = 0.40,
     verbose: bool = False,
     device=None,
     seg_model: str = "rfdetr",

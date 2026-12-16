@@ -222,6 +222,55 @@ def estimate_glyph_size(
     return float(np.percentile(sizes, 90)), len(parts)
 
 
+def estimate_glyph_size_from_glyph_mask(
+    gray: np.ndarray,
+    bbox: tuple[int, int, int, int],
+    glyph_mask: np.ndarray,
+    full_width: bool,
+) -> tuple[float, int] | None:
+    """Estimate original lettering size inside a narration box using a glyph ink mask.
+
+    Restricts grayscale ink thresholding to `glyph_mask` so rectangular caption borders
+    and background artwork are ignored, while grayscale contrast splits adjacent glyphs
+    that the segmentation mask bridged together.
+    """
+    img_h, img_w = gray.shape[:2]
+    x1 = max(0, min(img_w, round(bbox[0])))
+    y1 = max(0, min(img_h, round(bbox[1])))
+    x2 = max(0, min(img_w, round(bbox[2])))
+    y2 = max(0, min(img_h, round(bbox[3])))
+    if x2 <= x1 or y2 <= y1:
+        return None
+
+    gp_mask = np.asarray(glyph_mask[y1:y2, x1:x2], dtype=bool)
+    if not gp_mask.any():
+        return None
+
+    crop = gray[y1:y2, x1:x2]
+    bg_mask = ~gp_mask
+    if bg_mask.any():
+        paper = float(np.median(crop[bg_mask]))
+        contrast = GLYPH_INK_CONTRAST_FULL_WIDTH if full_width else GLYPH_INK_CONTRAST
+        if paper < 128:
+            ink = (crop > paper + contrast * (255 - paper)) & gp_mask
+        else:
+            ink = (crop < paper * (1 - contrast)) & gp_mask
+        if not ink.any():
+            ink = gp_mask
+    else:
+        ink = gp_mask
+
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), 8)
+    parts = stats[1:][stats[1:, cv2.CC_STAT_AREA] >= GLYPH_MIN_PART_AREA]
+    if len(parts) == 0:
+        return None
+
+    sizes = parts[:, cv2.CC_STAT_HEIGHT]
+    if full_width:
+        sizes = np.maximum(sizes, parts[:, cv2.CC_STAT_WIDTH])
+    return float(np.percentile(sizes, 90)), len(parts)
+
+
 def _edge_distance_map(cleaned_mask: np.ndarray) -> np.ndarray:
     """Distance from each mask pixel to the nearest non-mask pixel or image edge."""
     distance_map = np.zeros(cleaned_mask.shape, dtype=np.float32)

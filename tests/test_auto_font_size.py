@@ -4,7 +4,10 @@ import torch
 
 from core import pipeline
 from core.config import MangaTranslatorConfig, RenderingConfig, TranslationConfig
-from core.image.image_utils import estimate_glyph_size
+from core.image.image_utils import (
+    estimate_glyph_size,
+    estimate_glyph_size_from_glyph_mask,
+)
 
 CAP_HEIGHT_RATIO = 0.5
 
@@ -201,3 +204,168 @@ def test_auto_font_size_scale_multiplies_resolved_and_fallback_within_limits():
         _resolve(None, auto_font_size_scale=1.3, processing_scale=2.0)
         == expected_fallback
     )
+
+
+def test_estimate_glyph_size_from_glyph_mask_ignores_border_and_splits_touching_blobs():
+    # Double-bordered caption box with 5 crisp 24x20 letters whose SAM-TS-L mask bridges
+    # adjacent glyphs into one continuous strip.
+    gray = np.full((220, 260), 255, dtype=np.uint8)
+    # Outer and inner rectangular black borders
+    gray[10:210, 10:14] = 0
+    gray[10:210, 246:250] = 0
+    gray[10:14, 10:250] = 0
+    gray[206:210, 10:250] = 0
+    gray[22:198, 22:25] = 0
+    gray[22:198, 235:238] = 0
+    gray[22:25, 22:238] = 0
+    gray[195:198, 22:238] = 0
+
+    glyph_mask = np.zeros_like(gray, dtype=bool)
+    for i in range(5):
+        x = 50 + i * 28
+        gray[95:119, x : x + 20] = 0
+    # Bridged SAM-TS-L mask spanning all 5 letters (would read width=132 if not split by ink)
+    glyph_mask[93:121, 48:184] = True
+
+    measured = estimate_glyph_size_from_glyph_mask(
+        gray, (10, 10, 250, 210), glyph_mask, full_width=True
+    )
+
+    assert measured is not None
+    size, parts = measured
+    assert size == pytest.approx(24, abs=1)
+    assert parts == 5
+
+
+def test_resolve_narration_max_fonts_sizes_each_narration_box_and_skips_sfx():
+    # Tall page with a quiet 20 px caption, a dramatic 60 px title, an SFX, and a bubble.
+    gray = np.full((420, 420), 255, dtype=np.uint8)
+    glyph_prob = np.zeros((420, 420), dtype=np.float32)
+
+    # Quiet narration box (10, 10, 410, 150): 6 letters of height 20
+    for i in range(6):
+        x = 40 + i * 32
+        gray[60:80, x : x + 18] = 0
+        glyph_prob[58:82, x - 1 : x + 19] = 0.9
+
+    # Giant title narration box (10, 170, 410, 330): 4 letters of height 60
+    for i in range(4):
+        x = 40 + i * 80
+        gray[220:280, x : x + 48] = 0
+        glyph_prob[218:282, x - 1 : x + 49] = 0.9
+
+    quiet_narr = {
+        "bbox": (10, 10, 410, 150),
+        "original_bbox": (10, 10, 410, 150),
+        "is_outside_text": True,
+        "osb_type": "narration",
+    }
+    title_narr = {
+        "bbox": (10, 170, 410, 330),
+        "original_bbox": (10, 170, 410, 330),
+        "is_outside_text": True,
+        "osb_type": "narration",
+    }
+    sfx = {
+        "bbox": (10, 340, 200, 410),
+        "original_bbox": (10, 340, 200, 410),
+        "is_outside_text": True,
+        "osb_type": "sfx",
+    }
+    bubble = {"bbox": (220, 340, 410, 410), "is_outside_text": False}
+
+    config = MangaTranslatorConfig(
+        device=torch.device("cpu"),
+        translation=TranslationConfig(input_language="English"),
+        rendering=RenderingConfig(auto_font_size=True, auto_font_size_scale=1.1),
+    )
+
+    pipeline._resolve_narration_max_fonts(
+        config,
+        np.dstack([gray] * 3),
+        [quiet_narr, title_narr, sfx, bubble],
+        min_font=10,
+        max_font=180,
+        glyph_prob=glyph_prob,
+        verbose=False,
+    )
+
+    assert quiet_narr["max_font_size"] == round(20 * 1.1 / CAP_HEIGHT_RATIO)
+    assert title_narr["max_font_size"] == round(60 * 1.1 / CAP_HEIGHT_RATIO)
+    assert "max_font_size" not in sfx
+    assert "max_font_size" not in bubble
+
+
+def test_resolve_narration_max_fonts_skips_when_disabled_or_too_few_parts():
+    gray = np.full((200, 200), 255, dtype=np.uint8)
+    glyph_prob = np.zeros((200, 200), dtype=np.float32)
+    # Only 3 small dots ("...") -> below AUTO_FONT_NARRATION_MIN_PARTS
+    for i in range(3):
+        x = 50 + i * 20
+        gray[90:98, x : x + 8] = 0
+        glyph_prob[89:99, x - 1 : x + 9] = 0.9
+
+    ellipsis_narr = {
+        "bbox": (10, 10, 190, 190),
+        "original_bbox": (10, 10, 190, 190),
+        "is_outside_text": True,
+        "osb_type": "narration",
+    }
+    enabled_cfg = MangaTranslatorConfig(
+        device=torch.device("cpu"),
+        translation=TranslationConfig(input_language="English"),
+        rendering=RenderingConfig(auto_font_size=True, auto_font_size_scale=1.1),
+    )
+    pipeline._resolve_narration_max_fonts(
+        enabled_cfg,
+        np.dstack([gray] * 3),
+        [ellipsis_narr],
+        min_font=10,
+        max_font=180,
+        glyph_prob=glyph_prob,
+        verbose=False,
+    )
+    assert "max_font_size" not in ellipsis_narr
+
+    # Even with plenty of glyphs, disabled auto_font_size must leave narration untouched
+    for i in range(6):
+        x = 20 + i * 26
+        gray[120:140, x : x + 16] = 0
+        glyph_prob[119:141, x - 1 : x + 17] = 0.9
+    disabled_cfg = MangaTranslatorConfig(
+        device=torch.device("cpu"),
+        translation=TranslationConfig(input_language="English"),
+        rendering=RenderingConfig(auto_font_size=False),
+    )
+    pipeline._resolve_narration_max_fonts(
+        disabled_cfg,
+        np.dstack([gray] * 3),
+        [ellipsis_narr],
+        min_font=10,
+        max_font=180,
+        glyph_prob=glyph_prob,
+        verbose=False,
+    )
+    assert "max_font_size" not in ellipsis_narr
+
+
+def test_text_render_config_honors_max_font_size_override():
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
+    sizes = pipeline._RenderSizes(
+        main_min_font=8,
+        main_max_font=32,
+        osb_min_font=10,
+        osb_max_font=174,
+        padding_pixels=4.0,
+        osb_padding_pixels=4.0,
+        osb_outline_ratio=0.15,
+    )
+
+    default_cfg = pipeline._text_render_config(config, sizes, is_outside_text=True)
+    capped_cfg = pipeline._text_render_config(
+        config, sizes, is_outside_text=True, max_font_size_override=66
+    )
+
+    assert default_cfg.max_font_size == 174
+    assert capped_cfg.max_font_size == 66
+    assert capped_cfg.min_font_size == 10

@@ -26,7 +26,7 @@ from utils.model_metadata import (
 class UIDetectionSettings:
     """UI state for detection settings."""
 
-    confidence: float = 0.42
+    confidence: float = 0.40
     conjoined_confidence: float = 0.65
     panel_confidence: float = 0.45
     seg_model: str = "rfdetr"  # "sam3", "sam2", or "rfdetr"
@@ -154,7 +154,7 @@ class UIOutsideTextSettings:
     preserve_art: bool = True
     kontext_residual_diff_threshold: float = 0.15
     sfx_confidence: float = 0.35
-    narration_confidence: float = 0.48
+    narration_confidence: float = 0.45
     caption_boxes_only: bool = False
     recover_missed_text: bool = True
     sfx_font_dir: str = ""  # Empty = use main font
@@ -529,7 +529,7 @@ class UIConfigState:
                 ),
                 narration_confidence=data.get(
                     "outside_text_narration_confidence",
-                    defaults.get("outside_text_narration_confidence", 0.48),
+                    defaults.get("outside_text_narration_confidence", 0.45),
                 ),
                 caption_boxes_only=data.get("outside_text_caption_boxes_only", False),
                 recover_missed_text=data.get("outside_text_recover_missed_text", True),

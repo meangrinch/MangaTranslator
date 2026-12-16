@@ -805,7 +805,7 @@ def create_layout(
                             confidence = gr.Slider(
                                 0.1,
                                 1.0,
-                                value=saved_settings.get("confidence", 0.42),
+                                value=saved_settings.get("confidence", 0.40),
                                 step=0.01,
                                 label="Bubble Confidence Threshold",
                                 info="Lower values detect more bubbles, but potentially include false positives.",
@@ -1633,9 +1633,9 @@ def create_layout(
                                 value=saved_settings.get("auto_font_size", True),
                                 label="Auto Font Size",
                                 info=(
-                                    "Match each page's speech bubble font size to its original "
-                                    "lettering, within the Min and Max Font Size limits. Disable to "
-                                    "use the largest size that fits each bubble."
+                                    "Match each page's speech bubble and narration box font sizes to "
+                                    "their original lettering, within the Min and Max Font Size "
+                                    "limits. Disable to use the largest size that fits each box."
                                 ),
                             )
                             auto_font_size_scale = gr.Slider(
@@ -1816,7 +1816,7 @@ def create_layout(
                                     0.0,
                                     1.0,
                                     value=saved_settings.get(
-                                        "outside_text_narration_confidence", 0.48
+                                        "outside_text_narration_confidence", 0.45
                                     ),
                                     step=0.01,
                                     label="OSB Narration Detection Confidence",

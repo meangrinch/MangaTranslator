@@ -49,7 +49,7 @@ def get_provider_api_key(translation_cfg: "TranslationConfig", provider: str) ->
 class DetectionConfig:
     """Configuration for speech bubble detection."""
 
-    confidence: float = 0.42
+    confidence: float = 0.40
     conjoined_confidence: float = 0.65
     panel_confidence: float = 0.45
     seg_model: str = "rfdetr"  # "sam3", "sam2", or "rfdetr"
@@ -198,7 +198,7 @@ class OutsideTextConfig:
     preserve_art: bool = True
     kontext_residual_diff_threshold: float = 0.15
     sfx_confidence: float = 0.35
-    narration_confidence: float = 0.48
+    narration_confidence: float = 0.45
     caption_boxes_only: bool = False  # Target RF-DETR narration_block detections only
     # Add text the OSB model missed: letters the text segmentation model finds outside
     # bubbles and OSB boxes, kept where the OSB model confirms them on crops

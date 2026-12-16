@@ -894,7 +894,7 @@ def test_caption_boxes_only_excludes_page_level_sfx_from_recovery(recovery):
         **{"outside_text.caption_boxes_only": True},
     )
 
-    assert recovery.detector.page_confidences == [(0.35, 0.48), (0.35, 0.48)]
+    assert recovery.detector.page_confidences == [(0.35, 0.45), (0.35, 0.45)]
     assert near_calls == []
     assert boxes == [YOLO_BOX]
 
@@ -906,7 +906,7 @@ def test_text_a_raised_osb_confidence_drops_is_not_recovered(recovery):
     # The page model saw it and scored it 0.6, so the user's 0.8 rejected it
     boxes, near_calls = recovery(weak=WEAK_TEXT, **{"outside_text.sfx_confidence": 0.8})
 
-    assert recovery.detector.page_confidences == [(0.8, 0.48), (0.35, 0.48)]
+    assert recovery.detector.page_confidences == [(0.8, 0.45), (0.35, 0.45)]
     assert near_calls == []
     assert boxes == [YOLO_BOX]
 
@@ -914,7 +914,7 @@ def test_text_a_raised_osb_confidence_drops_is_not_recovered(recovery):
 def test_default_osb_confidence_runs_one_page_pass(recovery):
     boxes, near_calls = recovery(weak=WEAK_TEXT)
 
-    assert recovery.detector.page_confidences == [(0.35, 0.48)]
+    assert recovery.detector.page_confidences == [(0.35, 0.45)]
     assert near_calls == []  # the weak detection is kept, so nothing is left to recover
     assert boxes == [YOLO_BOX, WEAK_TEXT]
 

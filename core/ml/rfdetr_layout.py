@@ -17,7 +17,7 @@ from utils.logging import log_message
 
 RFDETR_COMIC_LAYOUT_REPO_ID = "meangrinch/rfdetr-seg-2xlarge-comic-layout"
 RFDETR_COMIC_LAYOUT_WEIGHTS_FILENAME = "model.safetensors"
-RFDETR_COMIC_LAYOUT_RESOLUTION = 960
+RFDETR_COMIC_LAYOUT_RESOLUTION = 1056
 RFDETR_COMIC_LAYOUT_POSITIONAL_ENCODING_SIZE = 72
 _POSITION_EMBEDDINGS_KEY = "backbone.0.encoder.encoder.embeddings.position_embeddings"
 RFDETR_COMIC_LAYOUT_CLASS_NAMES: tuple[str, ...] = (
