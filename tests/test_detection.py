@@ -8,8 +8,11 @@ from PIL import Image
 
 from core.caching import UnifiedCache
 from core.image.detection import (
+    OVERLAP_NUDGE_INSET_RATIO,
     _pad_parent_mask_with_uncovered_boxes,
     _remove_contained_boxes,
+    _split_overlap_zone_with_box_diagonal,
+    _split_overlap_zone_with_line,
     detect_panels,
     detect_speech_bubbles,
 )
@@ -682,3 +685,81 @@ def test_infer_positional_encoding_size_supports_v1_and_v2_checkpoints():
         _infer_positional_encoding_size({})
         == RFDETR_COMIC_LAYOUT_POSITIONAL_ENCODING_SIZE
     )
+
+
+def test_split_overlap_zone_uses_soft_text_midpoint_when_text_boxes_slightly_overlap():
+    box_a = [261.5, 373.7, 454.9, 713.4]
+    box_b = [261.0, 663.6, 390.2, 809.9]
+    text_a = [[294.6, 419.9, 414.8, 678.5]]
+    text_b = [[294.8, 673.9, 349.3, 790.6]]
+
+    overlap_mask = np.zeros((850, 500), dtype=bool)
+    overlap_mask[664:714, 262:391] = True
+
+    mask_a, mask_b = _split_overlap_zone_with_box_diagonal(
+        overlap_mask,
+        box_a,
+        box_b,
+        text_boxes_a=text_a,
+        text_boxes_b=text_b,
+        group_arrangement="vertical",
+    )
+
+    assert mask_a[665, 320] and not mask_b[665, 320]
+    assert mask_b[685, 320] and not mask_a[685, 320]
+    ya = np.where(mask_a)[0]
+    yb = np.where(mask_b)[0]
+    assert 673 <= int(ya.max()) <= 679
+    assert 673 <= int(yb.min()) <= 679
+
+
+def test_split_overlap_zone_geometric_fallback_insets_out_of_bounds_center_midpoint():
+    box_a = [261.5, 373.7, 454.9, 713.4]
+    box_b = [261.0, 663.6, 390.2, 809.9]
+
+    overlap_mask = np.zeros((850, 500), dtype=bool)
+    overlap_mask[664:714, 262:391] = True
+
+    mask_a, mask_b = _split_overlap_zone_with_box_diagonal(
+        overlap_mask,
+        box_a,
+        box_b,
+        text_boxes_a=None,
+        text_boxes_b=None,
+        group_arrangement="vertical",
+    )
+
+    total = int(overlap_mask.sum())
+    assert int(mask_a.sum()) >= total * OVERLAP_NUDGE_INSET_RATIO
+    assert int(mask_b.sum()) >= total * OVERLAP_NUDGE_INSET_RATIO
+
+
+def test_split_overlap_zone_soft_text_split_rejects_nested_or_heavily_overlapping_text():
+    box_a = [261.5, 373.7, 454.9, 713.4]
+    box_b = [261.0, 663.6, 390.2, 809.9]
+    text_a = [[294.6, 419.9, 414.8, 678.5]]
+    text_b = [[294.8, 673.9, 349.3, 790.6]]
+
+    overlap_mask = np.zeros((850, 500), dtype=bool)
+    overlap_mask[664:714, 262:391] = True
+
+    center_a = ((box_a[0] + box_a[2]) / 2.0, (box_a[1] + box_a[3]) / 2.0)
+    center_b = ((box_b[0] + box_b[2]) / 2.0, (box_b[1] + box_b[3]) / 2.0)
+    ox0, oy0 = max(box_a[0], box_b[0]), max(box_a[1], box_b[1])
+    ox1 = min(box_a[2], box_b[2])
+    oy1 = min(box_a[3], box_b[3])
+    mid_x = float(np.clip((center_a[0] + center_b[0]) / 2.0, ox0, ox1))
+
+    result = _split_overlap_zone_with_line(
+        overlap_mask,
+        center_a,
+        center_b,
+        (mid_x, oy0),
+        (mid_x, oy1),
+        text_boxes_a=text_a,
+        text_boxes_b=text_b,
+        require_text_safe_split=True,
+        allow_text_overlap=True,
+    )
+
+    assert result is None

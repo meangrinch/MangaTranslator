@@ -393,16 +393,23 @@ def glyphs_missed_by_fill(
     to `region`, on a crop of a (width, height) page.
 
     Bubble fills skip letters that touch the outline, since those don't enclose paper.
-    Letters the fill covers are left out, so it doesn't grow around them. A fill that
-    is mostly text is the inside of a hollow letter detected as a bubble, so it gets
-    nothing.
+    Letters the fill covers are left out, so it doesn't grow around them. Component
+    areas are measured before clipping to `region` so a real stroke split across a
+    conjoined seam isn't dropped as noise. A fill that is mostly text is the inside of
+    a hollow letter detected as a bubble, so it gets nothing.
     """
-    glyphs = (prob > THRESHOLD) & region
-    if (glyphs & filled).sum() > FILL_TEXT_MAX_SHARE * filled.sum():
+    all_glyphs = prob > THRESHOLD
+    glyphs_in_region = all_glyphs & region
+    if (glyphs_in_region & filled).sum() > FILL_TEXT_MAX_SHARE * filled.sum():
         return np.zeros_like(region, dtype=bool)
-    count, labels = cv2.connectedComponents(glyphs.astype(np.uint8), connectivity=8)
-    uncovered = np.bincount(labels[glyphs & ~filled], minlength=count)
-    keep = uncovered >= MIN_LETTER_AREA * _area_scale(size)
+    count, labels = cv2.connectedComponents(all_glyphs.astype(np.uint8), connectivity=8)
+    uncovered = np.bincount(labels[all_glyphs & ~filled], minlength=count)
+    uncovered_in_region = np.bincount(
+        labels[glyphs_in_region & ~filled], minlength=count
+    )
+    keep = (uncovered >= MIN_LETTER_AREA * _area_scale(size)) & (
+        uncovered_in_region > 0
+    )
     keep[0] = False
     if not keep.any():
         return np.zeros_like(region, dtype=bool)

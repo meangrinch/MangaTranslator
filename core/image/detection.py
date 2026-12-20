@@ -527,6 +527,7 @@ def _split_overlap_zone_with_line(
     text_boxes_a: list | None = None,
     text_boxes_b: list | None = None,
     require_text_safe_split: bool = False,
+    allow_text_overlap: bool = False,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Split an overlap zone along a line, optionally requiring a text-safe offset."""
     line_vec_x = line_end[0] - line_start[0]
@@ -570,38 +571,53 @@ def _split_overlap_zone_with_line(
             lower_bound = raw_lower_bound
             upper_bound = raw_upper_bound
 
-        def _tighten_strict(text_boxes, center_dist, lower, upper):
-            """Constrain using ALL text-box corners (keep whole boxes on one side)."""
-            if abs(center_dist) < 1e-6:
-                return lower, upper
-
-            corner_distances = []
-            for t_box in text_boxes:
-                for cx, cy in _get_text_box_corners(t_box):
-                    corner_distances.append(_signed_distance(cx, cy))
-
-            if not corner_distances:
-                return lower, upper
-
-            if center_dist > 0:
-                upper = min(upper, min(corner_distances))
-            else:
-                lower = max(lower, max(corner_distances))
-            return lower, upper
+        def _corner_distances(text_boxes):
+            return [
+                _signed_distance(cx, cy)
+                for t_box in text_boxes
+                for cx, cy in _get_text_box_corners(t_box)
+            ]
 
         center_a_dist = _signed_distance(center_a[0], center_a[1])
         center_b_dist = _signed_distance(center_b[0], center_b[1])
+        if center_a_dist * center_b_dist >= 0:
+            return None
+
+        dists_a = _corner_distances(text_boxes_a)
+        dists_b = _corner_distances(text_boxes_b)
+        if not dists_a or not dists_b:
+            return None
+
+        if center_a_dist > 0:
+            pos_min, pos_max = min(dists_a), max(dists_a)
+            neg_min, neg_max = min(dists_b), max(dists_b)
+        else:
+            pos_min, pos_max = min(dists_b), max(dists_b)
+            neg_min, neg_max = min(dists_a), max(dists_a)
 
         # Strict: every text-box corner on its section's side. The feasible
         # [lo, hi] is the gap between the two texts; place the cut in its middle
         # (not at the geometric section midpoint, which often sits on ink).
-        lo, hi = lower_bound, upper_bound
-        lo, hi = _tighten_strict(text_boxes_a, center_a_dist, lo, hi)
-        lo, hi = _tighten_strict(text_boxes_b, center_b_dist, lo, hi)
-
-        if lo > hi:
+        lo = max(lower_bound, neg_max)
+        hi = min(upper_bound, pos_min)
+        if lo <= hi:
+            offset = (lo + hi) / 2.0
+        elif not allow_text_overlap:
             return None
-        offset = (lo + hi) / 2.0
+        else:
+            # Soft fallback for slightly overlapping text boxes: cut midway between
+            # their facing edges when properly ordered and overlap is moderate.
+            overlap_span = neg_max - pos_min
+            min_span = min(pos_max - pos_min, neg_max - neg_min)
+            cut = (pos_min + neg_max) / 2.0
+            if (
+                neg_min >= pos_min
+                or neg_max >= pos_max
+                or overlap_span > 0.5 * min_span
+                or not (lower_bound <= cut <= upper_bound)
+            ):
+                return None
+            offset = cut
 
     def _classify_pixels(split_offset: float):
         side_a = _signed_distance(center_a[0], center_a[1]) - split_offset
@@ -625,7 +641,7 @@ def _split_overlap_zone_with_line(
         return mask_a_pixels, mask_b_pixels
 
     mask_a_pixels, mask_b_pixels = _classify_pixels(offset)
-    if require_text_safe_split and offset != 0.0:
+    if require_text_safe_split:
         total_overlap_pixels = len(pixel_x)
         min_pixels = max(
             1, int(np.ceil(total_overlap_pixels * MIN_OVERLAP_SPLIT_SHARE))
@@ -726,8 +742,10 @@ def _split_overlap_zone_with_box_diagonal(
     # junction text that belongs to the smaller neighbor.
     center_mid_x = (center_a[0] + center_b[0]) / 2.0
     center_mid_y = (center_a[1] + center_b[1]) / 2.0
-    overlap_mid_x = float(np.clip(center_mid_x, ox0, ox1))
-    overlap_mid_y = float(np.clip(center_mid_y, oy0, oy1))
+    inset_x = min((ox1 - ox0) * 0.5, (ox1 - ox0) * OVERLAP_NUDGE_INSET_RATIO)
+    inset_y = min((oy1 - oy0) * 0.5, (oy1 - oy0) * OVERLAP_NUDGE_INSET_RATIO)
+    overlap_mid_x = float(np.clip(center_mid_x, ox0 + inset_x, ox1 - inset_x))
+    overlap_mid_y = float(np.clip(center_mid_y, oy0 + inset_y, oy1 - inset_y))
     diag_line = (line_start, line_end)
     h_line = ((ox0, overlap_mid_y), (ox1, overlap_mid_y))
     v_line = ((overlap_mid_x, oy0), (overlap_mid_x, oy1))
@@ -744,19 +762,21 @@ def _split_overlap_zone_with_box_diagonal(
     text_boxes_a = text_boxes_a or []
     text_boxes_b = text_boxes_b or []
     if text_boxes_a and text_boxes_b:
-        for candidate_start, candidate_end in split_candidates:
-            split_masks = _split_overlap_zone_with_line(
-                overlap_mask,
-                center_a,
-                center_b,
-                candidate_start,
-                candidate_end,
-                text_boxes_a=text_boxes_a,
-                text_boxes_b=text_boxes_b,
-                require_text_safe_split=True,
-            )
-            if split_masks is not None:
-                return split_masks
+        for allow_text_overlap in (False, True):
+            for candidate_start, candidate_end in split_candidates:
+                split_masks = _split_overlap_zone_with_line(
+                    overlap_mask,
+                    center_a,
+                    center_b,
+                    candidate_start,
+                    candidate_end,
+                    text_boxes_a=text_boxes_a,
+                    text_boxes_b=text_boxes_b,
+                    require_text_safe_split=True,
+                    allow_text_overlap=allow_text_overlap,
+                )
+                if split_masks is not None:
+                    return split_masks
 
     # Non-text-safe fallback: try preferred candidate first, then diagonal.
     preferred_start, preferred_end = split_candidates[0]

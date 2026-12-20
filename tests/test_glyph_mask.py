@@ -5,6 +5,7 @@ from PIL import Image
 from core.image.glyph_mask import (
     UpscaledGlyphMap,
     composite_glyphs,
+    glyphs_missed_by_fill,
     group_glyphs,
     page_glyph_probability,
     refine_box_mask_to_glyphs,
@@ -491,3 +492,26 @@ def test_expand_mask_through_white_halo_leaves_plain_white_paper_alone():
     expanded = expand_mask_through_white_halo(rgb, base_mask, radius=12)
 
     np.testing.assert_array_equal(expanded, base_mask)
+
+
+def test_glyphs_missed_by_fill_recovers_small_seam_sliced_tail_without_taking_specks():
+    region = np.zeros((200, 200), dtype=bool)
+    region[100:, :] = True
+    filled = region.copy()
+    filled[100:110, 95:105] = False  # seam notch where contour fill indented
+    filled[150:153, 150:153] = False  # uncovered region around standalone speck
+    filled[140:142, 40:41] = False  # 2 px uncovered fringe on otherwise-covered letter
+
+    prob = np.zeros((200, 200), dtype=np.float32)
+    prob[80:103, 98:102] = 1.0  # 92 px letter, only 12 px inside region (< ~18.6 px)
+    prob[150:153, 150:153] = 1.0  # 9 px standalone speck
+    prob[50:60, 50:60] = 1.0  # 100 px letter completely outside region
+    prob[140:150, 40:50] = 1.0  # 100 px letter covered except 2 px fringe
+
+    recovered = glyphs_missed_by_fill(prob, region, filled, (800, 1150))
+
+    assert recovered[101, 100]
+    assert not recovered[~region].any()
+    assert not recovered[151, 151]
+    assert not recovered[100:115, 45:65].any()
+    assert not recovered[141, 40]
