@@ -1493,6 +1493,7 @@ def main():
         glossary_path = None
         preserve_structure = False
         source_path_map = None
+        previous_context_texts_by_path = None
 
         if input_path.is_file() and suffix in ARCHIVE_SUFFIXES:
             log_message(f"Detected ZIP archive: {input_path.name}", always_print=True)
@@ -1535,9 +1536,12 @@ def main():
             )
             path_list_temp_dir_obj = tempfile.TemporaryDirectory()
             temp_dir_path = Path(path_list_temp_dir_obj.name)
-            source_path_map, path_list_run_dir, glossary_path = stage_path_list(
-                input_path, temp_dir_path
-            )
+            (
+                source_path_map,
+                path_list_run_dir,
+                glossary_path,
+                previous_context_texts_by_path,
+            ) = stage_path_list(input_path, temp_dir_path)
             if not source_path_map:
                 log_message(
                     f"Error: no existing image paths found in '{args.input}'.",
@@ -1589,6 +1593,7 @@ def main():
                 source_path_map=source_path_map,
                 glossary_name=glossary_name,
                 glossary_path=glossary_path,
+                previous_context_texts_by_path=previous_context_texts_by_path,
             )
             failed_paths_file = results.get("failed_paths_file")
             if failed_paths_file:

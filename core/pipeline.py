@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextlib
 import math
 import os
 import re
@@ -482,23 +483,22 @@ def _get_cached_previous_context_image(
     except Exception:
         return _encode_previous_context_source_page(image_path, config, verbose)
 
-    if context_cache_lock:
-        with context_cache_lock:
-            cached = context_cache.get(cache_key)
-            if cached is not None:
-                context_cache.move_to_end(cache_key)
-                return cached
+    lock_cm = context_cache_lock or contextlib.nullcontext()
+    with lock_cm:
+        cached = context_cache.get(cache_key)
+        if cached is not None:
+            context_cache.move_to_end(cache_key)
+            return cached
 
     encoded = _encode_previous_context_source_page(image_path, config, verbose)
     if encoded is None:
         return None
 
-    if context_cache_lock:
-        with context_cache_lock:
-            context_cache[cache_key] = encoded
-            context_cache.move_to_end(cache_key)
-            while len(context_cache) > PREVIOUS_CONTEXT_CACHE_MAX_SIZE:
-                context_cache.popitem(last=False)
+    with lock_cm:
+        context_cache[cache_key] = encoded
+        context_cache.move_to_end(cache_key)
+        while len(context_cache) > PREVIOUS_CONTEXT_CACHE_MAX_SIZE:
+            context_cache.popitem(last=False)
     return encoded
 
 
@@ -571,6 +571,40 @@ def _build_previous_context_texts(
             if texts:
                 previous_texts.append(list(texts))
     return previous_texts
+
+
+def _lookup_saved_previous_context_texts(
+    img_path: Path,
+    previous_context_texts_by_path: dict[str, list[list[str]]] | None,
+) -> list[list[str]]:
+    if not previous_context_texts_by_path:
+        return []
+    try:
+        resolved = str(img_path.resolve())
+    except OSError:
+        resolved = str(img_path)
+    pages = previous_context_texts_by_path.get(resolved)
+    if pages is None:
+        pages = previous_context_texts_by_path.get(str(img_path))
+    if not pages:
+        return []
+    return [list(page) for page in pages if page]
+
+
+def _build_saved_previous_context_texts(
+    img_path: Path,
+    config: MangaTranslatorConfig,
+    previous_context_texts_by_path: dict[str, list[list[str]]] | None,
+) -> list[list[str]]:
+    requested_count = int(
+        getattr(config.translation, "previous_context_text_count", 0) or 0
+    )
+    if requested_count <= 0:
+        return []
+    saved = _lookup_saved_previous_context_texts(
+        img_path, previous_context_texts_by_path
+    )
+    return saved[-requested_count:] if saved else []
 
 
 def _resolve_pre_upscale_factor(
@@ -2253,6 +2287,11 @@ def _retry_failed_batch_images(
     progress_callback: Callable[[float, str], None] | None = None,
     cancellation_manager: Optional["CancellationManager"] = None,
     source_path_map: dict[str, str] | None = None,
+    image_files: list[Path] | None = None,
+    previous_context_cache: OrderedDict | None = None,
+    previous_context_cache_lock: "threading.Lock | None" = None,
+    ocr_text_history: dict[Path, list[str]] | None = None,
+    previous_context_texts_by_path: dict[str, list[list[str]]] | None = None,
 ) -> None:
     """Retry failed batch images once. Mutates *results* in place.
 
@@ -2273,7 +2312,8 @@ def _retry_failed_batch_images(
         results.setdefault("retry_failed_count", 0)
         return
 
-    total = len(failed_jobs)
+    ordered_jobs = sorted(failed_jobs, key=lambda job: job.get("image_index", 0))
+    total = len(ordered_jobs)
     attempted = 0
     retry_success = 0
     retry_failed = 0
@@ -2283,7 +2323,7 @@ def _retry_failed_batch_images(
         always_print=True,
     )
 
-    for i, job in enumerate(failed_jobs):
+    for i, job in enumerate(ordered_jobs):
         if cancellation_manager is not None and cancellation_manager.is_cancelled():
             log_message(
                 "Batch retry cancelled by user; remaining retries skipped.",
@@ -2300,6 +2340,30 @@ def _retry_failed_batch_images(
         output_path, display_path, _ = _resolve_output_path(
             img_path, input_dir, output_dir, config, preserve_structure
         )
+
+        if previous_context_texts_by_path is not None:
+            retry_prev_images: list[dict[str, str]] = []
+            retry_prev_texts = _build_saved_previous_context_texts(
+                img_path, config, previous_context_texts_by_path
+            )
+        elif image_files is not None and job.get("image_index") is not None:
+            image_index = job["image_index"]
+            retry_prev_images = _build_previous_context_images(
+                image_files,
+                image_index,
+                config,
+                previous_context_cache,
+                previous_context_cache_lock,
+            )
+            retry_prev_texts = _build_previous_context_texts(
+                image_files,
+                image_index,
+                config,
+                ocr_text_history,
+            )
+        else:
+            retry_prev_images = []
+            retry_prev_texts = []
 
         attempted += 1
         try:
@@ -2319,12 +2383,20 @@ def _retry_failed_batch_images(
             if cancellation_manager is not None and cancellation_manager.is_cancelled():
                 attempted -= 1
                 break
-            _translate_batch_page(
-                img_path,
-                config,
-                output_path,
-                cancellation_manager=cancellation_manager,
-            )
+            retry_ocr_texts: list[str] = []
+            try:
+                _translate_batch_page(
+                    img_path,
+                    config,
+                    output_path,
+                    cancellation_manager=cancellation_manager,
+                    previous_context_images=retry_prev_images,
+                    previous_context_texts=retry_prev_texts,
+                    ocr_texts_out=retry_ocr_texts,
+                )
+            finally:
+                if retry_ocr_texts and ocr_text_history is not None:
+                    ocr_text_history[img_path] = retry_ocr_texts
             results["success_count"] = int(results.get("success_count", 0)) + 1
             results["error_count"] = max(0, int(results.get("error_count", 0)) - 1)
             errors = results.setdefault("errors", {})
@@ -2386,6 +2458,10 @@ async def _batch_translate_pages(
     progress_callback: Callable[[float, str], None] | None,
     cancellation_manager: Optional["CancellationManager"],
     source_path_map: dict[str, str] | None = None,
+    previous_context_cache: OrderedDict | None = None,
+    previous_context_cache_lock: "threading.Lock | None" = None,
+    ocr_text_history: dict[Path, list[str]] | None = None,
+    previous_context_texts_by_path: dict[str, list[list[str]]] | None = None,
 ) -> dict[str, Any]:
     """Process images with up to `config.parallel_requests` pages in flight.
 
@@ -2403,9 +2479,12 @@ async def _batch_translate_pages(
         "failed_image_paths": [],
         "_failed_jobs": [],
     }
-    previous_context_cache = OrderedDict()
-    previous_context_cache_lock = threading.Lock()
-    ocr_text_history: dict[Path, list[str]] = {}
+    if previous_context_cache is None:
+        previous_context_cache = OrderedDict()
+    if previous_context_cache_lock is None:
+        previous_context_cache_lock = threading.Lock()
+    if ocr_text_history is None:
+        ocr_text_history = {}
     ocr_text_history_lock = threading.Lock()
     ocr_text_ready_events = [threading.Event() for _ in image_files]
     requested_text_context_count = int(
@@ -2417,14 +2496,25 @@ async def _batch_translate_pages(
         always_print=True,
     )
 
-    def _record_failure(img_path: Path, display_path: str, error_key: str, error):
+    def _record_failure(
+        img_path: Path,
+        display_path: str,
+        error_key: str,
+        error,
+        image_index: int,
+    ):
         log_message(f"Error processing {display_path}: {error!s}", always_print=True)
         source_path = resolve_source_path(img_path, source_path_map)
         results["error_count"] += 1
         results["errors"][error_key] = str(error)
         results["failed_image_paths"].append(source_path)
         results["_failed_jobs"].append(
-            {"error_key": error_key, "img_path": img_path, "source_path": source_path}
+            {
+                "error_key": error_key,
+                "img_path": img_path,
+                "source_path": source_path,
+                "image_index": image_index,
+            }
         )
 
     def _remember_ocr_texts(img_path: Path, texts: list[str]) -> None:
@@ -2463,20 +2553,26 @@ async def _batch_translate_pages(
             progress_callback(
                 0.0, f"Processing image 1/{total_images}: {first_display}"
             )
-        first_previous_context_images = _build_previous_context_images(
-            image_files,
-            0,
-            config,
-            previous_context_cache,
-            previous_context_cache_lock,
-        )
-        first_previous_context_texts = _build_previous_context_texts(
-            image_files,
-            0,
-            config,
-            ocr_text_history,
-            ocr_text_history_lock,
-        )
+        if previous_context_texts_by_path is not None:
+            first_previous_context_images: list[dict[str, str]] = []
+            first_previous_context_texts = _build_saved_previous_context_texts(
+                first_img, config, previous_context_texts_by_path
+            )
+        else:
+            first_previous_context_images = _build_previous_context_images(
+                image_files,
+                0,
+                config,
+                previous_context_cache,
+                previous_context_cache_lock,
+            )
+            first_previous_context_texts = _build_previous_context_texts(
+                image_files,
+                0,
+                config,
+                ocr_text_history,
+                ocr_text_history_lock,
+            )
         first_ocr_texts: list[str] = []
         try:
             _translate_batch_page(
@@ -2494,7 +2590,7 @@ async def _batch_translate_pages(
     except CancellationError:
         raise
     except Exception as e:
-        _record_failure(first_img, first_display, first_key, e)
+        _record_failure(first_img, first_display, first_key, e, image_index=0)
     finally:
         ocr_text_ready_events[0].set()
 
@@ -2540,23 +2636,31 @@ async def _batch_translate_pages(
             f"Processing {index + 1}/{total_images}: {display_path}",
             always_print=True,
         )
-        previous_context_images = _build_previous_context_images(
-            image_files,
-            index,
-            config,
-            previous_context_cache,
-            previous_context_cache_lock,
-        )
-
-        def previous_context_texts_provider() -> list[list[str]]:
-            _wait_for_required_previous_ocr(index)
-            return _build_previous_context_texts(
+        if previous_context_texts_by_path is not None:
+            previous_context_images: list[dict[str, str]] = []
+            saved_context_texts = _build_saved_previous_context_texts(
+                img_path, config, previous_context_texts_by_path
+            )
+            previous_context_texts_provider = None
+        else:
+            previous_context_images = _build_previous_context_images(
                 image_files,
                 index,
                 config,
-                ocr_text_history,
-                ocr_text_history_lock,
+                previous_context_cache,
+                previous_context_cache_lock,
             )
+            saved_context_texts = []
+
+            def previous_context_texts_provider() -> list[list[str]]:
+                _wait_for_required_previous_ocr(index)
+                return _build_previous_context_texts(
+                    image_files,
+                    index,
+                    config,
+                    ocr_text_history,
+                    ocr_text_history_lock,
+                )
 
         captured_ocr_texts: list[str] = []
         try:
@@ -2566,6 +2670,7 @@ async def _batch_translate_pages(
                 output_path,
                 cancellation_manager=cancellation_manager,
                 previous_context_images=previous_context_images,
+                previous_context_texts=saved_context_texts,
                 previous_context_texts_provider=previous_context_texts_provider,
                 ocr_texts_out=captured_ocr_texts,
             )
@@ -2620,7 +2725,9 @@ async def _batch_translate_pages(
                         img_path, input_dir, output_dir, config, preserve_structure
                     )
                     with results_lock:
-                        _record_failure(img_path, display_path, error_key, e)
+                        _record_failure(
+                            img_path, display_path, error_key, e, image_index=index
+                        )
                         completed_count += 1
                         count = completed_count
 
@@ -2662,6 +2769,7 @@ def batch_translate_images(
     source_path_map: dict[str, str] | None = None,
     glossary_name: str | None = None,
     glossary_path: str | None = None,
+    previous_context_texts_by_path: dict[str, list[list[str]]] | None = None,
 ) -> dict[str, Any]:
     """
     Process all images in a directory using a configuration object.
@@ -2681,6 +2789,10 @@ def batch_translate_images(
         glossary_path: Existing terminology memory file to reuse (a retried run's
             glossary) when the config doesn't set one; takes precedence over
             glossary_name.
+        previous_context_texts_by_path: Optional mapping from staged image path to
+            saved previous-page OCR transcripts for sparse ``failed_paths.txt`` retries.
+            When provided (even if empty), sliding context across unrelated staged files
+            is disabled.
 
     Returns:
         dict: Processing results with keys:
@@ -2773,6 +2885,9 @@ def batch_translate_images(
 
     created_output_dir = not output_dir.exists()
     os.makedirs(output_dir, exist_ok=True)
+    previous_context_cache: OrderedDict = OrderedDict()
+    previous_context_cache_lock = threading.Lock()
+    ocr_text_history: dict[Path, list[str]] = {}
     try:
         if progress_callback:
             progress_callback(
@@ -2789,9 +2904,14 @@ def batch_translate_images(
                 progress_callback=progress_callback,
                 cancellation_manager=cancellation_manager,
                 source_path_map=source_path_map,
+                previous_context_cache=previous_context_cache,
+                previous_context_cache_lock=previous_context_cache_lock,
+                ocr_text_history=ocr_text_history,
+                previous_context_texts_by_path=previous_context_texts_by_path,
             )
         )
         failed_jobs = results.pop("_failed_jobs", [])
+        failed_jobs.sort(key=lambda job: job.get("image_index", 0))
 
         if _should_run_failed_retry(config, failed_jobs, cancellation_manager):
             _retry_failed_batch_images(
@@ -2804,6 +2924,11 @@ def batch_translate_images(
                 progress_callback=progress_callback,
                 cancellation_manager=cancellation_manager,
                 source_path_map=source_path_map,
+                image_files=image_files,
+                previous_context_cache=previous_context_cache,
+                previous_context_cache_lock=previous_context_cache_lock,
+                ocr_text_history=ocr_text_history,
+                previous_context_texts_by_path=previous_context_texts_by_path,
             )
     except (CancellationError, KeyboardInterrupt):
         # Only empty subfolders remain when no page was saved yet.
@@ -2843,22 +2968,40 @@ def batch_translate_images(
         results["glossary_path"] = glossary_path
 
     still_failed = set(results.get("failed_image_paths") or [])
-    failures = [
-        (
-            Path(job["img_path"]),
-            Path(job["img_path"]).relative_to(input_dir)
+    failures: list[tuple[Path, Path]] = []
+    failed_contexts: dict[str, list[list[str]]] = {}
+    for job in failed_jobs:
+        if job["source_path"] not in still_failed:
+            continue
+        job_img_path = Path(job["img_path"])
+        rel = (
+            job_img_path.relative_to(input_dir)
             if preserve_structure
-            else Path(Path(job["img_path"]).name),
+            else Path(job_img_path.name)
         )
-        for job in failed_jobs
-        if job["source_path"] in still_failed
-    ]
+        failures.append((job_img_path, rel))
+        if previous_context_texts_by_path is not None:
+            prior_texts = _lookup_saved_previous_context_texts(
+                job_img_path, previous_context_texts_by_path
+            )
+        else:
+            prior_texts = _build_previous_context_texts(
+                image_files, job["image_index"], config, ocr_text_history
+            )
+        if prior_texts:
+            failed_contexts[rel.as_posix()] = prior_texts
     succeeded = [
         source
         for source in (resolve_source_path(p, source_path_map) for p in image_files)
         if source not in still_failed
     ]
-    failed_file = record_failed_images(output_dir, failures, succeeded, glossary_path)
+    failed_file = record_failed_images(
+        output_dir,
+        failures,
+        succeeded,
+        glossary_path,
+        failed_contexts=failed_contexts or None,
+    )
     if failed_file:
         results["failed_paths_file"] = str(failed_file)
         log_message(

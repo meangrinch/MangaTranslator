@@ -348,6 +348,7 @@ def process_batch_logic(
         source_path_map: dict[str, str] = {}
         glossary_name = None
         glossary_path = None
+        previous_context_texts_by_path = None
 
         if (
             isinstance(input_dir_or_files, dict)
@@ -445,9 +446,12 @@ def process_batch_logic(
             elif input_path.is_file() and input_path.suffix.lower() == ".txt":
                 temp_dir_path_obj = tempfile.TemporaryDirectory()
                 temp_dir_path = Path(temp_dir_path_obj.name)
-                source_path_map, run_dir, glossary_path = stage_path_list(
-                    input_path, temp_dir_path
-                )
+                (
+                    source_path_map,
+                    run_dir,
+                    glossary_path,
+                    previous_context_texts_by_path,
+                ) = stage_path_list(input_path, temp_dir_path)
                 if not source_path_map:
                     raise ValidationError(
                         "No existing image paths found in the path list file."
@@ -479,6 +483,7 @@ def process_batch_logic(
             source_path_map=source_path_map or None,
             glossary_name=glossary_name,
             glossary_path=glossary_path,
+            previous_context_texts_by_path=previous_context_texts_by_path,
         )
 
         processing_time = time.time() - start_time

@@ -1,4 +1,5 @@
 import io
+import json
 import shutil
 import tempfile
 import threading
@@ -180,7 +181,9 @@ def test_failed_images_retry_back_into_original_run(monkeypatch, tmp_path):
 
     def retry(path_list):
         staged = Path(tempfile.mkdtemp(dir=tmp_path))
-        source_path_map, run_dir, glossary_path = stage_path_list(path_list, staged)
+        source_path_map, run_dir, glossary_path, previous_context_texts_by_path = (
+            stage_path_list(path_list, staged)
+        )
         assert run_dir == run
         assert Path(glossary_path) == glossary
         written.clear()
@@ -191,6 +194,7 @@ def test_failed_images_retry_back_into_original_run(monkeypatch, tmp_path):
             preserve_structure=True,
             source_path_map=source_path_map,
             glossary_path=glossary_path,
+            previous_context_texts_by_path=previous_context_texts_by_path,
         )
 
     failing = {"ch2/001.png"}
@@ -248,6 +252,259 @@ def test_page_with_empty_bubble_fails_and_still_feeds_later_context(
         (tmp_path / "run" / "failed" / "002.png").resolve()
     ]
     assert previous_by_page["003"] == [["text-001"], ["text-002"]]
+
+
+@pytest.mark.parametrize("parallel_requests", [1, 2])
+def test_in_run_retry_preserves_context_in_order_and_chains_recoveries(
+    monkeypatch, tmp_path, parallel_requests
+):
+    source = tmp_path / "pages"
+    source.mkdir()
+    for name in ("001.png", "002.png", "003.png", "004.png", "005.png"):
+        Image.new("RGB", (8, 8), "white").save(source / name)
+
+    attempts: dict[str, int] = {}
+    retry_order: list[str] = []
+    retry_seen: dict[str, tuple[list[list[str]], int]] = {}
+    lock = threading.Lock()
+
+    def fake_translate_and_render(image_path, config, output_path, **kwargs):
+        name = Path(image_path).stem
+        provider = kwargs.get("previous_context_texts_provider")
+        prev_texts = (
+            provider() if provider else (kwargs.get("previous_context_texts") or [])
+        )
+        prev_images = kwargs.get("previous_context_images") or []
+        with lock:
+            attempts[name] = attempts.get(name, 0) + 1
+            attempt = attempts[name]
+        if name in {"003", "004"} and attempt == 1:
+            raise RuntimeError("transient")
+        if attempt == 2:
+            retry_order.append(name)
+            retry_seen[name] = (prev_texts, len(prev_images))
+        kwargs["ocr_texts_out"].append(f"t-{name}")
+
+    monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
+    config = MangaTranslatorConfig(
+        device=torch.device("cpu"),
+        parallel_requests=parallel_requests,
+        retry_failed_once=True,
+    )
+    config.translation = replace(
+        config.translation,
+        terminology_memory=False,
+        send_full_page_context=True,
+        previous_context_text_count=2,
+        previous_context_image_count=1,
+        resize_method="none",
+    )
+
+    results = pipeline.batch_translate_images(source, config, tmp_path / "run")
+    assert results["success_count"] == 5
+    assert results["retry_success_count"] == 2
+    assert retry_order == ["003", "004"]
+    assert retry_seen["003"] == ([["t-001"], ["t-002"]], 1)
+    assert retry_seen["004"] == ([["t-002"], ["t-003"]], 1)
+
+
+def test_in_run_retry_respects_zero_context_counts(monkeypatch, tmp_path):
+    source = tmp_path / "pages"
+    source.mkdir()
+    for name in ("001.png", "002.png"):
+        Image.new("RGB", (8, 8), "white").save(source / name)
+
+    attempts: dict[str, int] = {}
+    retry_seen: dict[str, tuple[list[list[str]], list]] = {}
+
+    def fake_translate_and_render(image_path, config, output_path, **kwargs):
+        name = Path(image_path).stem
+        provider = kwargs.get("previous_context_texts_provider")
+        prev_texts = (
+            provider() if provider else (kwargs.get("previous_context_texts") or [])
+        )
+        prev_images = kwargs.get("previous_context_images") or []
+        attempts[name] = attempts.get(name, 0) + 1
+        if name == "002" and attempts[name] == 1:
+            raise RuntimeError("transient")
+        if attempts[name] == 2:
+            retry_seen[name] = (prev_texts, prev_images)
+        kwargs["ocr_texts_out"].append(f"t-{name}")
+
+    monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
+    config = MangaTranslatorConfig(
+        device=torch.device("cpu"),
+        parallel_requests=1,
+        retry_failed_once=True,
+    )
+    config.translation = replace(
+        config.translation,
+        terminology_memory=False,
+        send_full_page_context=True,
+        previous_context_text_count=0,
+        previous_context_image_count=0,
+        resize_method="none",
+    )
+
+    results = pipeline.batch_translate_images(source, config, tmp_path / "run")
+    assert results["success_count"] == 2
+    assert retry_seen["002"] == ([], [])
+
+
+def test_failed_paths_inline_context_round_trip_and_isolation(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "extracted"
+    rels = ("ch1/001.png", "ch1/002.png", "ch1/003.png", "ch2/001.png", "ch2/002.png")
+    for rel in rels:
+        (source / rel).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (8, 8), "white").save(source / rel)
+
+    failing = {"ch1/002.png", "ch2/002.png"}
+    seen: dict[str, tuple[list[list[str]], list]] = {}
+
+    def fake_translate_and_render(image_path, config, output_path, **kwargs):
+        rel = f"{Path(image_path).parent.name}/{Path(image_path).name}"
+        provider = kwargs.get("previous_context_texts_provider")
+        prev_texts = (
+            provider() if provider else (kwargs.get("previous_context_texts") or [])
+        )
+        prev_images = kwargs.get("previous_context_images") or []
+        seen[rel] = (prev_texts, prev_images)
+        if rel in failing:
+            raise RuntimeError("boom")
+        kwargs["ocr_texts_out"].append(
+            f"t-{Path(image_path).parent.name}-{Path(image_path).stem}"
+        )
+
+    monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
+    config = MangaTranslatorConfig(
+        device=torch.device("cpu"),
+        parallel_requests=1,
+        retry_failed_once=False,
+    )
+    config.translation = replace(
+        config.translation,
+        terminology_memory=True,
+        send_full_page_context=True,
+        previous_context_text_count=2,
+        previous_context_image_count=1,
+        resize_method="none",
+    )
+    run = (tmp_path / "run").resolve()
+
+    results = pipeline.batch_translate_images(
+        source, config, run, preserve_structure=True, glossary_name="series"
+    )
+    failed_file = Path(results["failed_paths_file"])
+    lines = failed_file.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("# output_dir:")
+    assert lines[1].startswith("# glossary:")
+    assert lines[-1].startswith("# context: ")
+    saved_ctx = json.loads(lines[-1].removeprefix("# context: "))
+    assert saved_ctx == {
+        "ch1/002.png": [["t-ch1-001"]],
+        "ch2/002.png": [["t-ch1-003"], ["t-ch2-001"]],
+    }
+
+    shutil.rmtree(source)
+
+    def run_retry(path_list, cfg):
+        staged = Path(tempfile.mkdtemp(dir=tmp_path))
+        source_path_map, run_dir, glossary_path, previous_context_texts_by_path = (
+            stage_path_list(path_list, staged)
+        )
+        seen.clear()
+        return pipeline.batch_translate_images(
+            staged,
+            cfg,
+            run_dir,
+            preserve_structure=True,
+            source_path_map=source_path_map,
+            glossary_path=glossary_path,
+            previous_context_texts_by_path=previous_context_texts_by_path,
+        )
+
+    # Run 2: ch1/002 recovers, ch2/002 fails again and must keep its full 2-page context
+    failing = {"ch2/002.png"}
+    results = run_retry(failed_file, config)
+    assert seen["ch1/002.png"] == ([["t-ch1-001"]], [])
+    assert seen["ch2/002.png"] == ([["t-ch1-003"], ["t-ch2-001"]], [])
+
+    failed_file = Path(results["failed_paths_file"])
+    lines = failed_file.read_text(encoding="utf-8").splitlines()
+    assert lines[-1].startswith("# context: ")
+    saved_ctx = json.loads(lines[-1].removeprefix("# context: "))
+    assert saved_ctx == {"ch2/002.png": [["t-ch1-003"], ["t-ch2-001"]]}
+
+    # Run 3: trim to newest 1 page when previous_context_text_count=1
+    failing = set()
+    config_one = replace(
+        config, translation=replace(config.translation, previous_context_text_count=1)
+    )
+    results = run_retry(failed_file, config_one)
+    assert seen["ch2/002.png"] == ([["t-ch2-001"]], [])
+    assert "failed_paths_file" not in results
+    assert not (run / "failed").exists()
+    assert not (run / "failed_paths.txt").exists()
+
+
+def test_failed_paths_malformed_context_header_and_zero_count(monkeypatch, tmp_path):
+    run = (tmp_path / "run").resolve()
+    failed_dir = run / "failed" / "ch1"
+    failed_dir.mkdir(parents=True)
+    img1 = failed_dir / "001.png"
+    img2 = failed_dir / "002.png"
+    Image.new("RGB", (8, 8), "white").save(img1)
+    Image.new("RGB", (8, 8), "white").save(img2)
+
+    path_list = run / "failed_paths.txt"
+    path_list.write_text(
+        f"# output_dir: {run}\n{img1}\n{img2}\n# context: {{not valid json\n",
+        encoding="utf-8",
+    )
+
+    staged = tmp_path / "staged"
+    source_path_map, run_dir, glossary_path, previous_context_texts_by_path = (
+        stage_path_list(path_list, staged)
+    )
+    assert run_dir == run
+    assert glossary_path is None
+    assert previous_context_texts_by_path is not None
+    assert all(v == [] for v in previous_context_texts_by_path.values())
+
+    seen: dict[str, tuple[list[list[str]], list]] = {}
+
+    def fake_translate_and_render(image_path, config, output_path, **kwargs):
+        rel = f"{Path(image_path).parent.name}/{Path(image_path).name}"
+        provider = kwargs.get("previous_context_texts_provider")
+        prev_texts = (
+            provider() if provider else (kwargs.get("previous_context_texts") or [])
+        )
+        seen[rel] = (prev_texts, kwargs.get("previous_context_images") or [])
+        kwargs["ocr_texts_out"].append(f"t-{rel}")
+
+    monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
+    config = MangaTranslatorConfig(device=torch.device("cpu"), retry_failed_once=False)
+    config.translation = replace(
+        config.translation,
+        terminology_memory=False,
+        send_full_page_context=True,
+        previous_context_text_count=0,
+        previous_context_image_count=1,
+        resize_method="none",
+    )
+
+    results = pipeline.batch_translate_images(
+        staged,
+        config,
+        run_dir,
+        preserve_structure=True,
+        source_path_map=source_path_map,
+        previous_context_texts_by_path=previous_context_texts_by_path,
+    )
+    assert results["success_count"] == 2
+    assert seen["ch1/001.png"] == ([], [])
+    assert seen["ch1/002.png"] == ([], [])
 
 
 def _stage_uploads(tmp_path, rel_paths):
