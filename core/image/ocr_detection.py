@@ -13,11 +13,13 @@ from PIL import Image
 from core.caching import get_cache
 from core.device import get_best_device
 from core.image.glyph_mask import (
-    THRESHOLD as GLYPH_THRESHOLD,
-)
-from core.image.glyph_mask import (
+    MIN_LETTER_AREA,
+    REFERENCE_SHORT_SIDE,
     VERIFIED_LETTER_OVERLAP,
     group_glyphs,
+)
+from core.image.glyph_mask import (
+    THRESHOLD as GLYPH_THRESHOLD,
 )
 from core.ml.model_manager import get_model_manager
 from core.ml.rfdetr_layout import (
@@ -55,6 +57,11 @@ SPLIT_SFX_HUE_MIN_BG_LAB_DIST = 55.0
 SPLIT_SFX_HUE_MAX_LAB_DIFF = 55.0
 SPLIT_SFX_SPAN_FLOOR = 0.10
 SPLIT_SFX_MAX_ROUNDS = 6
+# Bloated superset guard in filter_nested_detections: drop a lower-confidence box
+# >=1.5x larger than its enclosed higher-confidence child(ren) when its extra area
+# outside padded children contains no meaningful SAM-TS-L glyph pixels.
+BLOATED_SUPERSET_MIN_AREA_RATIO = 1.5
+BLOATED_SUPERSET_CHILD_PAD_PX = 4
 # Single-panel full-bleed cover fallback when page-level OSB + recovery find nothing
 COVER_FALLBACK_MIN_CONFIDENCE = 0.12
 COVER_FALLBACK_MIN_GLYPH_COVERAGE = 0.15
@@ -196,25 +203,71 @@ class OutsideTextDetector:
                 return True
         return False
 
-    def drop_in_bubble_detections(self, results, bubble_boxes, text_free_boxes):
+    @staticmethod
+    def _normalize_bubble_mask(mask, img_h: int, img_w: int) -> np.ndarray | None:
+        if mask is None:
+            return None
+        mask_np = np.asarray(mask)
+        if mask_np.ndim == 3:
+            mask_np = mask_np[..., 0]
+        if mask_np.ndim != 2 or mask_np.shape != (img_h, img_w):
+            return None
+        return mask_np > 0
+
+    @staticmethod
+    def _bubble_mask_overlap(text_box, mask: np.ndarray) -> tuple[float, float, bool]:
+        img_h, img_w = mask.shape
+        x0 = max(0, min(img_w, round(float(text_box[0]))))
+        y0 = max(0, min(img_h, round(float(text_box[1]))))
+        x1 = max(0, min(img_w, round(float(text_box[2]))))
+        y1 = max(0, min(img_h, round(float(text_box[3]))))
+        if x1 <= x0 or y1 <= y0:
+            return 0.0, 0.0, False
+        box_area = float((x1 - x0) * (y1 - y0))
+        overlap = float(np.count_nonzero(mask[y0:y1, x0:x1]))
+        cx = round((float(text_box[0]) + float(text_box[2])) / 2.0)
+        cy = round((float(text_box[1]) + float(text_box[3])) / 2.0)
+        center_in_mask = bool(0 <= cx < img_w and 0 <= cy < img_h and mask[cy, cx])
+        return overlap, box_area, center_in_mask
+
+    def drop_in_bubble_detections(
+        self, results, bubble_boxes, text_free_boxes, bubble_masks=None
+    ):
         """Keep the OSB detections that don't belong to a speech bubble."""
         kept = []
         for result in results:
             bbox = result[0]
             best_bubble = None
+            best_match = False
             best_intersection = 0.0
-            for bubble_box in bubble_boxes:
+            for idx, bubble_box in enumerate(bubble_boxes):
                 if not self.boxes_overlap(bbox, bubble_box):
                     continue
                 if self.bubble_is_text_free_region(bubble_box, bbox, text_free_boxes):
                     continue
-                intersection = self.box_intersection_area(bbox, bubble_box)
+                mask = (
+                    bubble_masks[idx]
+                    if bubble_masks is not None and idx < len(bubble_masks)
+                    else None
+                )
+                if mask is not None:
+                    intersection, box_area, center_in_mask = self._bubble_mask_overlap(
+                        bbox, mask
+                    )
+                    matched = (
+                        box_area > 0.0
+                        and intersection / box_area >= OSB_BUBBLE_MATCH_IOA_THRESHOLD
+                    ) or center_in_mask
+                else:
+                    intersection = self.box_intersection_area(bbox, bubble_box)
+                    matched = self.text_box_meaningfully_matches_bubble(
+                        bbox, bubble_box
+                    )
                 if intersection > best_intersection:
                     best_intersection = intersection
                     best_bubble = bubble_box
-            if best_bubble is None or not self.text_box_meaningfully_matches_bubble(
-                bbox, best_bubble
-            ):
+                    best_match = matched
+            if best_bubble is None or not best_match:
                 kept.append(result)
         return kept
 
@@ -258,21 +311,105 @@ class OutsideTextDetector:
                     stack.append(nxt)
         return not all(visited)
 
-    def filter_nested_detections(self, results):
+    def _is_bloated_superset_of_higher_conf_children(
+        self,
+        candidate,
+        smaller_results: list,
+        get_glyph_prob: Callable[[], np.ndarray | None] | None,
+    ) -> bool:
+        """True if `candidate` is a much larger lower-conf box whose area outside its
+        padded higher-conf child(ren) contains no meaningful SAM-TS-L glyph pixels."""
+        if get_glyph_prob is None or not smaller_results:
+            return False
+        cand_conf = self._result_confidence(candidate)
+        if cand_conf is None:
+            return False
+        cand_box = candidate[0]
+        children = [
+            res[0]
+            for res in smaller_results
+            if (conf := self._result_confidence(res)) is not None
+            and conf > cand_conf
+            and self.box_is_inside(res[0], cand_box)
+        ]
+        if not children:
+            return False
+        if len(children) == 1 and self.box_area(
+            cand_box
+        ) < BLOATED_SUPERSET_MIN_AREA_RATIO * self.box_area(children[0]):
+            return False
+        glyph_prob = get_glyph_prob()
+        if glyph_prob is None:
+            return False
+        img_h, img_w = glyph_prob.shape[:2]
+        cx0 = max(0, min(img_w, int(np.floor(cand_box[0]))))
+        cy0 = max(0, min(img_h, int(np.floor(cand_box[1]))))
+        cx1 = max(0, min(img_w, int(np.ceil(cand_box[2]))))
+        cy1 = max(0, min(img_h, int(np.ceil(cand_box[3]))))
+        ch, cw = cy1 - cy0, cx1 - cx0
+        if ch <= 0 or cw <= 0:
+            return False
+        pad = max(
+            1,
+            round(
+                BLOATED_SUPERSET_CHILD_PAD_PX * min(img_w, img_h) / REFERENCE_SHORT_SIDE
+            ),
+        )
+        children_mask = np.zeros((ch, cw), dtype=bool)
+        padded_children_mask = np.zeros((ch, cw), dtype=bool)
+        for child in children:
+            x0 = max(0, min(cw, int(np.floor(child[0])) - cx0))
+            y0 = max(0, min(ch, int(np.floor(child[1])) - cy0))
+            x1 = max(0, min(cw, int(np.ceil(child[2])) - cx0))
+            y1 = max(0, min(ch, int(np.ceil(child[3])) - cy0))
+            if x1 > x0 and y1 > y0:
+                children_mask[y0:y1, x0:x1] = True
+                py0, py1 = max(0, y0 - pad), min(ch, y1 + pad)
+                px0, px1 = max(0, x0 - pad), min(cw, x1 + pad)
+                padded_children_mask[py0:py1, px0:px1] = True
+        children_union_area = int(children_mask.sum())
+        if (
+            children_union_area == 0
+            or ch * cw < BLOATED_SUPERSET_MIN_AREA_RATIO * children_union_area
+        ):
+            return False
+        min_glyph_px = MIN_LETTER_AREA * (min(img_w, img_h) / REFERENCE_SHORT_SIDE) ** 2
+        glyphs = glyph_prob[cy0:cy1, cx0:cx1] > GLYPH_THRESHOLD
+        if int((glyphs & children_mask).sum()) < min_glyph_px:
+            return False
+        return int((glyphs & ~padded_children_mask).sum()) < min_glyph_px
+
+    def filter_nested_detections(
+        self,
+        results,
+        get_glyph_prob: Callable[[], np.ndarray | None] | None = None,
+    ):
         """Remove detections fully contained in larger ones to avoid duplicates.
 
         Drops a larger lower-confidence box instead when it spans multiple
         well-separated higher-confidence detections (e.g. text columns or SFX
-        framing artwork).
+        framing artwork) or adds no meaningful glyph pixels outside its enclosed
+        higher-confidence child(ren).
 
         Args:
             results: List of detection results (bbox, confidence, ...).
+            get_glyph_prob: Optional lazy provider for the page SAM-TS-L map.
 
         Returns:
             list: Filtered results with nested detections removed.
         """
         if len(results) <= 1:
             return results
+
+        glyph_prob_loaded = False
+        glyph_prob_value: np.ndarray | None = None
+
+        def cached_get_glyph_prob() -> np.ndarray | None:
+            nonlocal glyph_prob_loaded, glyph_prob_value
+            if not glyph_prob_loaded:
+                glyph_prob_value = get_glyph_prob() if get_glyph_prob else None
+                glyph_prob_loaded = True
+            return glyph_prob_value
 
         # Prioritize larger detections to avoid removing important text
         def get_area(result):
@@ -291,6 +428,13 @@ class OutsideTextDetector:
                 continue
             if self._spans_separated_higher_conf_children(
                 current_result, sorted_results[idx + 1 :]
+            ):
+                continue
+            if (
+                get_glyph_prob is not None
+                and self._is_bloated_superset_of_higher_conf_children(
+                    current_result, sorted_results[idx + 1 :], cached_get_glyph_prob
+                )
             ):
                 continue
             filtered_results.append(current_result)
@@ -312,15 +456,20 @@ class OutsideTextDetector:
 
     @staticmethod
     def _panel_index(box, panels) -> int | None:
-        """Index of the panel containing `box`'s center, or None."""
+        """Index of the smallest (innermost) panel containing `box`'s center, or None."""
         if not panels:
             return None
         cx = (box[0] + box[2]) / 2.0
         cy = (box[1] + box[3]) / 2.0
+        best_idx = None
+        best_area = float("inf")
         for idx, panel in enumerate(panels):
             if panel[0] <= cx <= panel[2] and panel[1] <= cy <= panel[3]:
-                return idx
-        return None
+                area = (panel[2] - panel[0]) * (panel[3] - panel[1])
+                if area < best_area:
+                    best_area = area
+                    best_idx = idx
+        return best_idx
 
     @staticmethod
     def _is_staggered_horizontal_pair(box1, box2) -> bool:
@@ -694,9 +843,11 @@ class OutsideTextDetector:
             raise ImageProcessingError(f"Error loading image: {e}") from e
 
         provided_bubble_boxes = None
+        provided_bubble_masks = None
         if existing_bubbles is not None:
             try:
                 provided_bubble_boxes = []
+                provided_bubble_masks = []
                 for b in existing_bubbles:
                     bbox = b.get("bbox") if isinstance(b, dict) else b
                     if bbox is None or len(bbox) != 4:
@@ -704,6 +855,12 @@ class OutsideTextDetector:
                     x0, y0, x1, y1 = bbox
                     provided_bubble_boxes.append(
                         [float(x0), float(y0), float(x1), float(y1)]
+                    )
+                    sam_mask = b.get("sam_mask") if isinstance(b, dict) else None
+                    provided_bubble_masks.append(
+                        self._normalize_bubble_mask(
+                            sam_mask, image_pil.height, image_pil.width
+                        )
                     )
                 if provided_bubble_boxes:
                     log_message(
@@ -716,6 +873,7 @@ class OutsideTextDetector:
                     always_print=True,
                 )
                 provided_bubble_boxes = None
+                provided_bubble_masks = None
 
         sfx_conf = float(confidence)
         narr_conf = (
@@ -745,6 +903,7 @@ class OutsideTextDetector:
             bubble_boxes_np = np.asarray(
                 provided_bubble_boxes, dtype=np.float32
             ).reshape(-1, 4)
+            bubble_masks = provided_bubble_masks
             # Bubbles passed from detect_speech_bubbles are already being processed as
             # speech bubbles, so do not exempt them via narration_block overlaps.
             exempt_narration_boxes = []
@@ -753,6 +912,18 @@ class OutsideTextDetector:
                 class_ids=(CLASS_SPEECH_BUBBLE,), min_confidence=min_query_conf
             )
             bubble_boxes_np = bubble_layout.xyxy
+            bubble_masks = (
+                [
+                    self._normalize_bubble_mask(
+                        bubble_layout.extract_mask(i),
+                        image_pil.height,
+                        image_pil.width,
+                    )
+                    for i in range(len(bubble_layout))
+                ]
+                if bubble_layout.masks is not None
+                else None
+            )
             narration_layout = layout_floor.filter(
                 class_ids=(CLASS_NARRATION_BLOCK,), min_confidence=narr_conf
             )
@@ -785,7 +956,9 @@ class OutsideTextDetector:
 
         log_message("Filtering out nested detections...", verbose=verbose)
         before_nested_filter = len(final_results)
-        final_results = self.filter_nested_detections(final_results)
+        final_results = self.filter_nested_detections(
+            final_results, get_glyph_prob=get_glyph_prob
+        )
         after_nested_filter = len(final_results)
         nested_removed = before_nested_filter - after_nested_filter
         log_message(
@@ -799,7 +972,10 @@ class OutsideTextDetector:
                 verbose=verbose,
             )
             filtered_results = self.drop_in_bubble_detections(
-                final_results, bubble_boxes_np, exempt_narration_boxes
+                final_results,
+                bubble_boxes_np,
+                exempt_narration_boxes,
+                bubble_masks=bubble_masks,
             )
             filtered_out = len(final_results) - len(filtered_results)
             log_message(
@@ -946,7 +1122,9 @@ class OutsideTextDetector:
                 rescued.append((box.copy(), float(conf), int(cls_id)))
         if not rescued:
             return []
-        rescued = self.filter_nested_detections(rescued)
+        rescued = self.filter_nested_detections(
+            rescued, get_glyph_prob=lambda: glyph_prob
+        )
         log_message(
             f"Cover fallback rescued {len(rescued)} low-confidence OSB text region(s)",
             always_print=True,

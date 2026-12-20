@@ -1050,3 +1050,95 @@ def test_merge_post_recovery_sfx_does_not_pass2_merge_pre_recovery_pair(monkeypa
         (40.0, 160.0, 170.0, 280.0),
         (45.0, 355.0, 145.0, 445.0),
     }
+
+
+def test_detect_outside_text_does_not_merge_sfx_across_nested_inset_panel(monkeypatch):
+    # Outer bottom panel listed before its nested inset panel (mirrors one_punch_man_14.jpg).
+    outer_panel = (50, 597, 798, 1122)
+    inset_panel = (606, 588, 758, 1039)
+    model = _FakeLayoutCropModel(
+        [
+            (outer_panel, 0.96, CLASS_FRAME),
+            (inset_panel, 0.91, CLASS_FRAME),
+            ((510, 600, 590, 680), 0.70, CLASS_SFX_TEXT),
+            ((620, 600, 680, 670), 0.75, CLASS_SFX_TEXT),
+            ((505, 595, 685, 685), 0.20, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (800, 1150), "white")
+
+    results = detector.detect_outside_text(
+        "page.png",
+        confidence=0.35,
+        image_override=page,
+        existing_bubbles=[],
+        panels=[outer_panel, inset_panel],
+    )
+
+    boxes = {tuple(b.tolist()) for b, _, _ in results}
+    assert boxes == {
+        (510.0, 600.0, 590.0, 680.0),
+        (620.0, 600.0, 680.0, 670.0),
+    }
+
+
+def test_filter_nested_detections_drops_bloated_lower_conf_superset_with_empty_extra_area():
+    detector = _detector()
+    tight = (np.array([202, 841, 407, 1133], dtype=np.float32), 0.412, CLASS_SFX_TEXT)
+    bloated = (np.array([203, 593, 575, 1131], dtype=np.float32), 0.370, CLASS_SFX_TEXT)
+
+    # 1. Empty extra area outside tight child -> drop bloated box, keep tight child
+    empty_extra = np.zeros((1150, 800), dtype=np.float32)
+    empty_extra[850:1120, 220:390] = 1.0
+    kept = detector.filter_nested_detections(
+        [bloated, tight], get_glyph_prob=lambda: empty_extra
+    )
+    assert [tuple(b.tolist()) for b, _, _ in kept] == [(202.0, 841.0, 407.0, 1133.0)]
+
+    # 2. Meaningful extra glyph outside tight child -> keep larger box
+    with_extra_char = empty_extra.copy()
+    with_extra_char[650:720, 250:320] = 1.0
+    kept_extra = detector.filter_nested_detections(
+        [bloated, tight], get_glyph_prob=lambda: with_extra_char
+    )
+    assert [tuple(b.tolist()) for b, _, _ in kept_extra] == [
+        (203.0, 593.0, 575.0, 1131.0)
+    ]
+
+    # 3. SAM-TS-L saw no text in the child -> keep larger box (no blind drops)
+    all_zero = np.zeros((1150, 800), dtype=np.float32)
+    kept_blind = detector.filter_nested_detections(
+        [bloated, tight], get_glyph_prob=lambda: all_zero
+    )
+    assert [tuple(b.tolist()) for b, _, _ in kept_blind] == [
+        (203.0, 593.0, 575.0, 1131.0)
+    ]
+
+
+def test_drop_in_bubble_detections_uses_bubble_mask_to_keep_sfx_in_spiky_bubble_corner():
+    detector = _detector()
+    bubble_box = np.array([1, 574, 284, 1002], dtype=np.float32)
+    sam_mask = np.zeros((1150, 800), dtype=bool)
+    sam_mask[574:1002, 1:210] = True
+    sam_mask[574:850, 1:284] = True
+
+    corner_sfx = (
+        np.array([202, 841, 407, 1133], dtype=np.float32),
+        0.412,
+        CLASS_SFX_TEXT,
+    )
+    in_bubble = (
+        np.array([40, 650, 180, 800], dtype=np.float32),
+        0.85,
+        CLASS_SFX_TEXT,
+    )
+
+    kept = detector.drop_in_bubble_detections(
+        [corner_sfx, in_bubble],
+        [bubble_box],
+        [],
+        bubble_masks=[sam_mask],
+    )
+
+    assert [tuple(b.tolist()) for b, _, _ in kept] == [(202.0, 841.0, 407.0, 1133.0)]

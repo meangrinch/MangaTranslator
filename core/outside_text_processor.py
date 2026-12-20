@@ -640,11 +640,14 @@ def _expand_osb_bboxes(
 
         if panels:
             associated_panel = None
+            associated_area = float("inf")
             for p in panels:
                 px1, py1, px2, py2 = p
                 if px1 <= cx <= px2 and py1 <= cy <= py2:
-                    associated_panel = p
-                    break
+                    area = (px2 - px1) * (py2 - py1)
+                    if area < associated_area:
+                        associated_area = area
+                        associated_panel = p
             if associated_panel:
                 px1, py1, px2, py2 = associated_panel
                 panel_buffer = OSB_EXPANSION_PIXEL_BUFFER

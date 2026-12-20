@@ -455,3 +455,31 @@ def test_detect_osb_outline_color_finds_colored_outline_and_rejects_aa_and_noise
         _detect_osb_outline_color(bw_page, bw_box, (255, 255, 255), True, bw_prob)
         is None
     )
+
+
+def test_expand_osb_bboxes_clamps_to_innermost_inset_panel():
+    import torch
+
+    import core.outside_text_processor as otp
+    from core.config import MangaTranslatorConfig
+    from core.ml.rfdetr_layout import CLASS_SFX_TEXT
+
+    outer_panel = (50, 597, 798, 1122)
+    inset_panel = (606, 588, 758, 1039)
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
+    config.outside_text.render_expansion_narrow_multiplier = 2.0
+    config.outside_text.render_expansion_tiny_multiplier = 2.0
+    config.outside_text.render_expansion_aspect_ratio_threshold = 0.4
+    config.outside_text.render_expansion_area_ratio_threshold = 0.01
+
+    expanded = otp._expand_osb_bboxes(
+        [([615, 600, 645, 700], 0.8, CLASS_SFX_TEXT)],
+        config,
+        800,
+        1150,
+        bubble_data=None,
+        panels=[outer_panel, inset_panel],
+        verbose=False,
+    )
+
+    assert expanded[0][0][0] >= inset_panel[0] + otp.OSB_EXPANSION_PIXEL_BUFFER
