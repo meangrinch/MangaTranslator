@@ -2278,6 +2278,63 @@ def _general_text_color(
     return detected_text_color
 
 
+def _detect_monochrome_outline_for_colored_text(
+    pil_image: Image.Image,
+    text_bounds: tuple[int, int, int, int],
+    glyph_prob: np.ndarray,
+) -> tuple[int, int, int] | None:
+    """Detect a black or white outline wrapping colored-filled OSB letters."""
+    x0, y0, x1, y1 = text_bounds
+    img_w, img_h = pil_image.size
+    pad = 12
+    px0, py0 = max(0, x0 - pad), max(0, y0 - pad)
+    px1, py1 = min(img_w, x1 + pad), min(img_h, y1 + pad)
+    if px1 <= px0 or py1 <= py0:
+        return None
+    rgb = np.array(pil_image.crop((px0, py0, px1, py1)).convert("RGB"))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+
+    letters = glyph_prob[py0:py1, px0:px1] > GLYPH_THRESHOLD
+    if letters.sum() < 100:
+        return None
+    fill = letters & (hsv[..., 1] >= 60) & (hsv[..., 2] >= 60)
+    if fill.sum() < 40:
+        return None
+
+    ring_r = max(3, min(10, round(min(img_w, img_h) * 0.004)))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * ring_r + 1, 2 * ring_r + 1))
+    outline_ring = (cv2.dilate(fill.astype(np.uint8), k) > 0) & (~fill)
+    ring_area = float(outline_ring.sum())
+    if ring_area < 40:
+        return None
+
+    k_far = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (4 * ring_r + 1, 4 * ring_r + 1)
+    )
+    far_bg = ~(cv2.dilate(fill.astype(np.uint8), k_far) > 0)
+    far_bg_gray = float(np.median(gray[far_bg])) if far_bg.sum() >= 20 else None
+
+    # Do not filter dark_ring by HSV saturation: near-black JPEG pixels around vivid
+    # red/yellow fills still carry high HSV saturation.
+    dark_ring = outline_ring & (gray < 75)
+    white_ring = outline_ring & (gray > 190) & (hsv[..., 1] <= 55)
+    dark_share = float(dark_ring.sum()) / ring_area
+    white_share = float(white_ring.sum()) / ring_area
+    dark_in_letters = float((dark_ring & letters).sum()) / ring_area
+    white_in_letters = float((white_ring & letters).sum()) / ring_area
+
+    if dark_share >= 0.55 and (
+        (far_bg_gray is not None and far_bg_gray >= 100.0) or dark_in_letters >= 0.30
+    ):
+        return (0, 0, 0)
+    if white_share >= 0.55 and (
+        (far_bg_gray is not None and far_bg_gray <= 155.0) or white_in_letters >= 0.30
+    ):
+        return (255, 255, 255)
+    return None
+
+
 def _detect_osb_outline_color(
     pil_image: Image.Image,
     text_bounds: tuple[int, int, int, int],
@@ -2285,11 +2342,13 @@ def _detect_osb_outline_color(
     is_color_page: bool,
     glyph_prob: np.ndarray | None,
 ) -> tuple[int, int, int] | None:
-    """Detect a distinct chromatic outline wrapping neutral-filled hollow OSB letters."""
+    """Detect a chromatic outline on neutral OSB letters or a black/white outline on colored ones."""
     if not is_color_page or glyph_prob is None:
         return None
     if text_color_rgb not in ((255, 255, 255), (0, 0, 0)):
-        return None
+        return _detect_monochrome_outline_for_colored_text(
+            pil_image, text_bounds, glyph_prob
+        )
 
     x0, y0, x1, y1 = text_bounds
     img_w, img_h = pil_image.size

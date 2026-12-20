@@ -498,6 +498,68 @@ def test_detect_osb_outline_color_finds_colored_outline_and_rejects_aa_and_noise
     )
 
 
+def test_detect_osb_outline_color_detects_monochrome_outlines_on_colored_text():
+    from core.outside_text_processor import _detect_osb_outline_color
+
+    # 1. Black-outlined vivid red (lum=71.8 < 80) on light bg: both full & fill-only masks
+    red = (216, 8, 22)
+    red_page = Image.new("RGB", (400, 250), (240, 240, 240))
+    red_box = _draw_text(
+        red_page, "BOOM", (40, 70), 100, red, stroke=4, stroke_fill="black"
+    )
+    red_prob_full = _letter_prob(red_page, "BOOM", (40, 70), 100, stroke=4)
+    red_prob_fill = _letter_prob(red_page, "BOOM", (40, 70), 100, stroke=0)
+    assert _detect_osb_outline_color(red_page, red_box, red, True, red_prob_full) == (
+        0,
+        0,
+        0,
+    )
+    assert _detect_osb_outline_color(red_page, red_box, red, True, red_prob_fill) == (
+        0,
+        0,
+        0,
+    )
+
+    # 2. Black-outlined colored text on dark bg (prob covers outline)
+    dark_page = Image.new("RGB", (400, 250), (20, 20, 20))
+    yellow = (206, 204, 15)
+    dark_box = _draw_text(
+        dark_page, "POW", (50, 70), 100, yellow, stroke=4, stroke_fill="black"
+    )
+    dark_prob = _letter_prob(dark_page, "POW", (50, 70), 100, stroke=4)
+    assert _detect_osb_outline_color(dark_page, dark_box, yellow, True, dark_prob) == (
+        0,
+        0,
+        0,
+    )
+
+    # 3. White-outlined dark-purple text on dark bg
+    purple = (56, 19, 155)
+    wp_page = Image.new("RGB", (400, 250), (40, 40, 40))
+    wp_box = _draw_text(
+        wp_page, "CRACK", (30, 75), 90, purple, stroke=4, stroke_fill="white"
+    )
+    wp_prob = _letter_prob(wp_page, "CRACK", (30, 75), 90, stroke=4)
+    assert _detect_osb_outline_color(wp_page, wp_box, purple, True, wp_prob) == (
+        255,
+        255,
+        255,
+    )
+
+    # 4. Unoutlined colored text on solid white bg -> None
+    white_bg = Image.new("RGB", (400, 250), (255, 255, 255))
+    lavender = (142, 109, 233)
+    w_box = _draw_text(white_bg, "TITLE", (50, 75), 90, lavender)
+    w_prob = _letter_prob(white_bg, "TITLE", (50, 75), 90, stroke=0)
+    assert _detect_osb_outline_color(white_bg, w_box, lavender, True, w_prob) is None
+
+    # 5. Unoutlined colored text on solid black bg -> None
+    black_bg = Image.new("RGB", (400, 250), (10, 10, 10))
+    b_box = _draw_text(black_bg, "BOOM", (40, 70), 100, red)
+    b_prob = _letter_prob(black_bg, "BOOM", (40, 70), 100, stroke=0)
+    assert _detect_osb_outline_color(black_bg, b_box, red, True, b_prob) is None
+
+
 def test_expand_osb_bboxes_clamps_to_innermost_inset_panel():
     import torch
 
