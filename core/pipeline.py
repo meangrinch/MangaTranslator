@@ -8,6 +8,7 @@ import shutil
 import tempfile
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -77,6 +78,7 @@ from .outside_text_processor import (
     process_outside_text,
 )
 from .services.translation import (
+    KEEP_ORIGINAL_TOKEN,
     _pair_context_lines,
     call_translation_api_batch,
     prepare_bubble_images_for_translation,
@@ -1298,10 +1300,31 @@ def _attach_ocr_texts(
         )
 
 
+def _texts_match_for_keep_original(ocr_text: str, translated_text: str) -> bool:
+    """True when an OSB translation matches its OCR text apart from casing,
+    markdown emphasis, or spacing/hyphenation."""
+    if ocr_text == translated_text:
+        return True
+
+    def _norm(text: str) -> str:
+        cleaned = unicodedata.normalize("NFKC", text).strip()
+        cleaned = cleaned.replace("*", "").replace("_", "")
+        return re.sub(r"[\s\-‐‑‒–—]+", "", cleaned).casefold()
+
+    norm_ocr = _norm(ocr_text)
+    return bool(norm_ocr) and norm_ocr == _norm(translated_text)
+
+
 def _paste_original_crop(image: Image.Image, bubble: dict[str, Any]) -> Image.Image:
-    bbox = bubble["bbox"]
+    bbox = bubble.get("original_crop_bbox", bubble["bbox"])
     restored = image.copy()
-    restored.paste(bubble["original_crop_pil"], (round(bbox[0]), round(bbox[1])))
+    mask = bubble.get("original_crop_mask")
+    if mask is not None:
+        restored.paste(
+            bubble["original_crop_pil"], (round(bbox[0]), round(bbox[1])), mask
+        )
+    else:
+        restored.paste(bubble["original_crop_pil"], (round(bbox[0]), round(bbox[1])))
     return restored
 
 
@@ -1670,6 +1693,8 @@ def _render_action(
         or ": OCR FAILED]" in trimmed_text.upper()
     ):
         return "ocr_failed"
+    if trimmed_text.upper() == KEEP_ORIGINAL_TOKEN:
+        return "keep_original" if "original_crop_pil" in bubble else "ocr_failed"
     if (
         not text
         or text.startswith(
@@ -1687,7 +1712,7 @@ def _render_action(
         bubble.get("is_outside_text", False)
         and ocr_text
         and ocr_text not in INVALID_TRANSLATION_VALUES
-        and ocr_text == trimmed_text
+        and _texts_match_for_keep_original(ocr_text, trimmed_text)
         and "original_crop_pil" in bubble
     ):
         return "keep_original"
@@ -1805,8 +1830,13 @@ def _render_translations(
             continue
 
         if action == "keep_original":
+            reason = (
+                f"translation returned {KEEP_ORIGINAL_TOKEN}"
+                if (text or "").strip().upper() == KEEP_ORIGINAL_TOKEN
+                else "OCR matches translation"
+            )
             log_message(
-                f"Restoring original OSB patch because OCR matches translation for {bbox}",
+                f"Restoring original {entry_type} patch because {reason} for {bbox}",
                 verbose=verbose,
                 always_print=True,
             )

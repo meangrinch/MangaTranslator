@@ -595,3 +595,90 @@ def test_outside_text_tilt_excludes_overlapping_bubble_dialogue():
     assert without_mask[0]["tilt_deg"] < 25.0
     assert with_mask[0]["tilt_deg"] > 30.0
     assert with_mask[0]["tilt_conf"] >= 0.8
+
+
+def test_finish_outside_text_work_records_expanded_restore_mask_excluding_bubbles(
+    monkeypatch,
+):
+    import torch
+
+    import core.outside_text_processor as otp
+    from core.config import MangaTranslatorConfig
+    from core.image.page_glyph_map import PageGlyphMap
+    from core.ml.rfdetr_layout import CLASS_SFX_TEXT
+    from core.pipeline import _paste_original_crop
+
+    # Non-solid background so finish_outside_text_work uses lama_manga instead of CV2 fill
+    bg = np.zeros((120, 120, 3), dtype=np.uint8)
+    bg[..., 0] = np.arange(120, dtype=np.uint8)[None, :] * 2
+    bg[..., 1] = np.arange(120, dtype=np.uint8)[:, None] * 2
+    bg[..., 2] = 160
+    page = Image.fromarray(bg, mode="RGB")
+    prob = np.zeros((120, 120), dtype=np.float32)
+    # Glyph inside the box (20, 30, 80, 70) touching the left edge so spillover reaches x<20
+    prob[40:60, 20:55] = 1.0
+    # Neighboring bubble covering (70, 25, 110, 75)
+    bubble_mask = np.zeros((120, 120), dtype=bool)
+    bubble_mask[25:75, 70:110] = True
+
+    class _FakeInpainter:
+        def inpaint_mask(self, image, mask, **kwargs):
+            out = np.asarray(image).copy()
+            out[np.asarray(mask, dtype=bool)] = (0, 255, 0)
+            return Image.fromarray(out)
+
+    monkeypatch.setattr(otp, "_create_osb_inpainter", lambda *a, **k: _FakeInpainter())
+
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
+    config.outside_text.inpainting_method = "lama_manga"
+    config.cleaning.text_segmentation = True
+    raw_box = ([20, 30, 80, 70], 0.8, CLASS_SFX_TEXT)
+    group = {
+        "combined_mask": np.pad(
+            np.ones((40, 60), dtype=bool), ((30, 50), (20, 40)), constant_values=False
+        ),
+        "mask_indices": [0],
+        "original_bbox": {"x": 20, "y": 30, "width": 60, "height": 40},
+    }
+    work = otp.OutsideTextWork(
+        pil_image=page,
+        config=config,
+        image_path="cover.png",
+        image_format="PNG",
+        verbose=False,
+        outside_text_results=[raw_box],
+        raw_outside_text_results=[raw_box],
+        original_text_colors={(20, 30, 80, 70): False},
+        total_bubble_mask=bubble_mask,
+        outside_detector=None,
+        mask_groups=[group],
+        img_w=120,
+        img_h=120,
+        mime_type="image/png",
+        cv2_ext=".png",
+        outside_text_data=[
+            {
+                "bbox": (20, 30, 80, 70),
+                "original_bbox": (20, 30, 80, 70),
+                "original_crop_pil": page.crop((20, 30, 80, 70)),
+            }
+        ],
+        is_color_page=True,
+        glyph_map=PageGlyphMap(page, prob=prob),
+    )
+
+    inpainted, data = otp.finish_outside_text_work(work)
+    item = data[0]
+    assert "original_crop_bbox" in item
+    assert "original_crop_mask" in item
+    assert item["original_crop_bbox"][0] < 20  # covers left spillover halo
+
+    # Simulate rendered bubble pixel inside bubble_mask
+    rendered = inpainted.copy()
+    rendered.putpixel((75, 50), (255, 0, 255))
+    restored = _paste_original_crop(rendered, item)
+
+    assert restored.getpixel((19, 50)) == page.getpixel(
+        (19, 50)
+    )  # spillover halo restored
+    assert restored.getpixel((75, 50)) == (255, 0, 255)  # bubble untouched

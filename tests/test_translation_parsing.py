@@ -116,6 +116,30 @@ def test_pair_context_lines_skips_failures():
     assert _pair_context_lines(ocr, ["Hello"]) == ocr
 
 
+def test_keep_original_token_in_prompt_and_excluded_from_context():
+    from core.services.translation import (
+        KEEP_ORIGINAL_TOKEN,
+        _build_system_prompt_translation,
+    )
+
+    prompt = _build_system_prompt_translation(
+        "English", "one-step", input_language="Japanese"
+    )
+    assert KEEP_ORIGINAL_TOKEN in prompt
+
+    assert _pair_context_lines(
+        ["HKLLI KLAMA", "主義は、素手喧嘩。"],
+        [KEEP_ORIGINAL_TOKEN, "My policy is bare-knuckle fighting."],
+    ) == [
+        KEEP_ORIGINAL_TOKEN,
+        "主義は、素手喧嘩。 → My policy is bare-knuckle fighting.",
+    ]
+
+    ctx = _format_previous_context_texts([["a", KEEP_ORIGINAL_TOKEN, "c"]])
+    assert KEEP_ORIGINAL_TOKEN not in ctx
+    assert "1: a\n3: c" in ctx
+
+
 def test_endpoint_keeps_labels_next_to_their_images(monkeypatch):
     from utils.endpoints import openai_compatible
 

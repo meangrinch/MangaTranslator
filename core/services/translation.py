@@ -104,6 +104,7 @@ from utils.model_metadata import (
 
 T = TypeVar("T")
 
+KEEP_ORIGINAL_TOKEN = "[KEEP ORIGINAL]"
 _FULL_PAGE_LABEL = "Full page (context only):"
 _PREVIOUS_PAGE_LABEL = "Previous page, {} back (context only):"
 _FULL_PAGE_NOTE = " The image labeled `Full page` shows the whole page for context."
@@ -310,7 +311,7 @@ The items are image crops labeled `Crop 1:`, `Crop 2:`, and so on. Transcribe ea
 - **Split Bubbles:** A sentence often runs across consecutive bubbles. Read consecutive bubbles of one utterance as a single sentence, translate it naturally, then split clauses cleanly across their numbered slots (never merge slots or leave one empty) while keeping each bubble's pacing and reveals intact. Do not add ellipses, dashes, or colons at the break unless the source has them.
 - **Names & Honorifics:** Spell names and recurring terms the same way every time, following earlier pages and `<glossary>` when provided. Adapt or drop honorifics the way natural {output_language} would, conveying shifts in formality or intimacy through tone and forms of address, unless `<custom_instructions>` say otherwise. Keep name order consistent (Given-Surname when adapting modern names into Western order; native Surname-Given for historical, Chinese, or Korean settings or when matching established names). Romanize Japanese in Modified Hepburn without macrons (`Tokyo`, `Sato`), Chinese in pinyin, and Korean in Revised Romanization, unless a glossary or official spelling uses another form.{furigana_rule}
 - **Vocalizations:** Render laughs, gasps, grunts, and stutters as natural {output_language} vocalizations (keeping their length and rhythm, and using hyphens for stutters{example('"W-Wait!"')}) rather than romanizing source-language sounds.
-- **Pass-Through:** Return an item unchanged when it is already in {output_language} or consists only of punctuation or symbols (`!?`, `♥`, `...`), still applying the Punctuation rules below.
+- **Pass-Through:** For graphic logos, cover titles, credits, or outside-bubble text already in {output_language} (including bilingual logos whose {output_language} subtitle is already printed on the art), return `{KEEP_ORIGINAL_TOKEN}` so the app leaves the original artwork untouched. Otherwise return an item unchanged when it is already in {output_language} or consists only of punctuation or symbols (`!?`, `♥`, `...`), still applying the Punctuation rules below.
 {punctuation_rule}
 {failed_rule}
 - **Custom Instructions:** If `<custom_instructions>` are provided in the request, follow them; they override the translation and styling rules where they conflict, while the output format still applies."""
@@ -1273,8 +1274,10 @@ def _pair_context_lines(ocr_texts: list[str], translations: list[str]) -> list[s
     if len(ocr_texts) != len(translations):
         return ocr_texts
     return [
+        KEEP_ORIGINAL_TOKEN
+        if (tr or "").strip().upper() == KEEP_ORIGINAL_TOKEN
         # A leading "[" marks a failure placeholder, not a translation
-        ocr
+        else ocr
         if ocr == "[OCR FAILED]" or not tr or tr.startswith("[")
         else f"{ocr} → {tr}"
         for ocr, tr in zip(ocr_texts, translations, strict=False)
@@ -1300,7 +1303,7 @@ def _format_previous_context_texts(
         lines = []
         for idx, text in enumerate(page_texts, start=1):
             cleaned = (text or "").strip()
-            if not cleaned or cleaned == "[OCR FAILED]":
+            if not cleaned or cleaned in ("[OCR FAILED]", KEEP_ORIGINAL_TOKEN):
                 continue
             lines.append(f"{idx}: {cleaned}")
         if not lines:

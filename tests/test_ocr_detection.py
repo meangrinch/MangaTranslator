@@ -701,6 +701,41 @@ def test_detect_cover_fallback_text_rescues_glyph_confirmed_titles(monkeypatch):
     assert boxes == {(10.0, 10.0, 210.0, 70.0), (10.0, 200.0, 310.0, 260.0)}
 
 
+def test_detect_cover_fallback_text_tightens_loose_title_boxes_with_glyph_groups(
+    monkeypatch,
+):
+    model = _FakeLayoutCropModel(
+        [
+            # Loose title box (raw coverage ~11.5% < 15%, dense group + small stray stripe)
+            ((30, 1000, 220, 1110), 0.16, CLASS_SFX_TEXT),
+            # Loose noise box with only scattered small specks (< 400 px total)
+            ((300, 1000, 500, 1100), 0.18, CLASS_SFX_TEXT),
+        ]
+    )
+    detector = _detector_with(model, monkeypatch)
+    page = Image.new("RGB", (800, 1150), "white")
+    glyph_prob = np.zeros((1150, 800), dtype=np.float32)
+    # 6 vertical letter bars spanning (40, 1005, 160, 1030): 2250 px, 7 px gaps
+    for x0 in (40, 62, 84, 106, 128, 145):
+        glyph_prob[1005:1030, x0 : x0 + 15] = 1.0
+    # Small stray stripe inside loose box (150 px < ~372 px min tight area)
+    glyph_prob[1005:1030, 200:206] = 1.0
+    # Scattered specks in noise box (10 * 25 = 250 px)
+    for i in range(10):
+        x0 = 310 + i * 18
+        glyph_prob[1020:1025, x0 : x0 + 5] = 1.0
+
+    rescued = detector.detect_cover_fallback_text(page, glyph_prob)
+
+    assert len(rescued) == 1
+    box, conf, cls_id = rescued[0]
+    x0, y0, x1, y1 = box.tolist()
+    assert conf == pytest.approx(0.16)
+    assert cls_id == CLASS_SFX_TEXT
+    assert x0 <= 40 and y0 <= 1005 and x1 >= 160 and y1 >= 1030
+    assert x1 < 180 and y1 < 1050  # tightened away from empty bottom & stray stripe
+
+
 def test_detect_outside_text_does_not_merge_across_panels_or_narration_blocks(
     monkeypatch,
 ):

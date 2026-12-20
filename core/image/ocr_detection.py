@@ -16,7 +16,9 @@ from core.image.glyph_mask import (
     MIN_LETTER_AREA,
     REFERENCE_SHORT_SIDE,
     VERIFIED_LETTER_OVERLAP,
+    _area_scale,
     group_glyphs,
+    lama_box_margin,
 )
 from core.image.glyph_mask import (
     THRESHOLD as GLYPH_THRESHOLD,
@@ -65,6 +67,7 @@ BLOATED_SUPERSET_CHILD_PAD_PX = 4
 # Single-panel full-bleed cover fallback when page-level OSB + recovery find nothing
 COVER_FALLBACK_MIN_CONFIDENCE = 0.12
 COVER_FALLBACK_MIN_GLYPH_COVERAGE = 0.15
+COVER_FALLBACK_MIN_TIGHT_GLYPH_PX = 400
 # Rechecking a region on crops: the page-level pass misses text the model finds once
 # the crop changes the scale it sees. Pads are shares of the region's long side
 NEAR_CROP_PADS = (0.25, 0.5, 1.5)
@@ -1107,6 +1110,9 @@ class OutsideTextDetector:
         if len(osb_low) == 0:
             return []
         img_h, img_w = glyph_prob.shape[:2]
+        glyph_mask = glyph_prob > GLYPH_THRESHOLD
+        min_tight_px = COVER_FALLBACK_MIN_TIGHT_GLYPH_PX * _area_scale((img_w, img_h))
+        pad = lama_box_margin((img_w, img_h))
         rescued = []
         for box, conf, cls_id in zip(
             osb_low.xyxy, osb_low.confidence, osb_low.class_id, strict=True
@@ -1117,9 +1123,31 @@ class OutsideTextDetector:
             y1 = min(img_h, int(box[3]))
             if x1 <= x0 or y1 <= y0:
                 continue
-            coverage = float((glyph_prob[y0:y1, x0:x1] > GLYPH_THRESHOLD).mean())
+            sub_mask = glyph_mask[y0:y1, x0:x1]
+            coverage = float(sub_mask.mean())
             if coverage >= COVER_FALLBACK_MIN_GLYPH_COVERAGE:
                 rescued.append((box.copy(), float(conf), int(cls_id)))
+            elif int(sub_mask.sum()) >= min_tight_px:
+                cand_mask = np.zeros((img_h, img_w), dtype=bool)
+                cand_mask[y0:y1, x0:x1] = sub_mask
+                for group in group_glyphs(cand_mask):
+                    gx0, gy0, gx1, gy1 = group.box
+                    g_area = max(1, (gx1 - gx0) * (gy1 - gy0))
+                    g_px = int(cand_mask[gy0:gy1, gx0:gx1].sum())
+                    if (
+                        g_px >= min_tight_px
+                        and g_px / g_area >= COVER_FALLBACK_MIN_GLYPH_COVERAGE
+                    ):
+                        tight_box = np.array(
+                            [
+                                max(x0, gx0 - pad),
+                                max(y0, gy0 - pad),
+                                min(x1, gx1 + pad),
+                                min(y1, gy1 + pad),
+                            ],
+                            dtype=box.dtype,
+                        )
+                        rescued.append((tight_box, float(conf), int(cls_id)))
         if not rescued:
             return []
         rescued = self.filter_nested_detections(

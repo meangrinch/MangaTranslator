@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 import torch
 
@@ -472,3 +473,90 @@ def test_cli_parses_separate_osb_sfx_and_narration_font_dirs(monkeypatch, tmp_pa
     with pytest.raises(SystemExit) as exc:
         cli_main.main()
     assert exc.value.code == 2
+
+
+def test_render_action_supports_keep_original_token_and_normalized_osb_match():
+    from PIL import Image
+
+    crop = Image.new("RGB", (20, 20), (10, 20, 30))
+    osb = {"bbox": (0, 0, 20, 20), "is_outside_text": True, "original_crop_pil": crop}
+    bubble = {
+        "bbox": (0, 0, 20, 20),
+        "is_outside_text": False,
+        "original_crop_pil": crop,
+    }
+
+    assert pipeline._render_action(osb, "[KEEP ORIGINAL]", ()) == "keep_original"
+    assert pipeline._render_action(osb, "[keep original]", ()) == "keep_original"
+    assert pipeline._render_action(bubble, "[KEEP ORIGINAL]", ()) == "keep_original"
+    assert (
+        pipeline._render_action({"bbox": (0, 0, 20, 20)}, "[KEEP ORIGINAL]", ())
+        == "ocr_failed"
+    )
+
+    osb_norm = {**osb, "ocr_text": "ONEPUNCH-MAN"}
+    assert pipeline._render_action(osb_norm, "**One Punch-Man**", ()) == "keep_original"
+    assert pipeline._render_action(osb_norm, "One Punch Man", ()) == "keep_original"
+
+    assert pipeline._render_action({**osb, "ocr_text": "ドン"}, "BOOM", ()) == "render"
+    assert pipeline._render_action({**osb, "ocr_text": "!?"}, "...", ()) == "render"
+
+
+def test_paste_original_crop_uses_expanded_mask_without_overwriting_neighbors():
+    from PIL import Image
+
+    cleaned = Image.new("RGB", (60, 60), (255, 255, 255))
+    orig = Image.new("RGB", (30, 30), (12, 34, 56))
+    # L-shaped mask: restore expanded top/left halo, leave bottom-right neighbor untouched
+    mask_arr = np.zeros((30, 30), dtype=np.uint8)
+    mask_arr[:20, :] = 255
+    mask_arr[:, :20] = 255
+    bubble = {
+        "bbox": (15, 15, 35, 35),
+        "original_crop_pil": orig,
+        "original_crop_bbox": (10, 10, 40, 40),
+        "original_crop_mask": Image.fromarray(mask_arr, mode="L"),
+    }
+
+    restored = pipeline._paste_original_crop(cleaned, bubble)
+    assert restored.getpixel((12, 12)) == (12, 34, 56)  # halo restored outside bbox
+    assert restored.getpixel((35, 35)) == (255, 255, 255)  # masked-out neighbor kept
+
+
+def test_all_keep_original_translations_succeed_and_restore_without_empty_bubbles():
+    from PIL import Image
+
+    crop = Image.new("RGB", (20, 20), (44, 55, 66))
+    cleaned = Image.new("RGB", (40, 40), (255, 255, 255))
+    bubble = {
+        "bbox": (10, 10, 30, 30),
+        "is_outside_text": True,
+        "original_crop_pil": crop,
+    }
+    config = _config()
+    texts, ocr_texts = pipeline._translate_or_error_texts(
+        lambda: (["[KEEP ORIGINAL]"], ["HKLLI KLAMA"]),
+        [bubble],
+        1,
+        config,
+        ocr_texts_out=None,
+    )
+    assert texts == ["[KEEP ORIGINAL]"]
+    assert ocr_texts == ["HKLLI KLAMA"]
+
+    empty_bubbles = []
+    sizes = pipeline._scaled_render_sizes(config, 1.0)
+    out = pipeline._render_translations(
+        cleaned,
+        [bubble],
+        texts,
+        [],
+        np.zeros((40, 40, 3), dtype=np.uint8),
+        config,
+        sizes,
+        1.0,
+        empty_bubbles,
+        None,
+    )
+    assert empty_bubbles == []
+    assert out.getpixel((20, 20)) == (44, 55, 66)

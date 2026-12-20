@@ -2972,6 +2972,32 @@ def finish_outside_text_work(
             elif _composites_glyphs(config) and not group_flux_regions:
                 work.glyph_map.prepare_composite(box_mask)
 
+            mask_indices = group.get("mask_indices", [])
+            if len(mask_indices) == 1 and mask_indices[0] < len(outside_text_data):
+                item = outside_text_data[mask_indices[0]]
+                restore_mask_full = _clip_mask_to_bbox(
+                    inpaint_mask, inpaint_clip_bbox
+                ).astype(bool)
+                ix0, iy0, ix1, iy1 = (round(c) for c in item["bbox"])
+                ix0, ix1 = max(0, min(img_w, ix0)), max(0, min(img_w, ix1))
+                iy0, iy1 = max(0, min(img_h, iy0)), max(0, min(img_h, iy1))
+                if ix1 > ix0 and iy1 > iy0:
+                    restore_mask_full[iy0:iy1, ix0:ix1] = True
+                if total_bubble_mask is not None:
+                    restore_mask_full &= ~total_bubble_mask
+                if restore_mask_full.any():
+                    ry, rx = np.where(restore_mask_full)
+                    rx0, ry0 = int(rx.min()), int(ry.min())
+                    rx1, ry1 = int(rx.max()) + 1, int(ry.max()) + 1
+                    item["original_crop_bbox"] = (rx0, ry0, rx1, ry1)
+                    item["original_crop_pil"] = work.pil_image.crop(
+                        (rx0, ry0, rx1, ry1)
+                    )
+                    item["original_crop_mask"] = Image.fromarray(
+                        restore_mask_full[ry0:ry1, rx0:rx1].astype(np.uint8) * 255,
+                        mode="L",
+                    )
+
             if group_flux_regions:
                 flush_pending_flux_candidates()
                 grouped_mask = _clip_mask_to_bbox(inpaint_mask, inpaint_clip_bbox)
