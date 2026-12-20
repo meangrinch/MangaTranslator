@@ -31,7 +31,7 @@ from utils.model_metadata import (
 
 # Model used when --model-name is not given; the keys are the --provider choices
 CLI_DEFAULT_MODELS = {
-    "Google": "gemini-4-carbon",
+    "Google": "gemini-4-neon",
     "OpenAI": "gpt-6.3-astra",
     "Anthropic": "claude-opus-5-5",
     "SpaceXAI": "grok-4.7",
@@ -42,7 +42,7 @@ CLI_DEFAULT_MODELS = {
     "Xiaomi MiMo": "mimo-v2.6-pro",
     "QwenCloud": "qwen4-max",
     "OpenCode": "deepseek-v4.1-flash",
-    "OpenRouter": "google/gemini-4-carbon",
+    "OpenRouter": "google/gemini-4-neon",
     "OpenAI-Compatible": "default",
 }
 
