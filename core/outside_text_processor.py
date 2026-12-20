@@ -143,6 +143,7 @@ def _build_outside_text_data(
     verbose: bool,
     glyph_map: PageGlyphMap | None,
     extracted_outline_colors: dict | None = None,
+    bubble_mask: np.ndarray | None = None,
 ) -> list[dict[str, Any]]:
     outside_text_data = []
     original_cv_image = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
@@ -240,16 +241,20 @@ def _build_outside_text_data(
         osb_tilt_estimation_side_pixels = 256
         if config.outside_text.follow_tilt and rx2 > rx1 and ry2 > ry1:
             glyph_prob = None if glyph_map is None else glyph_map.get()
+            ink_mask = None
+            if glyph_prob is not None:
+                ink_mask = glyph_prob[ry1:ry2, rx1:rx2] > GLYPH_THRESHOLD
+                if (
+                    bubble_mask is not None
+                    and bubble_mask.shape == glyph_prob.shape[:2]
+                ):
+                    ink_mask = ink_mask & ~bubble_mask[ry1:ry2, rx1:rx2]
             angle_deg, tilt_conf, obb_dims, tilt_axis = detect_crop_tilt_angle(
                 crop_cv=original_cv_image[ry1:ry2, rx1:rx2],
                 # original_text_colors flags a dark background, i.e. light ink
                 is_dark_text=not original_text_colors.get(raw_bbox_tuple, False),
                 max_side=osb_tilt_estimation_side_pixels,
-                ink_mask=(
-                    None
-                    if glyph_prob is None
-                    else glyph_prob[ry1:ry2, rx1:rx2] > GLYPH_THRESHOLD
-                ),
+                ink_mask=ink_mask,
             )
 
         try:
@@ -730,10 +735,22 @@ def _expand_osb_bboxes(
     return outside_text_results
 
 
+def _dilate_bubble_mask(mask: np.ndarray) -> np.ndarray:
+    """Dilate a boolean bubble mask to add a safe buffer for OSB inpainting/fill."""
+    if not np.any(mask):
+        return mask
+    kernel = np.ones((11, 11), np.uint8)
+    return cv2.dilate(mask.astype(np.uint8), kernel, iterations=1).astype(bool)
+
+
 def _build_total_bubble_mask(
-    bubble_data: list[dict[str, Any]] | None, img_w: int, img_h: int, verbose: bool
+    bubble_data: list[dict[str, Any]] | None,
+    img_w: int,
+    img_h: int,
+    verbose: bool,
+    dilate: bool = True,
 ) -> np.ndarray:
-    """Mask of all detected speech bubbles (dilated), so OSB inpainting avoids them."""
+    """Mask of all detected speech bubbles (optionally dilated), so OSB avoids them."""
     total_bubble_mask = np.zeros((img_h, img_w), dtype=bool)
     if bubble_data:
         for bubble in bubble_data:
@@ -763,12 +780,8 @@ def _build_total_bubble_mask(
                     verbose=verbose,
                 )
 
-        if np.any(total_bubble_mask):
-            # Dilate the bubble mask to provide a safe buffer for OSB fill
-            kernel = np.ones((11, 11), np.uint8)
-            total_bubble_mask = cv2.dilate(
-                total_bubble_mask.astype(np.uint8), kernel, iterations=1
-            ).astype(bool)
+        if dilate:
+            total_bubble_mask = _dilate_bubble_mask(total_bubble_mask)
     return total_bubble_mask
 
 
@@ -1359,7 +1372,10 @@ def prepare_outside_text_work(
     outside_text_results = _expand_osb_bboxes(
         outside_text_results, config, img_w, img_h, bubble_data, panels, verbose
     )
-    total_bubble_mask = _build_total_bubble_mask(bubble_data, img_w, img_h, verbose)
+    raw_bubble_mask = _build_total_bubble_mask(
+        bubble_data, img_w, img_h, verbose, dilate=False
+    )
+    total_bubble_mask = _dilate_bubble_mask(raw_bubble_mask)
 
     mime_type = (
         "image/png" if image_format and image_format.upper() == "PNG" else "image/jpeg"
@@ -1392,6 +1408,7 @@ def prepare_outside_text_work(
         config=config,
         verbose=verbose,
         glyph_map=glyph_map,
+        bubble_mask=raw_bubble_mask,
     )
 
     return OutsideTextWork(

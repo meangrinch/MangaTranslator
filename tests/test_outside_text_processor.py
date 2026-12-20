@@ -483,3 +483,74 @@ def test_expand_osb_bboxes_clamps_to_innermost_inset_panel():
     )
 
     assert expanded[0][0][0] >= inset_panel[0] + otp.OSB_EXPANSION_PIXEL_BUFFER
+
+
+def test_outside_text_tilt_excludes_overlapping_bubble_dialogue():
+    import torch
+
+    import core.outside_text_processor as otp
+    from core.config import MangaTranslatorConfig
+    from core.ml.rfdetr_layout import CLASS_SFX_TEXT
+
+    class _GlyphMapStub:
+        def __init__(self, prob):
+            self._prob = prob
+
+        def get(self):
+            return self._prob
+
+    page = Image.new("RGB", (800, 600), "white")
+    prob = np.zeros((600, 800), dtype=np.float32)
+    # 4 large diagonal SFX blocks sloping down-and-right across the crop
+    for x0, y0, x1, y1 in [
+        (30, 40, 160, 170),
+        (180, 180, 320, 320),
+        (340, 310, 480, 460),
+        (500, 440, 680, 570),
+    ]:
+        prob[y0:y1, x0:x1] = 1.0
+
+    # Overlapping speech bubble in top-right filled with small dialogue characters
+    bubble_mask = np.zeros((600, 800), dtype=bool)
+    bubble_mask[30:360, 520:780] = True
+    for col in range(5):
+        for row in range(6):
+            bx = 540 + col * 46
+            by = 45 + row * 50
+            prob[by : by + 26, bx : bx + 22] = 1.0
+
+    config = MangaTranslatorConfig(device=torch.device("cpu"))
+    config.outside_text.follow_tilt = True
+    box = [([0, 0, 800, 600], 0.85, CLASS_SFX_TEXT)]
+
+    without_mask = otp._build_outside_text_data(
+        pil_image=page,
+        outside_text_results=box,
+        raw_outside_text_results=box,
+        original_text_colors={},
+        extracted_text_colors={},
+        none_skipped_clip_bboxes=set(),
+        mime_type="image/png",
+        cv2_ext=".png",
+        config=config,
+        verbose=False,
+        glyph_map=_GlyphMapStub(prob),
+    )
+    with_mask = otp._build_outside_text_data(
+        pil_image=page,
+        outside_text_results=box,
+        raw_outside_text_results=box,
+        original_text_colors={},
+        extracted_text_colors={},
+        none_skipped_clip_bboxes=set(),
+        mime_type="image/png",
+        cv2_ext=".png",
+        config=config,
+        verbose=False,
+        glyph_map=_GlyphMapStub(prob),
+        bubble_mask=bubble_mask,
+    )
+
+    assert without_mask[0]["tilt_deg"] < 25.0
+    assert with_mask[0]["tilt_deg"] > 30.0
+    assert with_mask[0]["tilt_conf"] >= 0.8
