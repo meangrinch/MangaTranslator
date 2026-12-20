@@ -205,6 +205,47 @@ def test_colored_letters_on_a_color_page_keep_their_hue():
     assert np.abs(np.subtract(color, blue)).max() <= 10
 
 
+def test_multicolor_and_gradient_text_picks_dominant_hue_instead_of_muddy_blend():
+    # Case A: tri-color/gradient logo like opm pg1 (yellow dominant, green & red mixed in)
+    yellow = (240, 225, 16)
+    green = (31, 104, 23)
+    red = (220, 40, 22)
+    page = Image.new("RGB", (400, 300), (20, 20, 20))
+    arr = np.asarray(page).copy()
+    prob = np.zeros((300, 400), dtype=np.float32)
+    # Draw three solid rectangular strokes (45% yellow, 35% green, 20% red)
+    arr[80:160, 40:175] = yellow  # 80 * 135 = 10,800 px (45%)
+    arr[80:160, 185:290] = green  # 80 * 105 = 8,400 px (35%)
+    arr[80:160, 300:360] = red  # 80 * 60 = 4,800 px (20%)
+    prob[80:160, 40:175] = 1.0
+    prob[80:160, 185:290] = 1.0
+    prob[80:160, 300:360] = 1.0
+    page = Image.fromarray(arr)
+    box = (30, 70, 370, 170)
+
+    color = _colored_text_color(page, box, prob)
+    assert np.abs(np.subtract(color, yellow)).max() <= 15
+
+    # Case B: red hue split across OpenCV's 0/179 wrap-around boundary + minority yellow
+    red_hi = (220, 10, 25)  # H ≈ 178
+    red_lo = (220, 20, 10)  # H ≈ 2
+    yellow_minor = (245, 240, 20)
+    page_wrap = Image.new("RGB", (400, 300), (20, 20, 20))
+    arr_w = np.asarray(page_wrap).copy()
+    prob_w = np.zeros((300, 400), dtype=np.float32)
+    arr_w[80:160, 40:115] = red_hi  # 6,000 px (30%)
+    arr_w[80:160, 125:200] = red_lo  # 6,000 px (30%)
+    arr_w[80:160, 210:310] = yellow_minor  # 8,000 px (40%)
+    prob_w[80:160, 40:115] = 1.0
+    prob_w[80:160, 125:200] = 1.0
+    prob_w[80:160, 210:310] = 1.0
+    page_wrap = Image.fromarray(arr_w)
+    box_w = (30, 70, 320, 170)
+
+    wrap_color = _colored_text_color(page_wrap, box_w, prob_w)
+    assert wrap_color[0] >= 200 and wrap_color[1] <= 25
+
+
 def test_saturated_paper_inside_the_text_map_does_not_tint_black_letters():
     page, box = _black_on_yellow_banner()
     # Text maps of thin strokes spill onto the paper around them

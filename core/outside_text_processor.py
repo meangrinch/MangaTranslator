@@ -74,6 +74,9 @@ OSB_GLYPH_HUE_MIN_SHARE = 0.6
 # Minimum LAB contrast between a colored glyph hue and the region's non-letter background;
 # real colored SFX measured >=78, while blue system-box backgrounds bleeding in measured <=42
 OSB_GLYPH_HUE_MIN_BG_LAB_DIST = 55.0
+# Half-width (OpenCV 0..179 hue units, i.e. ±12°) of the circular window used to
+# isolate the dominant hue cluster when a text box mixes multiple colors or gradients
+OSB_GLYPH_HUE_WINDOW_HALF_WIDTH = 6
 # OSB model confidence on crops that confirms a text region the page-level pass missed
 OSB_RECOVERY_CONFIDENCE = 0.35
 # The page-level SFX OSB confidence (the default) that OSB_RECOVERY_CONFIDENCE was tuned at
@@ -2005,7 +2008,9 @@ def _glyph_hue(
     """The hue of letters the text model marks, if most of their cores are colored.
 
     The map covers whole letters, outlines included, so the colored fill of an outlined
-    SFX dominates its cores, while black text keeps them mostly dark."""
+    SFX dominates its cores, while black text keeps them mostly dark. Taking the median
+    within the dominant circular hue cluster prevents multi-color or gradient logos from
+    blending into a muddy off-hue color."""
     x0, y0, x1, y1 = text_bounds
     img_w, img_h = pil_image.size
     pad = 4
@@ -2020,7 +2025,16 @@ def _glyph_hue(
     colored = core & (hsv[..., 1] >= 60) & (hsv[..., 2] >= 60)
     if colored.sum() < OSB_GLYPH_HUE_MIN_SHARE * core.sum():
         return None
-    hue_med = np.median(rgb[colored], axis=0).astype(np.uint8)
+    hues = hsv[..., 0][colored]
+    hist = np.bincount(hues, minlength=180)
+    half_w = OSB_GLYPH_HUE_WINDOW_HALF_WIDTH
+    padded = np.concatenate([hist[-half_w:], hist, hist[:half_w]])
+    csum = np.cumsum(np.insert(padded, 0, 0))
+    win_sums = csum[2 * half_w + 1 :] - csum[: -(2 * half_w + 1)]
+    peak_h = int(np.argmax(win_sums))
+    dh = np.abs(hues.astype(np.int16) - peak_h)
+    in_peak = np.minimum(dh, 180 - dh) <= half_w
+    hue_med = np.median(rgb[colored][in_peak], axis=0).astype(np.uint8)
 
     inner_rgb = rgb[y0 - py0 : y1 - py0, x0 - px0 : x1 - px0]
     inner_bg = letters[y0 - py0 : y1 - py0, x0 - px0 : x1 - px0] == 0
