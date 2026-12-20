@@ -508,6 +508,7 @@ def _build_previous_context_images(
     config: MangaTranslatorConfig,
     context_cache: OrderedDict | None = None,
     context_cache_lock: "threading.Lock | None" = None,
+    initial_previous_context_images: list[dict[str, str]] | None = None,
 ) -> list[dict[str, str]]:
     if not getattr(config.translation, "send_full_page_context", False):
         return []
@@ -520,9 +521,13 @@ def _build_previous_context_images(
     if requested_count <= 0:
         return []
 
+    previous_images: list[dict[str, str]] = []
+    needed_initial = requested_count - image_index
+    if needed_initial > 0 and initial_previous_context_images:
+        previous_images.extend(initial_previous_context_images[-needed_initial:])
+
     start_index = max(0, image_index - requested_count)
     previous_paths = image_files[start_index:image_index]
-    previous_images = []
     for previous_path in previous_paths:
         encoded = _get_cached_previous_context_image(
             previous_path,
@@ -541,6 +546,7 @@ def _build_previous_context_texts(
     config: MangaTranslatorConfig,
     ocr_text_history: dict[Path, list[str]] | None = None,
     ocr_text_history_lock: "threading.Lock | None" = None,
+    initial_previous_context_texts: list[list[str]] | None = None,
 ) -> list[list[str]]:
     """Collect OCR transcripts from up to N already-processed prior pages.
 
@@ -550,22 +556,24 @@ def _build_previous_context_texts(
     requested_count = int(
         getattr(config.translation, "previous_context_text_count", 0) or 0
     )
-    if requested_count <= 0 or ocr_text_history is None:
-        return []
-
-    start_index = max(0, image_index - requested_count)
-    previous_paths = image_files[start_index:image_index]
-    if not previous_paths:
+    if requested_count <= 0:
         return []
 
     previous_texts: list[list[str]] = []
-    if ocr_text_history_lock is not None:
-        with ocr_text_history_lock:
-            for previous_path in previous_paths:
-                texts = ocr_text_history.get(previous_path)
-                if texts:
-                    previous_texts.append(list(texts))
-    else:
+    needed_initial = requested_count - image_index
+    if needed_initial > 0 and initial_previous_context_texts:
+        previous_texts.extend(
+            list(page)
+            for page in initial_previous_context_texts[-needed_initial:]
+            if page
+        )
+
+    start_index = max(0, image_index - requested_count)
+    previous_paths = image_files[start_index:image_index]
+    if not previous_paths or ocr_text_history is None:
+        return previous_texts
+
+    with ocr_text_history_lock or contextlib.nullcontext():
         for previous_path in previous_paths:
             texts = ocr_text_history.get(previous_path)
             if texts:
@@ -2292,6 +2300,8 @@ def _retry_failed_batch_images(
     previous_context_cache_lock: "threading.Lock | None" = None,
     ocr_text_history: dict[Path, list[str]] | None = None,
     previous_context_texts_by_path: dict[str, list[list[str]]] | None = None,
+    initial_previous_context_images: list[dict[str, str]] | None = None,
+    initial_previous_context_texts: list[list[str]] | None = None,
 ) -> None:
     """Retry failed batch images once. Mutates *results* in place.
 
@@ -2354,12 +2364,14 @@ def _retry_failed_batch_images(
                 config,
                 previous_context_cache,
                 previous_context_cache_lock,
+                initial_previous_context_images=initial_previous_context_images,
             )
             retry_prev_texts = _build_previous_context_texts(
                 image_files,
                 image_index,
                 config,
                 ocr_text_history,
+                initial_previous_context_texts=initial_previous_context_texts,
             )
         else:
             retry_prev_images = []
@@ -2462,6 +2474,8 @@ async def _batch_translate_pages(
     previous_context_cache_lock: "threading.Lock | None" = None,
     ocr_text_history: dict[Path, list[str]] | None = None,
     previous_context_texts_by_path: dict[str, list[list[str]]] | None = None,
+    initial_previous_context_images: list[dict[str, str]] | None = None,
+    initial_previous_context_texts: list[list[str]] | None = None,
 ) -> dict[str, Any]:
     """Process images with up to `config.parallel_requests` pages in flight.
 
@@ -2565,6 +2579,7 @@ async def _batch_translate_pages(
                 config,
                 previous_context_cache,
                 previous_context_cache_lock,
+                initial_previous_context_images=initial_previous_context_images,
             )
             first_previous_context_texts = _build_previous_context_texts(
                 image_files,
@@ -2572,6 +2587,7 @@ async def _batch_translate_pages(
                 config,
                 ocr_text_history,
                 ocr_text_history_lock,
+                initial_previous_context_texts=initial_previous_context_texts,
             )
         first_ocr_texts: list[str] = []
         try:
@@ -2649,6 +2665,7 @@ async def _batch_translate_pages(
                 config,
                 previous_context_cache,
                 previous_context_cache_lock,
+                initial_previous_context_images=initial_previous_context_images,
             )
             saved_context_texts = []
 
@@ -2660,6 +2677,7 @@ async def _batch_translate_pages(
                     config,
                     ocr_text_history,
                     ocr_text_history_lock,
+                    initial_previous_context_texts=initial_previous_context_texts,
                 )
 
         captured_ocr_texts: list[str] = []
@@ -2770,6 +2788,9 @@ def batch_translate_images(
     glossary_name: str | None = None,
     glossary_path: str | None = None,
     previous_context_texts_by_path: dict[str, list[list[str]]] | None = None,
+    initial_previous_context_images: list[dict[str, str]] | None = None,
+    initial_previous_context_texts: list[list[str]] | None = None,
+    collect_tail_context: bool = False,
 ) -> dict[str, Any]:
     """
     Process all images in a directory using a configuration object.
@@ -2908,6 +2929,8 @@ def batch_translate_images(
                 previous_context_cache_lock=previous_context_cache_lock,
                 ocr_text_history=ocr_text_history,
                 previous_context_texts_by_path=previous_context_texts_by_path,
+                initial_previous_context_images=initial_previous_context_images,
+                initial_previous_context_texts=initial_previous_context_texts,
             )
         )
         failed_jobs = results.pop("_failed_jobs", [])
@@ -2929,6 +2952,8 @@ def batch_translate_images(
                 previous_context_cache_lock=previous_context_cache_lock,
                 ocr_text_history=ocr_text_history,
                 previous_context_texts_by_path=previous_context_texts_by_path,
+                initial_previous_context_images=initial_previous_context_images,
+                initial_previous_context_texts=initial_previous_context_texts,
             )
     except (CancellationError, KeyboardInterrupt):
         # Only empty subfolders remain when no page was saved yet.
@@ -2967,6 +2992,27 @@ def batch_translate_images(
     if glossary_path:
         results["glossary_path"] = glossary_path
 
+    if collect_tail_context and previous_context_texts_by_path is None:
+        if translates and (results["success_count"] > 0 or ocr_text_history):
+            results["tail_context_texts"] = _build_previous_context_texts(
+                image_files,
+                len(image_files),
+                config,
+                ocr_text_history,
+                initial_previous_context_texts=initial_previous_context_texts,
+            )
+            results["tail_context_images"] = _build_previous_context_images(
+                image_files,
+                len(image_files),
+                config,
+                previous_context_cache,
+                previous_context_cache_lock,
+                initial_previous_context_images=initial_previous_context_images,
+            )
+        else:
+            results["tail_context_texts"] = []
+            results["tail_context_images"] = []
+
     still_failed = set(results.get("failed_image_paths") or [])
     failures: list[tuple[Path, Path]] = []
     failed_contexts: dict[str, list[list[str]]] = {}
@@ -2986,7 +3032,11 @@ def batch_translate_images(
             )
         else:
             prior_texts = _build_previous_context_texts(
-                image_files, job["image_index"], config, ocr_text_history
+                image_files,
+                job["image_index"],
+                config,
+                ocr_text_history,
+                initial_previous_context_texts=initial_previous_context_texts,
             )
         if prior_texts:
             failed_contexts[rel.as_posix()] = prior_texts

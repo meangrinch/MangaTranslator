@@ -927,3 +927,232 @@ def test_zip_or_failed_paths_upload_keeps_archives_when_rejecting_empty_txt(tmp_
 
     _, single_upd = callbacks.handle_zip_or_failed_paths_upload(str(empty_txt))
     assert single_upd["value"] is None
+
+
+def test_batch_queue_continues_context_and_glossary_when_enabled(
+    app, tmp_path, monkeypatch
+):
+    from zipfile import ZipFile
+
+    from ui import logic
+    from utils.exceptions import CancellationError
+
+    ch1 = tmp_path / "Ch1.cbz"
+    ch2 = tmp_path / "Ch2.cbz"
+    ch3 = tmp_path / "Ch3.cbz"
+    for p in (ch1, ch2, ch3):
+        with ZipFile(p, "w") as zf:
+            zf.writestr("001.png", b"x")
+
+    img = tmp_path / "retry_page.png"
+    img.write_bytes(b"img")
+    failed_txt = tmp_path / "failed_paths.txt"
+    failed_txt.write_text(f"# output_dir: {tmp_path}\n{img}\n", encoding="utf-8")
+
+    events = _events_by_name(app)
+    input_components = events["handle_batch_click"].inputs[3:]
+    labels = [getattr(c, "label", None) for c in input_components]
+    assert "Continue Context Across Queued Batches" in labels
+    toggle_idx = labels.index("Continue Context Across Queued Batches")
+    default_args = [getattr(c, "value", None) for c in input_components]
+    assert default_args[toggle_idx] is False
+
+    queue_state = callbacks.handle_add_to_queue(None, [str(ch1)], [], None)[0]
+    queue_state = callbacks.handle_add_to_queue(
+        None, [str(failed_txt)], queue_state, None
+    )[0]
+    queue_state = callbacks.handle_add_to_queue(
+        None, [str(ch2), str(ch3)], queue_state, None
+    )[0]
+    monkeypatch.setattr(callbacks, "_validate_ui_state", lambda _s: None)
+
+    calls: list[dict] = []
+
+    def fake_process_batch(
+        input_dir_or_files,
+        *,
+        glossary_path_override=None,
+        initial_previous_context_images=None,
+        initial_previous_context_texts=None,
+        collect_tail_context=False,
+        **_,
+    ):
+        name = Path(input_dir_or_files).name
+        calls.append(
+            {
+                "name": name,
+                "glossary_path_override": glossary_path_override,
+                "initial_images": initial_previous_context_images,
+                "initial_texts": initial_previous_context_texts,
+                "collect_tail_context": collect_tail_context,
+            }
+        )
+        if name == "Ch2.cbz":
+            raise logic.LogicError("corrupt")
+        out_dir = tmp_path / "output" / Path(name).stem
+        out_dir.mkdir(parents=True, exist_ok=True)
+        res = {
+            "success_count": 1,
+            "error_count": 0,
+            "errors": {},
+            "output_path": out_dir,
+            "processing_time": 0.2,
+        }
+        if name == "Ch1.cbz":
+            res["glossary_path"] = str(tmp_path / "series.txt")
+            res["tail_context_texts"] = [["c1"]]
+            res["tail_context_images"] = [{"mime_type": "image/png", "data": "IMG1"}]
+        elif name == "failed_paths.txt":
+            res["glossary_path"] = str(tmp_path / "other.txt")
+            res["tail_context_texts"] = [["WRONG"]]
+            res["tail_context_images"] = [{"mime_type": "image/png", "data": "WRONG"}]
+        return res
+
+    monkeypatch.setattr(logic, "process_batch_logic", fake_process_batch)
+
+    # Toggle OFF: nothing is carried or collected.
+    list(
+        callbacks.handle_batch_click(
+            None,
+            None,
+            queue_state,
+            *default_args,
+            models_dir=tmp_path,
+            fonts_base_dir=tmp_path,
+            target_device=torch.device("cpu"),
+            progress=lambda *a, **kw: None,
+        )
+    )
+    assert all(not c["collect_tail_context"] for c in calls)
+    assert all(c["glossary_path_override"] is None for c in calls)
+    assert all(c["initial_texts"] is None for c in calls)
+    assert all(c["initial_images"] is None for c in calls)
+
+    # Toggle ON: Ch1 carries to Ch2; failed_paths.txt is isolated; failed Ch2 clears
+    # sliding page context before Ch3 while preserving the shared glossary.
+    calls.clear()
+    enabled_args = list(default_args)
+    enabled_args[toggle_idx] = True
+    list(
+        callbacks.handle_batch_click(
+            None,
+            None,
+            queue_state,
+            *enabled_args,
+            models_dir=tmp_path,
+            fonts_base_dir=tmp_path,
+            target_device=torch.device("cpu"),
+            progress=lambda *a, **kw: None,
+        )
+    )
+    assert calls == [
+        {
+            "name": "Ch1.cbz",
+            "glossary_path_override": None,
+            "initial_images": None,
+            "initial_texts": None,
+            "collect_tail_context": True,
+        },
+        {
+            "name": "failed_paths.txt",
+            "glossary_path_override": None,
+            "initial_images": None,
+            "initial_texts": None,
+            "collect_tail_context": False,
+        },
+        {
+            "name": "Ch2.cbz",
+            "glossary_path_override": str(tmp_path / "series.txt"),
+            "initial_images": [{"mime_type": "image/png", "data": "IMG1"}],
+            "initial_texts": [["c1"]],
+            "collect_tail_context": True,
+        },
+        {
+            "name": "Ch3.cbz",
+            "glossary_path_override": str(tmp_path / "series.txt"),
+            "initial_images": None,
+            "initial_texts": None,
+            "collect_tail_context": True,
+        },
+    ]
+
+    # Cancel during Ch2 and resume: Ch2 still receives Ch1's saved glossary & text tail.
+    calls.clear()
+    resume_queue = callbacks.handle_add_to_queue(None, [str(ch1), str(ch2)], [], None)[
+        0
+    ]
+
+    def fake_cancel_on_ch2(
+        input_dir_or_files,
+        *,
+        glossary_path_override=None,
+        initial_previous_context_images=None,
+        initial_previous_context_texts=None,
+        collect_tail_context=False,
+        **_,
+    ):
+        name = Path(input_dir_or_files).name
+        calls.append(
+            {
+                "name": name,
+                "glossary_path_override": glossary_path_override,
+                "initial_texts": initial_previous_context_texts,
+                "collect_tail_context": collect_tail_context,
+            }
+        )
+        if name == "Ch2.cbz":
+            raise CancellationError("cancelled")
+        out_dir = tmp_path / "output" / Path(name).stem
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return {
+            "success_count": 1,
+            "error_count": 0,
+            "errors": {},
+            "output_path": out_dir,
+            "processing_time": 0.2,
+            "glossary_path": str(tmp_path / "series.txt"),
+            "tail_context_texts": [["c1-saved"]],
+            "tail_context_images": [{"mime_type": "image/png", "data": "IMG1"}],
+        }
+
+    monkeypatch.setattr(logic, "process_batch_logic", fake_cancel_on_ch2)
+    cancelled_updates = list(
+        callbacks.handle_batch_click(
+            None,
+            None,
+            resume_queue,
+            *enabled_args,
+            models_dir=tmp_path,
+            fonts_base_dir=tmp_path,
+            target_device=torch.device("cpu"),
+            progress=lambda *a, **kw: None,
+        )
+    )
+    saved_queue = cancelled_updates[-1][2]
+    assert "_tail_context_images" not in saved_queue[0]
+    assert saved_queue[0]["_tail_glossary_path"] == str(tmp_path / "series.txt")
+    assert saved_queue[0]["_tail_context_texts"] == [["c1-saved"]]
+
+    calls.clear()
+    monkeypatch.setattr(logic, "process_batch_logic", fake_process_batch)
+    list(
+        callbacks.handle_batch_click(
+            None,
+            None,
+            saved_queue,
+            *enabled_args,
+            models_dir=tmp_path,
+            fonts_base_dir=tmp_path,
+            target_device=torch.device("cpu"),
+            progress=lambda *a, **kw: None,
+        )
+    )
+    assert calls == [
+        {
+            "name": "Ch2.cbz",
+            "glossary_path_override": str(tmp_path / "series.txt"),
+            "initial_images": None,
+            "initial_texts": [["c1-saved"]],
+            "collect_tail_context": True,
+        }
+    ]

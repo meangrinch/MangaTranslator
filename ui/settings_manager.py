@@ -351,6 +351,7 @@ DEFAULT_BATCH_SETTINGS = {
     "batch_retry_failed_once": True,
     "batch_previous_context_image_count": 0,
     "batch_previous_context_text_count": 3,
+    "batch_continue_context_across_queue": False,
     "batch_terminology_memory": True,
 }
 
@@ -576,6 +577,7 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "batch_retry_failed_once",
     "batch_previous_context_image_count",
     "batch_previous_context_text_count",
+    "batch_continue_context_across_queue",
     "batch_terminology_memory",
     # Metadata
     "config_version",

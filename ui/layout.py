@@ -671,6 +671,19 @@ def create_layout(
                                 "Might improve translation quality."
                             ),
                         )
+                        batch_continue_context_across_queue = gr.Checkbox(
+                            label="Continue Context Across Queued Batches",
+                            value=bool(
+                                saved_settings.get(
+                                    "batch_continue_context_across_queue", False
+                                )
+                            ),
+                            info=(
+                                "Carry previous-page context and the shared glossary "
+                                "from each queued batch into the next (for consecutive "
+                                "chapters of the same series)."
+                            ),
+                        )
                         batch_retry_failed_once = gr.Checkbox(
                             label="Retry Failed Images Once",
                             value=bool(
@@ -2766,6 +2779,7 @@ def create_layout(
             batch_retry_failed_once,
             batch_previous_context_image_count,
             batch_previous_context_text_count,
+            batch_continue_context_across_queue,
             batch_terminology_memory,
             batch_glossary_file,
         ]
@@ -2916,6 +2930,7 @@ def create_layout(
             batch_retry_failed_once,
             batch_previous_context_image_count,
             batch_previous_context_text_count,
+            batch_continue_context_across_queue,
             batch_terminology_memory,
             batch_glossary_file,
         ]
@@ -3064,6 +3079,7 @@ def create_layout(
             batch_retry_failed_once,
             batch_previous_context_image_count,
             batch_previous_context_text_count,
+            batch_continue_context_across_queue,
             batch_terminology_memory,
             batch_glossary_file,
         ]

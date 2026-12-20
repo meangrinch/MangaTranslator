@@ -419,3 +419,17 @@ def test_split_long_strips_lives_in_output_settings_and_maps_to_backend(tmp_path
 
     backend = map_ui_to_backend_config(stitched_state, tmp_path, None, is_batch=False)
     assert backend.output.split_long_strips is False
+
+
+def test_batch_continue_context_across_queue_defaults_false_and_round_trips():
+    from ui.ui_models import UIConfigState
+
+    default_state = UIConfigState.from_dict({})
+    assert default_state.batch_continue_context_across_queue is False
+    assert default_state.to_save_dict()["batch_continue_context_across_queue"] is False
+
+    enabled_state = UIConfigState.from_dict(
+        {"batch_continue_context_across_queue": True}
+    )
+    assert enabled_state.batch_continue_context_across_queue is True
+    assert enabled_state.to_save_dict()["batch_continue_context_across_queue"] is True

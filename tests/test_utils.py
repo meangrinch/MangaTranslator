@@ -507,6 +507,104 @@ def test_failed_paths_malformed_context_header_and_zero_count(monkeypatch, tmp_p
     assert seen["ch1/002.png"] == ([], [])
 
 
+def test_batch_initial_and_tail_context_bridges_consecutive_batches(
+    monkeypatch, tmp_path
+):
+    b1_dir = tmp_path / "b1"
+    b2_dir = tmp_path / "b2"
+    b3_dir = tmp_path / "b3"
+    b1_dir.mkdir()
+    b2_dir.mkdir()
+    b3_dir.mkdir()
+    for name in ("001.png", "002.png", "003.png"):
+        Image.new("RGB", (8, 8), "white").save(b1_dir / name)
+    for name in ("001.png", "002.png"):
+        Image.new("RGB", (8, 8), "white").save(b2_dir / name)
+    Image.new("RGB", (8, 8), "white").save(b3_dir / "001.png")
+
+    seen: list[tuple[str, str, int, list[list[str]], int]] = []
+    b2_attempts: dict[str, int] = {}
+
+    def fake_translate_and_render(image_path, config, output_path, **kwargs):
+        batch = Path(image_path).parent.name
+        name = Path(image_path).stem
+        provider = kwargs.get("previous_context_texts_provider")
+        prev_texts = (
+            provider() if provider else (kwargs.get("previous_context_texts") or [])
+        )
+        prev_images = kwargs.get("previous_context_images") or []
+        attempt = 1
+        if batch == "b2":
+            b2_attempts[name] = b2_attempts.get(name, 0) + 1
+            attempt = b2_attempts[name]
+        seen.append((batch, name, attempt, prev_texts, len(prev_images)))
+        if batch == "b2" and name == "001" and attempt == 1:
+            raise RuntimeError("transient")
+        if batch == "b3":
+            raise RuntimeError("permanent")
+        kwargs["ocr_texts_out"].append(f"t-{batch}-{name}")
+
+    monkeypatch.setattr(pipeline, "translate_and_render", fake_translate_and_render)
+    base_config = MangaTranslatorConfig(
+        device=torch.device("cpu"),
+        parallel_requests=1,
+        retry_failed_once=False,
+    )
+    base_config.translation = replace(
+        base_config.translation,
+        terminology_memory=False,
+        send_full_page_context=True,
+        previous_context_text_count=2,
+        previous_context_image_count=1,
+        resize_method="none",
+    )
+
+    results1 = pipeline.batch_translate_images(
+        b1_dir, base_config, tmp_path / "out1", collect_tail_context=True
+    )
+    assert results1["tail_context_texts"] == [["t-b1-002"], ["t-b1-003"]]
+    assert len(results1["tail_context_images"]) == 1
+
+    b2_config = replace(base_config, retry_failed_once=True)
+    seen.clear()
+    results2 = pipeline.batch_translate_images(
+        b2_dir,
+        b2_config,
+        tmp_path / "out2",
+        initial_previous_context_texts=results1["tail_context_texts"],
+        initial_previous_context_images=results1["tail_context_images"],
+        collect_tail_context=True,
+    )
+    assert results2["success_count"] == 2
+    assert seen == [
+        ("b2", "001", 1, [["t-b1-002"], ["t-b1-003"]], 1),
+        ("b2", "002", 1, [["t-b1-003"]], 1),
+        ("b2", "001", 2, [["t-b1-002"], ["t-b1-003"]], 1),
+    ]
+    assert results2["tail_context_texts"] == [["t-b2-001"], ["t-b2-002"]]
+    assert len(results2["tail_context_images"]) == 1
+
+    # Permanent failure on all pages: failed_paths.txt preserves initial context,
+    # and tail context is cleared so nothing bridges across the failed batch.
+    seen.clear()
+    results3 = pipeline.batch_translate_images(
+        b3_dir,
+        base_config,
+        tmp_path / "out3",
+        initial_previous_context_texts=results1["tail_context_texts"],
+        initial_previous_context_images=results1["tail_context_images"],
+        collect_tail_context=True,
+    )
+    failed_file = Path(results3["failed_paths_file"])
+    last_line = failed_file.read_text(encoding="utf-8").splitlines()[-1]
+    assert last_line.startswith("# context: ")
+    assert json.loads(last_line.removeprefix("# context: ")) == {
+        "001.png": [["t-b1-002"], ["t-b1-003"]]
+    }
+    assert results3["tail_context_texts"] == []
+    assert results3["tail_context_images"] == []
+
+
 def _stage_uploads(tmp_path, rel_paths):
     from ui.logic import _copy_images_with_source_map
 

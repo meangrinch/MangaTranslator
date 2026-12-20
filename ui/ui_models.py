@@ -250,6 +250,7 @@ class UIConfigState:
     batch_retry_failed_once: bool = True
     batch_previous_context_image_count: int = 0
     batch_previous_context_text_count: int = 3
+    batch_continue_context_across_queue: bool = False
     batch_terminology_memory: bool = True
     # Not saved: a remembered choice would feed one series' glossary into the next
     batch_glossary_file: str = ""
@@ -408,6 +409,7 @@ class UIConfigState:
             "batch_retry_failed_once": self.batch_retry_failed_once,
             "batch_previous_context_image_count": self.batch_previous_context_image_count,
             "batch_previous_context_text_count": self.batch_previous_context_text_count,
+            "batch_continue_context_across_queue": self.batch_continue_context_across_queue,
             "batch_terminology_memory": self.batch_terminology_memory,
         }
         return data
@@ -815,6 +817,9 @@ class UIConfigState:
             ),
             batch_previous_context_text_count=int(
                 data.get("batch_previous_context_text_count", 3)
+            ),
+            batch_continue_context_across_queue=bool(
+                data.get("batch_continue_context_across_queue", False)
             ),
             batch_terminology_memory=bool(data.get("batch_terminology_memory", True)),
         )

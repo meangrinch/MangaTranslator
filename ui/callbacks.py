@@ -236,6 +236,7 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         batch_retry_failed_once_val,
         batch_previous_context_image_count_val,
         batch_previous_context_text_count_val,
+        batch_continue_context_across_queue_val,
         batch_terminology_memory_val,
         batch_glossary_file_val,
     ) = args
@@ -430,6 +431,9 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         batch_retry_failed_once=bool(batch_retry_failed_once_val),
         batch_previous_context_image_count=int(batch_previous_context_image_count_val),
         batch_previous_context_text_count=int(batch_previous_context_text_count_val),
+        batch_continue_context_across_queue=bool(
+            batch_continue_context_across_queue_val
+        ),
         batch_terminology_memory=bool(batch_terminology_memory_val),
         batch_glossary_file=str(batch_glossary_file_val or "").strip(),
     )
@@ -1473,6 +1477,11 @@ def handle_queue_clear():
     )
 
 
+def _is_path_list_job(job: dict[str, Any]) -> bool:
+    inp = job.get("input")
+    return isinstance(inp, str) and Path(inp).suffix.lower() == ".txt"
+
+
 def handle_batch_click(
     *args: Any,
     models_dir: Path,
@@ -1575,6 +1584,22 @@ def handle_batch_click(
         last_gallery: list[str] | None = None
         cancelled = False
         cleared_once = False
+        continue_context = bool(ui_state.batch_continue_context_across_queue)
+        carried_glossary_path: str | None = None
+        carried_context_texts: list[list[str]] = []
+        carried_context_images: list[dict[str, str]] = []
+
+        if continue_context:
+            for item in queue_items[: runnable_indices[0]]:
+                if _is_path_list_job(item):
+                    continue
+                if item.get("state") == "done":
+                    carried_glossary_path = (
+                        item.get("_tail_glossary_path") or carried_glossary_path
+                    )
+                    carried_context_texts = list(item.get("_tail_context_texts") or [])
+                else:
+                    carried_context_texts = []
 
         for run_pos, queue_idx in enumerate(runnable_indices):
             if cancellation_manager.is_cancelled():
@@ -1584,6 +1609,7 @@ def handle_batch_click(
             job = queue_items[queue_idx]
             job["state"] = "running"
             job["status"] = "Running"
+            use_carried = continue_context and not _is_path_list_job(job)
 
             live_lines = [
                 f"Running batch {run_pos + 1}/{total_runnable}: {job['label']}..."
@@ -1633,6 +1659,16 @@ def handle_batch_click(
                     fonts_base_dir=fonts_base_dir,
                     gradio_progress=job_progress,
                     cancellation_manager=cancellation_manager,
+                    glossary_path_override=(
+                        carried_glossary_path if use_carried else None
+                    ),
+                    initial_previous_context_images=(
+                        (carried_context_images or None) if use_carried else None
+                    ),
+                    initial_previous_context_texts=(
+                        (carried_context_texts or None) if use_carried else None
+                    ),
+                    collect_tail_context=use_carried,
                 )
             except CancellationError:
                 job["state"] = "cancelled"
@@ -1646,6 +1682,9 @@ def handle_batch_click(
                 ValueError,
                 logic.LogicError,
             ) as e:
+                if use_carried:
+                    carried_context_texts = []
+                    carried_context_images = []
                 err_text = _clean_error_message(e).removeprefix(ERROR_PREFIX)
                 job["state"] = "failed"
                 job["status"] = "Failed"
@@ -1654,6 +1693,9 @@ def handle_batch_click(
                 )
                 continue
             except Exception as e:
+                if use_carried:
+                    carried_context_texts = []
+                    carried_context_images = []
                 import traceback
 
                 traceback.print_exc()
@@ -1664,6 +1706,15 @@ def handle_batch_click(
                     {"label": job["label"], "state": "failed", "error": err_text}
                 )
                 continue
+
+            if use_carried:
+                carried_glossary_path = carried_glossary_path or results.get(
+                    "glossary_path"
+                )
+                carried_context_texts = list(results.get("tail_context_texts") or [])
+                carried_context_images = list(results.get("tail_context_images") or [])
+                job["_tail_glossary_path"] = carried_glossary_path
+                job["_tail_context_texts"] = carried_context_texts
 
             ok = results["success_count"]
             err = results["error_count"]
@@ -1908,6 +1959,7 @@ def handle_save_config_click(*args: Any) -> str:
         batch_retry_failed_once_val,
         batch_previous_context_image_count_val,
         batch_previous_context_text_count_val,
+        batch_continue_context_across_queue_val,
         batch_terminology_memory_val,
         batch_glossary_file_val,
     ) = args
@@ -2089,6 +2141,9 @@ def handle_save_config_click(*args: Any) -> str:
         batch_retry_failed_once=bool(batch_retry_failed_once_val),
         batch_previous_context_image_count=int(batch_previous_context_image_count_val),
         batch_previous_context_text_count=int(batch_previous_context_text_count_val),
+        batch_continue_context_across_queue=bool(
+            batch_continue_context_across_queue_val
+        ),
         batch_terminology_memory=bool(batch_terminology_memory_val),
         batch_glossary_file=str(batch_glossary_file_val or "").strip(),
     )
@@ -2540,6 +2595,7 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> list[gr.update]:
         default_ui_state.batch_retry_failed_once,
         default_ui_state.batch_previous_context_image_count,
         default_ui_state.batch_previous_context_text_count,
+        default_ui_state.batch_continue_context_across_queue,
         default_ui_state.batch_terminology_memory,
         default_ui_state.batch_glossary_file,
     ]

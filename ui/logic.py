@@ -271,6 +271,10 @@ def process_batch_logic(
     output_base_dir: Path = Path("./output"),
     gradio_progress: Any = None,
     cancellation_manager: Optional["CancellationManager"] = None,
+    glossary_path_override: str | None = None,
+    initial_previous_context_images: list[dict[str, str]] | None = None,
+    initial_previous_context_texts: list[list[str]] | None = None,
+    collect_tail_context: bool = False,
 ) -> dict[str, Any]:
     """
     Processes a batch of manga images. Handles core validation, calls the core batch pipeline,
@@ -349,6 +353,7 @@ def process_batch_logic(
         glossary_name = None
         glossary_path = None
         previous_context_texts_by_path = None
+        is_path_list_run = False
 
         if (
             isinstance(input_dir_or_files, dict)
@@ -444,6 +449,7 @@ def process_batch_logic(
                     output_base_dir, input_path.stem, timestamp=timestamp
                 )
             elif input_path.is_file() and input_path.suffix.lower() == ".txt":
+                is_path_list_run = True
                 temp_dir_path_obj = tempfile.TemporaryDirectory()
                 temp_dir_path = Path(temp_dir_path_obj.name)
                 (
@@ -473,6 +479,9 @@ def process_batch_logic(
                 output_base_dir, timestamp=timestamp
             )
 
+        if not is_path_list_run and glossary_path is None and glossary_path_override:
+            glossary_path = glossary_path_override
+
         results = batch_translate_images(
             input_dir=process_dir,
             config=config,
@@ -484,6 +493,13 @@ def process_batch_logic(
             glossary_name=glossary_name,
             glossary_path=glossary_path,
             previous_context_texts_by_path=previous_context_texts_by_path,
+            initial_previous_context_images=(
+                None if is_path_list_run else initial_previous_context_images
+            ),
+            initial_previous_context_texts=(
+                None if is_path_list_run else initial_previous_context_texts
+            ),
+            collect_tail_context=False if is_path_list_run else collect_tail_context,
         )
 
         processing_time = time.time() - start_time
