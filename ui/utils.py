@@ -748,7 +748,11 @@ def get_reasoning_effort_config(
                     default_gemini_thinking_level(model_name),
                 )
 
-            return True, ["xhigh", "high", "medium", "low", "minimal", "none"], "medium"
+            return (
+                True,
+                ["xhigh", "high", "medium", "low", "minimal", "none"],
+                default_gemini_thinking_level(model_name),
+            )
 
         if is_anthropic_model_family(model_name):
             return anthropic_reasoning_effort_config(model_name)

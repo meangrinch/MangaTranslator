@@ -26,6 +26,7 @@ _DETECTION_CONFIDENCE_KEYS = (
 
 PROVIDER_MODELS: dict[str, list[str]] = {
     "Google": [
+        "gemini-helium",
         "gemini-4-neon",
         "gemini-4-hydrogen",
         "gemini-4-carbon",

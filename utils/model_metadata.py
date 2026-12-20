@@ -1302,14 +1302,25 @@ def is_gemini_4_neon_model(model_name: str | None) -> bool:
     return "gemini-4-neon" in model_name.lower()
 
 
-def is_gemini_3_plus_model(model_name: str | None) -> bool:
-    """Check if a model is Gemini 3 or newer (3, 3.1, 4, etc.).
+def is_gemini_helium_model(model_name: str | None) -> bool:
+    """Check if a model is Gemini Helium."""
+    if not model_name:
+        return False
+    return "gemini-helium" in model_name.lower()
 
-    Gemini 4 shares the Gemini 3 API surface: thinking levels and per-part media resolution.
+
+def is_gemini_3_plus_model(model_name: str | None) -> bool:
+    """Check if a model is Gemini 3 or newer (3, 3.1, 4, Helium, etc.).
+
+    Gemini 4 and Helium share the Gemini 3 API surface: thinking levels and per-part media resolution.
     """
     if not model_name:
         return False
-    return "gemini-3" in model_name.lower() or is_gemini_4_model(model_name)
+    return (
+        "gemini-3" in model_name.lower()
+        or is_gemini_4_model(model_name)
+        or is_gemini_helium_model(model_name)
+    )
 
 
 def supports_gemini_code_execution(model_name: str | None) -> bool:
@@ -1380,6 +1391,7 @@ def is_gemini_no_sampling_model(model_name: str | None) -> bool:
         or is_gemini_36_flash_model(model_name)
         or is_gemini_35_flash_lite_model(model_name)
         or is_gemini_4_model(model_name)
+        or is_gemini_helium_model(model_name)
     )
 
 
@@ -1397,6 +1409,8 @@ def gemini_thinking_levels(model_name: str | None) -> tuple[str, ...]:
         return ("minimal", "high")
     if not is_gemini_3_plus_model(model_name):
         return ()
+    if is_gemini_helium_model(model_name):
+        return ("minimal", "low", "medium", "high", "xhigh")
     if "flash" in model_name.lower() and not is_gemini_no_minimal_thinking_model(
         model_name
     ):
@@ -1412,8 +1426,12 @@ def clamp_gemini_reasoning_effort(model_name: str | None, effort: str) -> str:
 
 
 def default_gemini_thinking_level(model_name: str | None) -> str:
-    """Thinking level to use when none is chosen: "high" for Hydrogen/Neon, else "medium"."""
-    if is_gemini_4_hydrogen_model(model_name) or is_gemini_4_neon_model(model_name):
+    """Thinking level to use when none is chosen: "high" for Hydrogen/Neon/Helium, else "medium"."""
+    if (
+        is_gemini_4_hydrogen_model(model_name)
+        or is_gemini_4_neon_model(model_name)
+        or is_gemini_helium_model(model_name)
+    ):
         return "high"
     return clamp_gemini_reasoning_effort(model_name, "medium")
 

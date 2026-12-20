@@ -81,3 +81,30 @@ def test_gpt63_astra_disables_sampling_and_is_default_openai_model():
     assert settings_manager.PROVIDER_MODELS["OpenAI"][0] == "gpt-6.3-astra"
     assert "gpt-6.3-astra-pro" not in settings_manager.PROVIDER_MODELS["OpenAI"]
     assert main.CLI_DEFAULT_MODELS["OpenAI"] == "gpt-6.3-astra"
+
+
+def test_gemini_helium_offers_minimal_and_xhigh_and_defaults_to_high():
+    from ui import settings_manager
+
+    assert "gemini-helium" in settings_manager.PROVIDER_MODELS["Google"]
+    assert utils.get_reasoning_effort_config("Google", "gemini-helium") == (
+        True,
+        ["xhigh", "high", "medium", "low", "minimal"],
+        "high",
+    )
+    assert utils.get_reasoning_effort_config("OpenRouter", "google/gemini-helium") == (
+        True,
+        ["xhigh", "high", "medium", "low", "minimal", "none"],
+        "high",
+    )
+    assert (
+        utils.format_thinking_status("Google", "gemini-helium", None)
+        == " (thinking: high)"
+    )
+    assert (
+        utils.format_thinking_status("OpenRouter", "google/gemini-helium", None)
+        == " (thinking: high)"
+    )
+    assert utils.get_sampling_slider_interactivity(
+        "Google", "gemini-helium", "minimal", True
+    ) == (False, False, False)

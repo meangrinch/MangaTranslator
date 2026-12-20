@@ -7,12 +7,18 @@ from utils.model_metadata import (
     clamp_meta_reasoning_effort,
     clamp_openai_reasoning_effort,
     clamp_zai_reasoning_effort,
+    default_gemini_thinking_level,
     flux_sdcpp_valid_diffusion_quant,
     flux_sdcpp_valid_text_encoder_quant,
     flux_sdnq_valid_quant,
     flux_valid_backend,
+    gemini_thinking_levels,
     get_max_tokens_cap,
     is_anthropic_reasoning_model,
+    is_gemini_3_plus_model,
+    is_gemini_helium_model,
+    is_gemini_no_minimal_thinking_model,
+    is_gemini_no_sampling_model,
     is_openai_virtual_pro,
     is_opencode_multimodal_model,
     is_rosetta_model,
@@ -273,6 +279,7 @@ def test_nearest_effort_rejects_unrecognized_effort_string():
 @pytest.mark.parametrize(
     ("model", "expected"),
     [
+        ("gemini-helium", True),
         ("gemini-4-neon", True),
         ("gemini-4-carbon", True),
         ("gemini-3.8-flash", True),
@@ -308,6 +315,7 @@ def test_openai_service_tiers(model, expected):
 @pytest.mark.parametrize(
     ("provider", "model", "expected"),
     [
+        ("Google", "gemini-helium", ("standard", "flex", "priority")),
         ("Google", "gemini-4-carbon", ("standard", "flex", "priority")),
         ("Google", "gemma-4-31b-it", ()),
         ("OpenAI", "gpt-6.3-astra", ("standard", "priority")),
@@ -319,3 +327,19 @@ def test_openai_service_tiers(model, expected):
 )
 def test_service_tiers_for_model(provider, model, expected):
     assert service_tiers_for_model(provider, model) == expected
+
+
+@pytest.mark.parametrize("model", ["gemini-helium", "google/gemini-helium"])
+def test_gemini_helium_metadata(model):
+    assert is_gemini_helium_model(model)
+    assert is_gemini_3_plus_model(model)
+    assert is_gemini_no_sampling_model(model)
+    assert not is_gemini_no_minimal_thinking_model(model)
+    assert gemini_thinking_levels(model) == (
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+    )
+    assert default_gemini_thinking_level(model) == "high"
