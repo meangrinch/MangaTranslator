@@ -501,6 +501,8 @@ def test_glyphs_missed_by_fill_recovers_small_seam_sliced_tail_without_taking_sp
     filled[100:110, 95:105] = False  # seam notch where contour fill indented
     filled[150:153, 150:153] = False  # uncovered region around standalone speck
     filled[140:142, 40:41] = False  # 2 px uncovered fringe on otherwise-covered letter
+    measure_region = np.zeros_like(region)
+    measure_region[:100, 80:120] = True  # conjoined neighbor side across the seam
 
     prob = np.zeros((200, 200), dtype=np.float32)
     prob[80:103, 98:102] = 1.0  # 92 px letter, only 12 px inside region (< ~18.6 px)
@@ -508,10 +510,38 @@ def test_glyphs_missed_by_fill_recovers_small_seam_sliced_tail_without_taking_sp
     prob[50:60, 50:60] = 1.0  # 100 px letter completely outside region
     prob[140:150, 40:50] = 1.0  # 100 px letter covered except 2 px fringe
 
-    recovered = glyphs_missed_by_fill(prob, region, filled, (800, 1150))
+    # Non-conjoined default ignores exterior pixels so border false positives stay out
+    assert not glyphs_missed_by_fill(prob, region, filled, (800, 1150)).any()
+
+    recovered = glyphs_missed_by_fill(
+        prob, region, filled, (800, 1150), measure_region=measure_region
+    )
 
     assert recovered[101, 100]
     assert not recovered[~region].any()
     assert not recovered[151, 151]
     assert not recovered[100:115, 45:65].any()
     assert not recovered[141, 40]
+
+
+def test_glyphs_missed_by_fill_dilates_only_in_region_pixels():
+    region = np.zeros((200, 200), dtype=bool)
+    region[100:, :] = True
+    filled = region.copy()
+    filled[100:110, 95:130] = False
+    measure_region = np.zeros_like(region)
+    measure_region[:100, 90:135] = True
+
+    prob = np.zeros((200, 200), dtype=np.float32)
+    prob[85:103, 100:103] = (
+        1.0  # leg crossing into region (9 px in region, 54 px total)
+    )
+    prob[85:88, 100:124] = 1.0  # top bridge inside measure_region
+    prob[85:98, 121:124] = 1.0  # other leg stopping 3 px above region (< 7 px radius)
+
+    recovered = glyphs_missed_by_fill(
+        prob, region, filled, (800, 1150), measure_region=measure_region
+    )
+
+    assert recovered[101, 101]
+    assert not recovered[100, 122]

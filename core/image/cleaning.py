@@ -546,6 +546,17 @@ def process_single_bubble(
                 if glyph_prob is not None:
                     # Within the same shrunk ROI as the fill, so where letters cross
                     # the outline, the outline is kept
+                    measure_region = None
+                    if neighbor_bboxes:
+                        measure_region = np.zeros((crop_height, crop_width), dtype=bool)
+                        for nb in neighbor_bboxes:
+                            nx1, ny1, nx2, ny2 = _shift_bbox(nb, ox, oy)
+                            cx1 = max(0, int(np.floor(nx1)))
+                            cy1 = max(0, int(np.floor(ny1)))
+                            cx2 = min(crop_width, int(np.ceil(nx2)))
+                            cy2 = min(crop_height, int(np.ceil(ny2)))
+                            if cx2 > cx1 and cy2 > cy1:
+                                measure_region[cy1:cy2, cx1:cx2] = True
                     final_crop = final_mask[crop]
                     final_crop[
                         glyphs_missed_by_fill(
@@ -553,6 +564,7 @@ def process_single_bubble(
                             (base_mask == 255) & (shrunk_roi_mask == 255),
                             final_crop == 255,
                             (img_width, img_height),
+                            measure_region=measure_region,
                         )
                     ] = 255
 

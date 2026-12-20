@@ -388,22 +388,30 @@ def glyphs_missed_by_fill(
     region: np.ndarray,
     filled: np.ndarray,
     size: tuple[int, int],
+    measure_region: np.ndarray | None = None,
 ) -> np.ndarray:
     """Dilated letters inside `region` that `filled` leaves partly uncovered, clipped
     to `region`, on a crop of a (width, height) page.
 
     Bubble fills skip letters that touch the outline, since those don't enclose paper.
     Letters the fill covers are left out, so it doesn't grow around them. Component
-    areas are measured before clipping to `region` so a real stroke split across a
-    conjoined seam isn't dropped as noise. A fill that is mostly text is the inside of
-    a hollow letter detected as a bubble, so it gets nothing.
+    areas are measured within `measure_region` (defaulting to `region`) so conjoined
+    seams can preserve split strokes without exterior false positives or adjacent
+    outside text inflating border cusps. Only the in-region portion is dilated so
+    exterior pixels cannot bridge back into unrelated border edges. A fill that is
+    mostly text is the inside of a hollow letter detected as a bubble, so it gets
+    nothing.
     """
-    all_glyphs = prob > THRESHOLD
-    glyphs_in_region = all_glyphs & region
+    above = prob > THRESHOLD
+    glyphs_in_region = above & region
     if (glyphs_in_region & filled).sum() > FILL_TEXT_MAX_SHARE * filled.sum():
         return np.zeros_like(region, dtype=bool)
-    count, labels = cv2.connectedComponents(all_glyphs.astype(np.uint8), connectivity=8)
-    uncovered = np.bincount(labels[all_glyphs & ~filled], minlength=count)
+    scope = region if measure_region is None else (region | measure_region)
+    measured_glyphs = above & scope
+    count, labels = cv2.connectedComponents(
+        measured_glyphs.astype(np.uint8), connectivity=8
+    )
+    uncovered = np.bincount(labels[measured_glyphs & ~filled], minlength=count)
     uncovered_in_region = np.bincount(
         labels[glyphs_in_region & ~filled], minlength=count
     )
@@ -417,7 +425,8 @@ def glyphs_missed_by_fill(
     kernel = cv2.getStructuringElement(
         cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1)
     )
-    return cv2.dilate(keep[labels].astype(np.uint8), kernel).astype(bool) & region
+    kept_in_region = keep[labels] & region
+    return cv2.dilate(kept_in_region.astype(np.uint8), kernel).astype(bool) & region
 
 
 def art_in_fill(

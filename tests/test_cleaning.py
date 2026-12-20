@@ -481,3 +481,49 @@ def test_bubble_text_color_preserves_genuine_colored_interior_text():
 
     b, g, r = info[0]["text_color_bgr"]
     assert r > 180 and b < 60 and g < 60
+
+
+def test_process_single_bubble_scopes_missed_glyph_recovery_to_conjoined_neighbors():
+    gray = np.full((830, 830), 120, dtype=np.uint8)
+    base = np.zeros_like(gray)
+    base[200:400, 200:400] = 255
+    gray[200:400, 200:400] = 245
+    gray[200:203, 200:400] = 0
+    # Unrelated dark notch away from the glyph stays untouched by recovery
+    gray[200:207, 348:352] = 0
+    # Interior text keeps the main contour fill valid and away from the top edge
+    gray[290:320, 290:310] = 20
+    # Dark stroke crossing the top edge: 93 px total, <= 18 px inside base (< 20 px)
+    prob = np.zeros_like(gray, dtype=np.float32)
+    gray[175:206, 250:253] = 20
+    prob[175:206, 250:253] = 1.0
+
+    non_conjoined = process_single_bubble(
+        base,
+        gray,
+        830,
+        830,
+        200,
+        False,
+        5,
+        False,
+        detection_bbox=(200, 200, 400, 400),
+        glyph_prob=prob,
+    )[0]
+    conjoined = process_single_bubble(
+        base,
+        gray,
+        830,
+        830,
+        200,
+        False,
+        5,
+        False,
+        detection_bbox=(200, 200, 400, 400),
+        neighbor_bboxes=[(200, 100, 400, 210)],
+        glyph_prob=prob,
+    )[0]
+
+    assert non_conjoined[205, 251] == 0
+    assert conjoined[205, 251] == 255
+    assert conjoined[205, 350] == 0
