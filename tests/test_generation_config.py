@@ -10,6 +10,10 @@ from core.services.translation import _build_generation_config
         # The CLI has no "auto", so any effort but "none" turns adaptive thinking on
         ("Anthropic", "claude-opus-4-6", "high", "thinking_type", "adaptive"),
         ("Anthropic", "claude-opus-4-6", "none", "thinking_type", None),
+        ("Anthropic", "claude-opus-5-6", "auto", "thinking_type", None),
+        ("Anthropic", "claude-opus-5-6", "none", "thinking_type", None),
+        ("Anthropic", "claude-sonnet-5-6", "auto", "thinking_type", None),
+        ("Anthropic", "claude-sonnet-5-6", "none", "thinking_type", None),
         ("Google", "gemini-4-carbon", "minimal", "thinkingLevel", "low"),
         ("Google", "gemini-helium", "none", "thinkingLevel", "minimal"),
         ("Google", "gemini-helium", "minimal", "thinkingLevel", "minimal"),
@@ -71,8 +75,14 @@ def test_reasoning_effort_becomes_one_the_model_accepts(
     ("provider", "model", "effort", "expected"),
     [
         ("Anthropic", "claude-opus-4-6", "xhigh", "max"),
+        ("Anthropic", "claude-opus-5-6", "xhigh", "xhigh"),
+        ("Anthropic", "claude-opus-5-6", "max", "max"),
+        ("Anthropic", "claude-sonnet-5-6", "xhigh", "xhigh"),
+        ("Anthropic", "claude-sonnet-5-6", "max", "max"),
         # OpenRouter maps efforts itself, so they go out as given
         ("OpenRouter", "anthropic/claude-opus-4-6", "xhigh", "xhigh"),
+        ("OpenRouter", "anthropic/claude-opus-5.6", "xhigh", "xhigh"),
+        ("OpenRouter", "anthropic/claude-sonnet-5.6", "max", "max"),
     ],
 )
 def test_claude_effort_becomes_one_the_model_accepts(provider, model, effort, expected):

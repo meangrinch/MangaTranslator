@@ -21,9 +21,13 @@ from utils.model_metadata import (
     is_gemini_no_sampling_model,
     is_openai_virtual_pro,
     is_opencode_multimodal_model,
+    is_opus_5_model,
+    is_opus_55_model,
+    is_opus_56_model,
     is_rosetta_model,
     is_sonnet_5_model,
     is_sonnet_55_model,
+    is_sonnet_56_model,
     is_xai_reasoning_model,
     is_zai_forced_thinking_model,
     is_zai_reasoning_model,
@@ -128,6 +132,37 @@ def test_sonnet_5_and_55_are_distinct():
     assert is_sonnet_55_model("claude-sonnet-5-5")
     assert not is_sonnet_5_model("claude-sonnet-5-5")
     assert is_sonnet_5_model("claude-sonnet-5")
+
+
+def test_opus_and_sonnet_56_are_distinct():
+    assert is_opus_56_model("claude-opus-5-6")
+    assert not is_opus_5_model("claude-opus-5-6")
+    assert not is_opus_55_model("claude-opus-5-6")
+    assert not is_opus_5_model("claude-opus-5-5")
+    assert is_opus_5_model("claude-opus-5")
+
+    assert is_sonnet_56_model("claude-sonnet-5-6")
+    assert not is_sonnet_5_model("claude-sonnet-5-6")
+    assert not is_sonnet_55_model("claude-sonnet-5-6")
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "anthropic/claude-opus-5.6",
+        "anthropic/claude-sonnet-5.6",
+    ],
+)
+def test_claude_56_metadata(model):
+    assert is_anthropic_reasoning_model(model)
+    assert anthropic_model_flags(model) == {
+        "is_claude_effort": True,
+        "is_claude_effort_max": True,
+        "is_claude_effort_xhigh": True,
+        "is_claude_omit_thinking": True,
+    }
 
 
 def test_claude_opus_45_is_not_supported():

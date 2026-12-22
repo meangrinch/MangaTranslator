@@ -33,7 +33,7 @@ from utils.model_metadata import (
 CLI_DEFAULT_MODELS = {
     "Google": "gemini-4-neon",
     "OpenAI": "gpt-6.3-astra",
-    "Anthropic": "claude-opus-5-5",
+    "Anthropic": "claude-opus-5-6",
     "SpaceXAI": "grok-4.7",
     "Meta Model": "muse-ember-1.1",
     "DeepSeek": "deepseek-flash",

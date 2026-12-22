@@ -108,3 +108,33 @@ def test_gemini_helium_offers_minimal_and_xhigh_and_defaults_to_high():
     assert utils.get_sampling_slider_interactivity(
         "Google", "gemini-helium", "minimal", True
     ) == (False, False, False)
+
+
+@pytest.mark.parametrize(
+    ("provider", "model"),
+    [
+        ("Anthropic", "claude-opus-5-6"),
+        ("Anthropic", "claude-sonnet-5-6"),
+        ("OpenRouter", "anthropic/claude-opus-5.6"),
+        ("OpenRouter", "anthropic/claude-sonnet-5.6"),
+    ],
+)
+def test_claude_56_hides_thinking_disables_sampling_and_exposes_effort(provider, model):
+    import main
+    from ui import settings_manager
+
+    assert settings_manager.PROVIDER_MODELS["Anthropic"][0] == "claude-opus-5-6"
+    assert "claude-sonnet-5-6" in settings_manager.PROVIDER_MODELS["Anthropic"]
+    assert main.CLI_DEFAULT_MODELS["Anthropic"] == "claude-opus-5-6"
+    assert utils.get_reasoning_effort_config(provider, model) == (False, [], None)
+    assert utils.get_effort_config(provider, model) == (
+        True,
+        ["max", "xhigh", "high", "medium", "low"],
+        "medium",
+    )
+    assert utils.get_sampling_slider_interactivity(provider, model, "none", True) == (
+        False,
+        False,
+        False,
+    )
+    assert utils.format_thinking_status(provider, model, None) == ""

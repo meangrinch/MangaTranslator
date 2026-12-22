@@ -335,6 +335,23 @@ def test_anthropic_keeps_sampling_params_without_thinking(post):
     assert post.sent["top_k"] == 5
 
 
+@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
+def test_anthropic_56_omits_thinking_and_sampling_and_sends_effort(post, model):
+    post.body = {"content": [{"type": "text", "text": "ok"}]}
+    config = {
+        "max_tokens": 4096,
+        "temperature": 0.1,
+        "top_k": 5,
+        "thinking_type": "disabled",
+        "effort": "xhigh",
+        "_metadata": anthropic_model_flags(model),
+    }
+    call_anthropic_endpoint("key", model, [{"text": "go"}], config)
+    assert "thinking" not in post.sent
+    assert not {"temperature", "top_k"} & post.sent.keys()
+    assert post.sent["output_config"] == {"effort": "xhigh"}
+
+
 def test_anthropic_marks_system_prompt_for_ephemeral_caching(post):
     post.body = {"content": [{"type": "text", "text": "ok"}]}
     call_anthropic_endpoint(
@@ -400,6 +417,10 @@ def test_gemini_resumes_response_capped_per_request(post):
         ("anthropic/claude-sonnet-4.6", "auto", False),
         ("anthropic/claude-sonnet-4.6", "high", False),
         ("anthropic/claude-sonnet-4.6", "none", True),
+        ("anthropic/claude-opus-5.6", "auto", False),
+        ("anthropic/claude-opus-5.6", "none", False),
+        ("anthropic/claude-sonnet-5.6", "auto", False),
+        ("anthropic/claude-sonnet-5.6", "none", False),
     ],
 )
 def test_openrouter_drops_claude_temperature_while_thinking(

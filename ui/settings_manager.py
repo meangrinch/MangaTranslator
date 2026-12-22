@@ -71,6 +71,8 @@ PROVIDER_MODELS: dict[str, list[str]] = {
         "gpt-5.2-pro-2025-12-11",
     ],
     "Anthropic": [
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-opus-5-5",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
