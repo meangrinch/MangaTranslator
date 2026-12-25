@@ -441,16 +441,23 @@ def test_openrouter_drops_claude_temperature_while_thinking(
 
 
 @pytest.mark.parametrize(
-    ("model", "sends_sampling"),
-    [("kimi-k3", False), ("kimi-latest", True)],
+    ("model", "sends_sampling", "max_tokens_key"),
+    [
+        ("kimi-k3", False, "max_completion_tokens"),
+        ("kimi-k3.2-flash", False, "max_completion_tokens"),
+        ("kimi-latest", True, "max_tokens"),
+    ],
 )
-def test_moonshot_leaves_fixed_sampling_params_unset(post, model, sends_sampling):
+def test_moonshot_leaves_fixed_sampling_params_unset(
+    post, model, sends_sampling, max_tokens_key
+):
     post.body = {"choices": [{"message": {"content": "ok"}}]}
     call_moonshot_endpoint(
         "key", model, [{"text": "go"}], {"temperature": 0.1, "top_p": 0.9}
     )
     assert ("temperature" in post.sent) is sends_sampling
     assert ("top_p" in post.sent) is sends_sampling
+    assert max_tokens_key in post.sent
 
 
 @pytest.mark.parametrize(

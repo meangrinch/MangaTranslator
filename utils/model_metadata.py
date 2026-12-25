@@ -840,7 +840,7 @@ def is_anthropic_reasoning_model(model_name: str | None) -> bool:
 
 
 def is_moonshot_k3_model(model_name: str | None) -> bool:
-    """Check if a model is in the Kimi K3 family (kimi-k3, kimi-k3.1-pro, and other variants)."""
+    """Check if a model is in the Kimi K3 family (kimi-k3, kimi-k3.1-pro, kimi-k3.2-flash, and other variants)."""
     if not model_name:
         return False
     lm = model_name.lower()
@@ -860,11 +860,22 @@ def supports_moonshot_reasoning_effort(model_name: str | None) -> bool:
     return is_moonshot_k3_model(model_name)
 
 
+def moonshot_reasoning_efforts(model_name: str | None) -> tuple[str, ...]:
+    """Reasoning efforts a Moonshot model accepts, weakest to strongest.
+
+    Empty when the model uses the on/off thinking switch instead (Kimi K2.x).
+    """
+    if not supports_moonshot_reasoning_effort(model_name):
+        return ()
+    lm = (model_name or "").lower()
+    if lm == "kimi-k3.2" or lm.startswith(("kimi-k3.2-", "kimi-k3.2.")):
+        return ("low", "medium", "high", "xhigh", "max")
+    return ("low", "high", "max")
+
+
 def clamp_moonshot_reasoning_effort(model_name: str | None, effort: str) -> str:
     """Replace a reasoning effort Kimi K3 lacks with the nearest one it accepts."""
-    if supports_moonshot_reasoning_effort(model_name):
-        return _nearest_effort(effort, ("low", "high", "max"))
-    return effort
+    return _nearest_effort(effort, moonshot_reasoning_efforts(model_name))
 
 
 def is_mimo_multimodal_model(model_name: str | None) -> bool:

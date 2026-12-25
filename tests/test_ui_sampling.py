@@ -138,3 +138,34 @@ def test_claude_56_hides_thinking_disables_sampling_and_exposes_effort(provider,
         False,
     )
     assert utils.format_thinking_status(provider, model, None) == ""
+
+
+@pytest.mark.parametrize("provider", ["Moonshot AI", "OpenCode"])
+def test_kimi_k32_flash_reasoning_effort_config(provider):
+    assert utils.get_reasoning_effort_config(provider, "kimi-k3.2-flash") == (
+        True,
+        ["max", "xhigh", "high", "medium", "low"],
+        "high",
+    )
+    assert utils.get_reasoning_effort_config(provider, "kimi-k3.1-pro") == (
+        True,
+        ["max", "high", "low"],
+        "high",
+    )
+
+
+def test_kimi_k32_flash_is_top_moonshot_model_and_disables_sampling():
+    from ui import settings_manager
+
+    assert settings_manager.PROVIDER_MODELS["Moonshot AI"][0] == "kimi-k3.2-flash"
+    assert utils.get_sampling_slider_interactivity(
+        "Moonshot AI", "kimi-k3.2-flash", "low", True
+    ) == (False, False, False)
+    assert (
+        utils.format_thinking_status("Moonshot AI", "kimi-k3.2-flash", None)
+        == " (thinking: high)"
+    )
+    assert (
+        utils.format_thinking_status("Moonshot AI", "kimi-k3.2-flash", "none")
+        == " (thinking: low)"
+    )

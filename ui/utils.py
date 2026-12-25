@@ -24,6 +24,7 @@ from utils.model_metadata import (
     anthropic_omits_thinking_config,
     anthropic_reasoning_effort_config,
     anthropic_uses_adaptive_thinking_info,
+    clamp_moonshot_reasoning_effort,
     clamp_zai_reasoning_effort,
     default_gemini_thinking_level,
     default_qwencloud_reasoning_effort,
@@ -65,6 +66,7 @@ from utils.model_metadata import (
     is_zai_reasoning_model,
     is_zai_vision_model,
     meta_reasoning_efforts,
+    moonshot_reasoning_efforts,
     qwencloud_reasoning_efforts,
     service_tiers_for_model,
     supports_gemini_code_execution,
@@ -667,7 +669,11 @@ def get_reasoning_effort_config(
 
     elif provider == "Moonshot AI":
         if supports_moonshot_reasoning_effort(model_name):
-            return True, ["max", "high", "low"], "high"
+            return (
+                True,
+                list(reversed(moonshot_reasoning_efforts(model_name))),
+                "high",
+            )
         if is_moonshot_reasoning_model(model_name):
             return True, ["auto", "none"], "auto"
         return False, [], None
@@ -714,7 +720,11 @@ def get_reasoning_effort_config(
         if is_zai_reasoning_model(model_name):
             return True, ["auto", "none"], "auto"
         if supports_moonshot_reasoning_effort(model_name):
-            return True, ["max", "high", "low"], "high"
+            return (
+                True,
+                list(reversed(moonshot_reasoning_efforts(model_name))),
+                "high",
+            )
         if is_moonshot_reasoning_model(model_name):
             return True, ["auto", "none"], "auto"
         if is_mimo_reasoning_model(model_name):
@@ -2052,7 +2062,9 @@ def format_thinking_status(
             thinking_status_str = f" (thinking: {effort})"
     elif provider == "Moonshot AI":
         if supports_moonshot_reasoning_effort(model_name):
-            effort = reasoning_effort or "high"
+            effort = clamp_moonshot_reasoning_effort(
+                model_name, reasoning_effort or "high"
+            )
             thinking_status_str = f" (thinking: {effort})"
         elif is_moonshot_reasoning_model(model_name):
             effort = reasoning_effort or "auto"

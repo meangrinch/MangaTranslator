@@ -118,6 +118,7 @@ PROVIDER_MODELS: dict[str, list[str]] = {
         "glm-5",
     ],
     "Moonshot AI": [
+        "kimi-k3.2-flash",
         "kimi-k3.1-pro",
         "kimi-k3",
         "kimi-k2.6",

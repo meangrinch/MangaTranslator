@@ -5,6 +5,7 @@ from utils.model_metadata import (
     _nearest_effort,
     anthropic_model_flags,
     clamp_meta_reasoning_effort,
+    clamp_moonshot_reasoning_effort,
     clamp_openai_reasoning_effort,
     clamp_zai_reasoning_effort,
     default_gemini_thinking_level,
@@ -19,6 +20,7 @@ from utils.model_metadata import (
     is_gemini_helium_model,
     is_gemini_no_minimal_thinking_model,
     is_gemini_no_sampling_model,
+    is_moonshot_k3_model,
     is_openai_virtual_pro,
     is_opencode_multimodal_model,
     is_opus_5_model,
@@ -32,6 +34,7 @@ from utils.model_metadata import (
     is_zai_forced_thinking_model,
     is_zai_reasoning_model,
     is_zai_vision_model,
+    moonshot_reasoning_efforts,
     openai_service_tiers,
     resolve_openai_api_model_name,
     service_tiers_for_model,
@@ -242,6 +245,41 @@ def test_zai_model_capabilities(
 )
 def test_clamp_zai_reasoning_effort(model, effort, expected):
     assert clamp_zai_reasoning_effort(model, effort) == expected
+
+
+@pytest.mark.parametrize(
+    ("model", "is_k3", "efforts"),
+    [
+        ("kimi-k3.2-flash", True, ("low", "medium", "high", "xhigh", "max")),
+        ("kimi-k3.1-pro", True, ("low", "high", "max")),
+        ("kimi-k3", True, ("low", "high", "max")),
+        ("kimi-k2.6", False, ()),
+        (None, False, ()),
+    ],
+)
+def test_moonshot_k3_model_capabilities(model, is_k3, efforts):
+    assert is_moonshot_k3_model(model) is is_k3
+    assert moonshot_reasoning_efforts(model) == efforts
+
+
+@pytest.mark.parametrize(
+    ("model", "effort", "expected"),
+    [
+        ("kimi-k3.2-flash", "none", "low"),
+        ("kimi-k3.2-flash", "minimal", "low"),
+        ("kimi-k3.2-flash", "low", "low"),
+        ("kimi-k3.2-flash", "medium", "medium"),
+        ("kimi-k3.2-flash", "high", "high"),
+        ("kimi-k3.2-flash", "auto", "high"),
+        ("kimi-k3.2-flash", "xhigh", "xhigh"),
+        ("kimi-k3.2-flash", "max", "max"),
+        ("kimi-k3.1-pro", "medium", "high"),
+        ("kimi-k3.1-pro", "xhigh", "max"),
+        ("kimi-k2.6", "none", "none"),
+    ],
+)
+def test_clamp_moonshot_reasoning_effort(model, effort, expected):
+    assert clamp_moonshot_reasoning_effort(model, effort) == expected
 
 
 @pytest.mark.parametrize(
